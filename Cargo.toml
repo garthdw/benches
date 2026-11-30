@@ -9,6 +9,7 @@ publish.workspace = true
 benches-core.workspace = true
 benches-font.workspace = true
 benches-platform.workspace = true
+benches-plugin.workspace = true
 # Rune's defaults without `hunspell`, as nothing spell-checks.
 rune = { git = "https://github.com/anomalyco/rune", rev = "4918969f04dce020f63b34e024368a86e5e1857d", default-features = false, features = [
   "accessibility",
@@ -54,6 +55,7 @@ publish = false
 [workspace.dependencies]
 benches-core = { path = "crates/benches-core" }
 benches-font = { path = "crates/benches-font" }
+benches-plugin = { path = "crates/benches-plugin" }
 benches-platform = { path = "crates/benches-platform" }
 libghostty-vt = { git = "https://github.com/Uzaaft/libghostty-rs", rev = "4466c0f45f51f964f86d1974a50502dbec7cb0de", features = [
   "png",
@@ -74,6 +76,7 @@ skrifa = "0.44"
 swash = "0.2.10"
 icu_properties = { version = "2.3", default-features = false, features = ["compiled_data"] }
 unicode-segmentation = "1.13"
+schemars = "1.2.3"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 toml = "1.2.1"
