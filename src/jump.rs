@@ -2,7 +2,8 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
-use benches_core::process::{Cancel, login_args, run, strip_escapes};
+use benches_core::process::{Cancel, login_args, run};
+use benches_plugin::{abbreviate_home, strip_escapes};
 use serde::Deserialize;
 
 /// Where the lookup starts, so a command that only `cd`s is told apart by the `pwd` after it.
@@ -150,19 +151,6 @@ fn parse_output(output: &str) -> Option<PathBuf> {
         .find(|path| path.is_absolute() && path.is_dir())
 }
 
-/// The path with `~` for the home folder, as `parse_output` expands it.
-pub fn abbreviate_home(path: &Path) -> String {
-    let home = std::env::var_os("HOME").map(PathBuf::from);
-    match home
-        .as_deref()
-        .and_then(|home| path.strip_prefix(home).ok())
-    {
-        Some(rest) if rest.as_os_str().is_empty() => "~".to_owned(),
-        Some(rest) => format!("~/{}", rest.display()),
-        None => path.display().to_string(),
-    }
-}
-
 /// `path` below `base`, or with home abbreviated when it's `base` itself or outside it.
 pub fn relative_to(path: &Path, base: &Path) -> String {
     match path.strip_prefix(base) {
@@ -229,14 +217,6 @@ mod tests {
             ]
         );
         assert!(parse_worktrees("not json").is_err());
-    }
-
-    #[test]
-    fn the_home_folder_is_abbreviated_to_a_tilde() {
-        let home = PathBuf::from(std::env::var_os("HOME").unwrap());
-        assert_eq!(abbreviate_home(&home), "~");
-        assert_eq!(abbreviate_home(&home.join("dev/site")), "~/dev/site");
-        assert_eq!(abbreviate_home(Path::new("/dev/site")), "/dev/site");
     }
 
     #[test]

@@ -144,8 +144,8 @@ The host goes in `benches-core` so it stays free of Rune; only the palette glue 
 
 | Location | Holds |
 | --- | --- |
-| `crates/benches-plugin` (new, `plugin.rs` root) | Protocol and manifest types, serde only; shared by the host and Rust plugins |
-| `benches-core::process` | `run`, `login_args`, `Cancel`, `strip_escapes`, moved out of `src/jump.rs`, with errors naming the command |
+| `crates/benches-plugin` (new, `plugin.rs` root) | Protocol and manifest types, serde only, and `strip_escapes` and `abbreviate_home`; shared by the host and Rust plugins |
+| `benches-core::process` | `run`, `login_args` and `Cancel`, moved out of `src/jump.rs`, with errors naming the command |
 | `benches-core::plugins` | Discovery, manifest validation, `requires` probing, oneshot and persistent runners |
 | `src/palette.rs` | `Action::Plugin{plugin, contribution, row}`; `Page` and `Busy` replacing `WorktreeChoice` and `Creation`; one debounced `Lookup` replacing `JumpLookup`'s own debounce; ranking bands |
 | `plugins/worktrunk/` (new binary `benches-worktrunk`) | The `wt list` and `wt switch --create` code and tests from `jump.rs` |

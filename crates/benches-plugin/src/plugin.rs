@@ -1,7 +1,7 @@
 //! Command palette plugins: the `plugin.toml` manifest and protocol v1, which the host and
-//! plugins written in Rust share. See `docs/plugins.md`.
+//! plugins written in Rust share, with helpers for both. See `docs/plugins.md`.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -242,6 +242,38 @@ pub fn schema() -> String {
     format!("{:#}\n", schemars::schema_for!(Manifest).as_value())
 }
 
+/// Drops CSI sequences such as colours, which is all the commands plugins and their host run
+/// print.
+pub fn strip_escapes(text: &str) -> String {
+    let mut plain = String::with_capacity(text.len());
+    let mut chars = text.chars();
+    while let Some(char) = chars.next() {
+        if char != '\x1b' {
+            plain.push(char);
+        } else if chars.next() == Some('[') {
+            for char in chars.by_ref() {
+                if ('@'..='~').contains(&char) {
+                    break;
+                }
+            }
+        }
+    }
+    plain
+}
+
+/// The path with `~` for the home folder.
+pub fn abbreviate_home(path: &Path) -> String {
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    match home
+        .as_deref()
+        .and_then(|home| path.strip_prefix(home).ok())
+    {
+        Some(rest) if rest.as_os_str().is_empty() => "~".to_owned(),
+        Some(rest) => format!("~/{}", rest.display()),
+        None => path.display().to_string(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -367,6 +399,19 @@ hint = "worktrees"
                 invoke: "open".to_owned()
             }
         );
+    }
+
+    #[test]
+    fn the_home_folder_is_abbreviated_to_a_tilde() {
+        let home = PathBuf::from(std::env::var_os("HOME").unwrap());
+        assert_eq!(abbreviate_home(&home), "~");
+        assert_eq!(abbreviate_home(&home.join("dev/site")), "~/dev/site");
+        assert_eq!(abbreviate_home(Path::new("/dev/site")), "/dev/site");
+    }
+
+    #[test]
+    fn escapes_are_stripped() {
+        assert_eq!(strip_escapes("\x1b[31m✗ no\x1b[0m\n"), "✗ no\n");
     }
 
     #[test]

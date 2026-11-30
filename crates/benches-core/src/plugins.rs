@@ -7,13 +7,13 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail, ensure};
-use benches_plugin::{Answer, Manifest, PrefixContribution, Request, Response};
+use benches_plugin::{Answer, Manifest, PrefixContribution, Request, Response, strip_escapes};
 use regex_lite::Regex;
 use serde_json::Value;
 
 use crate::LogErr;
 use crate::config::parse_duration;
-use crate::process::{Cancel, login_args, run, run_with_input, strip_escapes};
+use crate::process::{Cancel, login_args, run, run_with_input};
 
 const MANIFEST: &str = "plugin.toml";
 /// Written to stderr just before the plugin starts, so what the login shell printed as it

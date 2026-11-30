@@ -236,7 +236,7 @@ pub(crate) fn worktree_row(worktree: jump::Worktree) -> PageRow {
         label: format!(
             "{}  {}",
             branch.unwrap_or("(detached)"),
-            jump::abbreviate_home(&worktree.path)
+            benches_plugin::abbreviate_home(&worktree.path)
         ),
         detail: None,
         keywords: Vec::new(),
@@ -269,7 +269,7 @@ pub(crate) fn worktrees_page(when_empty: WhenEmpty, rows: Vec<PageRow>) -> Page 
 pub(crate) fn no_worktrees(root: &Path) -> WhenEmpty {
     WhenEmpty::Error(format!(
         "No worktrees found in {}",
-        jump::abbreviate_home(root)
+        benches_plugin::abbreviate_home(root)
     ))
 }
 
