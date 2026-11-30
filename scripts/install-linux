@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+# Linux: builds a release and installs it under PREFIX (the first argument, else $PREFIX, else
+# ~/.local): the app and its plugins' executables in PREFIX/bin, and the compiled terminfo and the
+# plugin manifests in PREFIX/share/benches, where the app looks beside PREFIX/bin.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+if [[ $(uname -s) != Linux ]]; then
+  echo "scripts/install-linux is for Linux; on macOS, use scripts/install" >&2
+  exit 1
+fi
+prefix=${1:-${PREFIX:-$HOME/.local}}
+share=$prefix/share/benches
+
+cargo build --release --locked
+install -d "$prefix/bin" "$share/plugins/worktrunk"
+install -m 755 target/release/benches target/release/benches-worktrunk "$prefix/bin/"
+install -m 644 plugins/worktrunk/plugin.toml "$share/plugins/worktrunk/"
+tic -x -o "$share/terminfo" assets/xterm-ghostty.terminfo
+echo "$prefix/bin/benches"

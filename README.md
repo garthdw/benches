@@ -14,8 +14,9 @@ Ghostty config for its font and theme.
   Background tabs keep running but cost nothing to draw.
 - A command centre (`⌘P`) to switch tabs, open a folder found by a jump command such as `zoxide`, create
   a git worktree with [Worktrunk](https://github.com/max-sixty/worktrunk) (`wt <branch>`) or open
-  one of the current project's (`wts [filter]`), or run a `!command` in a new tab, completed from your
-  shell history.
+  one of the current project's (`wts [filter]`, or `⌘↵` on a jump folder), or run a `!command` in a
+  new tab, completed from your shell history. Worktrunk's rows come from a bundled plugin and appear
+  once `wt` is installed.
 - A git overlay (`⌘G`, `lazygit` by default).
 - Find in scrollback (`⌘F`), jump between prompts (`⌘↑`/`⌘↓`), and select the last command's output.
 - A notification when a long command finishes in a tab you aren't looking at.
@@ -64,6 +65,13 @@ sudo apt install build-essential libxkbcommon-dev libxkbcommon-x11-0 mesa-vulkan
 cargo run --release
 ```
 
+`cargo run` leaves out the bundled worktrunk plugin and Ghostty's terminfo entry. To install both
+with the app, into `~/.local` or another prefix whose `bin` is on your `PATH`:
+
+```sh
+scripts/install-linux            # or scripts/install-linux /usr/local
+```
+
 Desktop environments usually provide the rest:
 
 - fontconfig, to find fonts.
@@ -107,7 +115,7 @@ starting folder, clipboard access and notifications. Each option is documented i
 
 ## Terminfo and ssh
 
-The bundled app sets `TERM=xterm-ghostty` and points `TERMINFO` at a compiled copy of Ghostty's entry, so programs such as nvim see undercurl, synchronized output and true colour. Builds outside a bundle (`cargo run`), and so Linux builds, fall back to `xterm-256color`.
+The bundled app sets `TERM=xterm-ghostty` and points `TERMINFO` at a compiled copy of Ghostty's entry, so programs such as nvim see undercurl, synchronized output and true colour. So does a Linux build installed by `scripts/install-linux`. Builds run in place (`cargo run`) fall back to `xterm-256color`.
 
 ssh doesn't forward `TERMINFO`, so remote hosts need the entry installed once:
 

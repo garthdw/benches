@@ -193,21 +193,3 @@ pub fn login_args<'a>(
     args.extend(words.map(str::to_owned));
     args
 }
-
-/// Drops CSI sequences such as colours, which is all the commands `run` serves print.
-pub fn strip_escapes(text: &str) -> String {
-    let mut plain = String::with_capacity(text.len());
-    let mut chars = text.chars();
-    while let Some(char) = chars.next() {
-        if char != '\x1b' {
-            plain.push(char);
-        } else if chars.next() == Some('[') {
-            for char in chars.by_ref() {
-                if ('@'..='~').contains(&char) {
-                    break;
-                }
-            }
-        }
-    }
-    plain
-}

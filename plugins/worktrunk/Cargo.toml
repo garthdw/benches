@@ -1,0 +1,16 @@
+[package]
+name = "benches-worktrunk"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+benches-plugin.workspace = true
+anyhow.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+benches-core = { workspace = true, features = ["test-support"] }
+tempfile.workspace = true

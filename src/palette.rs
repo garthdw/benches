@@ -27,8 +27,8 @@ const PALETTE_TOP: f32 = 96.0;
 /// Waits for typing to pause, as a lookup starts a login shell.
 const LOOKUP_DEBOUNCE: Duration = Duration::from_millis(250);
 const LOOKUP_TIMEOUT: Duration = Duration::from_secs(5);
-/// Longer than a lookup, as `wt switch --create` runs the project's `pre-start` hooks first.
-const WORKTREE_TIMEOUT: Duration = Duration::from_secs(120);
+/// What a page that loads no rows says.
+const NOTHING_FOUND: &str = "Nothing found";
 const HISTORY_ROWS: usize = 8;
 const PALETTE_PADDING: f32 = 8.0;
 const INPUT_PADDING_X: f32 = 10.0;
@@ -156,23 +156,13 @@ pub(crate) struct Busy {
 }
 
 /// A list the command centre shows in place of its rows, filtered by the input, such as the
-/// repository worktrees offered after ⌘↵ on the jump command's folder, or for the active project.
+/// rows a plugin answers with.
 pub(crate) struct Page {
     /// Shown until `pending` answers.
     pub(crate) loading: String,
-    pub(crate) when_empty: WhenEmpty,
     pub(crate) pending: Option<Answer>,
     pub(crate) rows: Vec<PageRow>,
     pub(crate) _cancel: CancelOnDrop,
-}
-
-/// What a page does once it loads no rows.
-#[derive(Clone, Debug, PartialEq)]
-pub(crate) enum WhenEmpty {
-    /// Closes the command centre and runs the action, as a jump folder needn't be a repository.
-    Run(Action),
-    /// Keeps the command centre open with the error.
-    Error(String),
 }
 
 pub(crate) struct PageRow {
@@ -229,48 +219,16 @@ fn rank_page<'a>(rows: &'a [PageRow], query: &str) -> Vec<VisibleRow<'a>> {
     ranked.into_iter().map(|(_, _, visible)| visible).collect()
 }
 
-/// A worktree's branch and path, which Enter opens as a project.
-pub(crate) fn worktree_row(worktree: jump::Worktree) -> PageRow {
-    let branch = worktree.branch.as_deref();
-    PageRow {
-        label: format!(
-            "{}  {}",
-            branch.unwrap_or("(detached)"),
-            jump::abbreviate_home(&worktree.path)
-        ),
-        detail: None,
-        keywords: Vec::new(),
-        action: Action::Jump(worktree.path),
-    }
-}
-
 impl Page {
     /// A page with its rows already, unless `pending` is set.
-    pub(crate) fn loaded(when_empty: WhenEmpty, rows: Vec<PageRow>) -> Self {
+    pub(crate) fn loaded(rows: Vec<PageRow>) -> Self {
         Self {
             loading: String::new(),
-            when_empty,
             pending: None,
             rows,
             _cancel: CancelOnDrop::default(),
         }
     }
-}
-
-/// A page of worktrees, loaded already unless `pending` is set.
-pub(crate) fn worktrees_page(when_empty: WhenEmpty, rows: Vec<PageRow>) -> Page {
-    Page {
-        loading: "Loading worktrees…".to_owned(),
-        ..Page::loaded(when_empty, rows)
-    }
-}
-
-/// What a page of the project at `root`'s worktrees does once it finds none.
-pub(crate) fn no_worktrees(root: &Path) -> WhenEmpty {
-    WhenEmpty::Error(format!(
-        "No worktrees found in {}",
-        jump::abbreviate_home(root)
-    ))
 }
 
 /// What ⌘↵ does on a row, offered beside Enter.
@@ -363,11 +321,6 @@ pub(crate) enum Action {
     SwitchTab(usize, usize, String),
     RestartTray(usize, String),
     StopTray(usize, String),
-    CreateWorktree(String),
-    /// Lists the worktrees of the named active project, filtered.
-    ListWorktrees(String, String),
-    /// Lists the worktrees of a folder, opening the folder itself when it has none.
-    Worktrees(PathBuf),
     Run(String),
     Tray(String),
     Plugin(PluginCall),
@@ -381,19 +334,12 @@ impl Action {
         matches!(self, Action::Tray(_) | Action::Jump(_))
     }
 
-    /// A plugin's row action on this row's subject, else the built-in one, which every jump
-    /// row has.
+    /// A plugin's row action on this row's subject.
     fn row_action(&self, plugins: &[Plugin]) -> Option<RowAction> {
         let Action::Jump(root) = self else {
             return None;
         };
-        let subject = Subject::Folder { path: root.clone() };
-        Some(
-            plugins::row_action(plugins, &subject).unwrap_or_else(|| RowAction {
-                hint: "worktrees".to_owned(),
-                action: Action::Worktrees(root.clone()),
-            }),
-        )
+        plugins::row_action(plugins, &Subject::Folder { path: root.clone() })
     }
 
     pub(crate) fn label(&self, working_directory: &Path) -> String {
@@ -407,17 +353,6 @@ impl Action {
             Action::SwitchTab(_, _, name) => format!("Switch to tab {name}"),
             Action::RestartTray(_, title) => format!("Restart {title}"),
             Action::StopTray(_, title) => format!("Stop {title}"),
-            Action::CreateWorktree(branch) => format!("Create worktree “{branch}”"),
-            Action::ListWorktrees(project, filter) if filter.is_empty() => {
-                format!("Open a worktree of {project}")
-            }
-            Action::ListWorktrees(project, filter) => {
-                format!("Open a worktree of {project} matching “{filter}”")
-            }
-            Action::Worktrees(root) => format!(
-                "Open a worktree of {}",
-                jump::relative_to(root, working_directory)
-            ),
             Action::Run(command) => format!("Run “{}” in a new tab", history::flattened(command)),
             Action::Tray(command) => {
                 format!("Run “{}” in the tray", history::flattened(command))
@@ -534,9 +469,8 @@ fn switch_actions(
 /// query, which goes just above it. Then the commands strongly matching the query, best first,
 /// then running the query, so Enter on a typed command always runs it. Below those come the commands
 /// matching only loosely, then the open projects and tabs matching the query, exact names first, then the active project's
-/// tray restarts and stops. A query of `wt` and one branch name puts creating that worktree
-/// first, and `wts` with an optional filter puts listing the active project's worktrees first.
-/// Everything but the fixed actions appears only once something is typed.
+/// tray restarts and stops. Plugin prefixes the query starts with, such as worktrunk's `wt`, put
+/// their rows first. Everything but the fixed actions appears only once something is typed.
 pub(crate) fn palette_actions(
     query: &str,
     jump: Option<&Path>,
@@ -547,11 +481,7 @@ pub(crate) fn palette_actions(
 ) -> Vec<Action> {
     let query = query.trim();
     let needle = query.to_lowercase();
-    let mut actions: Vec<Action> = create_worktree_action(query, workspace)
-        .into_iter()
-        .chain(list_worktrees_action(query, workspace))
-        .chain(plugins::prefix_actions(query, plugins, workspace, torn_off))
-        .collect();
+    let mut actions = plugins::prefix_actions(query, plugins, workspace, torn_off);
     if query.is_empty() {
         actions.extend(
             COMMANDS
@@ -626,26 +556,6 @@ pub(crate) fn palette_actions(
     actions
 }
 
-/// `wt <branch>` with exactly one branch name, which `wt` could not take for an option.
-fn create_worktree_action(query: &str, workspace: &Workspace) -> Option<Action> {
-    let branch = query.strip_prefix("wt ")?.trim();
-    let is_branch =
-        !branch.is_empty() && !branch.starts_with('-') && !branch.contains(char::is_whitespace);
-    (is_branch && workspace.project().is_some()).then(|| Action::CreateWorktree(branch.to_owned()))
-}
-
-fn list_worktrees_action(query: &str, workspace: &Workspace) -> Option<Action> {
-    let filter = match query.strip_prefix("wts")? {
-        "" => "",
-        rest => rest.strip_prefix(' ')?,
-    };
-    let project = workspace.project()?;
-    Some(Action::ListWorktrees(
-        project.name.clone(),
-        filter.trim().to_owned(),
-    ))
-}
-
 pub(crate) fn open_palette(state: &mut State, tx: &mut Tx) {
     open_palette_with(state, "", tx);
 }
@@ -712,23 +622,6 @@ pub(crate) fn poll_history(state: &mut State) -> bool {
     true
 }
 
-/// Keeps the command centre open until `wt` answers, as its hooks can take a while.
-fn create_worktree(state: &mut State, branch: &str) {
-    let Some(root) = state.active_root() else {
-        return;
-    };
-    let cancel = Cancel::default();
-    let (shell, branch) = (state.config.shell.clone(), branch.to_owned());
-    let result = spawn_waking(state.waker.clone(), {
-        let cancel = cancel.clone();
-        move || {
-            jump::create_worktree(&shell, &root, &branch, WORKTREE_TIMEOUT, &cancel)
-                .map(|path| Outcome::Run(Action::Jump(path)))
-        }
-    });
-    start_busy(state, "Creating worktree…".to_owned(), "", result, cancel);
-}
-
 /// Keeps the command centre busy with `label` until `result` answers, which Escape cancels.
 /// Rows it answers with open as a page filtered by `filter`.
 pub(crate) fn start_busy(
@@ -759,7 +652,7 @@ pub(crate) fn poll_busy(state: &mut State, tx: &mut Tx) -> bool {
     };
     let busy = state.palette.busy.take();
     if let (Some(busy), Ok(Outcome::Rows(_))) = (busy, &result) {
-        let page = Page::loaded(nothing_found(), Vec::new());
+        let page = Page::loaded(Vec::new());
         open_page(state, page, &busy.filter, tx);
     }
     take_outcome(state, result, tx);
@@ -770,7 +663,7 @@ pub(crate) fn poll_busy(state: &mut State, tx: &mut Tx) -> bool {
 fn take_outcome(state: &mut State, result: anyhow::Result<Outcome>, tx: &mut Tx) {
     match result {
         Ok(Outcome::Run(action)) => close_and_run(state, &action, tx),
-        Ok(Outcome::Rows(rows)) => fill_page(state, rows, tx),
+        Ok(Outcome::Rows(rows)) => fill_page(state, rows),
         Err(error) => show_error(state, &error),
     }
 }
@@ -778,11 +671,6 @@ fn take_outcome(state: &mut State, result: anyhow::Result<Outcome>, tx: &mut Tx)
 pub(crate) fn show_error(state: &mut State, error: &anyhow::Error) {
     state.palette.open = true;
     state.palette.error = Some(format!("{error:#}"));
-}
-
-/// What a page that loads no rows says.
-pub(crate) fn nothing_found() -> WhenEmpty {
-    WhenEmpty::Error("Nothing found".to_owned())
 }
 
 /// Shows `page` in place of the command centre's rows, with `filter` typed.
@@ -824,49 +712,11 @@ pub(crate) fn run_action(state: &mut State, action: &Action, tx: &mut Tx) {
         }
         Action::RestartTray(index, _) => tray_action(state, *index, Some("restart")),
         Action::StopTray(index, _) => tray_action(state, *index, Some("stop")),
-        Action::CreateWorktree(branch) => create_worktree(state, branch),
-        Action::ListWorktrees(_, filter) => list_project_worktrees(state, filter, tx),
-        Action::Worktrees(root) => list_worktrees(
-            state,
-            root.clone(),
-            WhenEmpty::Run(Action::Jump(root.clone())),
-            "",
-            tx,
-        ),
         Action::Run(command) => open_tab(state, &history::flattened(command), Some(command), None),
         Action::Tray(command) => open_tray(state, command),
         Action::Plugin(call) => plugins::invoke(state, call, tx),
         Action::Effects(_, effects) => plugins::run_effects(state, effects, tx),
     }
-}
-
-/// Opens the command centre on the active project's worktrees, filtered by `filter`.
-pub(crate) fn list_project_worktrees(state: &mut State, filter: &str, tx: &mut Tx) {
-    if let Some(root) = state.active_root() {
-        state.palette.open = true;
-        let when_empty = no_worktrees(&root);
-        list_worktrees(state, root, when_empty, filter, tx);
-    }
-}
-
-fn list_worktrees(
-    state: &mut State,
-    root: PathBuf,
-    when_empty: WhenEmpty,
-    filter: &str,
-    tx: &mut Tx,
-) {
-    let shell = state.config.shell.clone();
-    let pending = spawn_waking(state.waker.clone(), move || {
-        let worktrees = jump::worktrees(&shell, &root, LOOKUP_TIMEOUT).log_err("wt list");
-        let rows = worktrees.unwrap_or_default().into_iter().map(worktree_row);
-        Ok(Outcome::Rows(rows.collect()))
-    });
-    let page = Page {
-        pending: Some(pending),
-        ..worktrees_page(when_empty, Vec::new())
-    };
-    open_page(state, page, filter, tx);
 }
 
 pub(crate) fn poll_page(state: &mut State, tx: &mut Tx) -> bool {
@@ -884,18 +734,15 @@ pub(crate) fn poll_page(state: &mut State, tx: &mut Tx) -> bool {
     true
 }
 
-/// Gives the page its rows, or does what the page does without any.
-fn fill_page(state: &mut State, rows: Vec<PageRow>, tx: &mut Tx) {
+/// Gives the page its rows, or says it found none.
+fn fill_page(state: &mut State, rows: Vec<PageRow>) {
     let Some(page) = &mut state.palette.page else {
         return;
     };
-    if !rows.is_empty() {
+    if rows.is_empty() {
+        state.palette.error = Some(NOTHING_FOUND.to_owned());
+    } else {
         page.rows = rows;
-        return;
-    }
-    match page.when_empty.clone() {
-        WhenEmpty::Run(action) => close_and_run(state, &action, tx),
-        WhenEmpty::Error(error) => state.palette.error = Some(error),
     }
 }
 
@@ -1678,22 +1525,20 @@ mod tests {
         assert_eq!(runtime.state.workspace.projects[0].tabs.len(), 4);
     }
 
-    fn worktree(branch: &str, path: &str) -> PageRow {
-        worktree_row(jump::Worktree {
-            branch: Some(branch.to_owned()),
-            path: PathBuf::from(path),
-        })
+    /// A row opening the folder at `path`, as the worktrunk plugin answers.
+    fn folder_row(name: &str, path: &str) -> PageRow {
+        let path = PathBuf::from(path);
+        let label = format!("{name}  {}", benches_plugin::abbreviate_home(&path));
+        PageRow {
+            label: label.clone(),
+            detail: None,
+            keywords: Vec::new(),
+            action: Action::Effects(label, vec![Effect::OpenProject { path }]),
+        }
     }
 
-    fn loaded(rows: Vec<PageRow>) -> Page {
-        worktrees_page(
-            WhenEmpty::Run(Action::Jump(PathBuf::from("/dev/site"))),
-            rows,
-        )
-    }
-
-    /// The branches the visible worktree rows show.
-    fn branches(runtime: &Runtime<State>) -> Vec<String> {
+    /// The names the visible folder rows show.
+    fn names(runtime: &Runtime<State>) -> Vec<String> {
         runtime
             .state
             .visible_rows()
@@ -1711,39 +1556,37 @@ mod tests {
     }
 
     #[test]
-    fn the_jump_row_hints_at_worktrees() {
+    fn the_jump_row_offers_command_enter_only_with_a_plugin_row_action() {
         let mut runtime = jump_runtime();
+        runtime.invalidate();
         runtime.frame(0.0);
-        assert!(runtime.find("palette-alternative").is_some());
+        assert_eq!(
+            runtime.state.palette_rows(false).actions[0],
+            Action::Jump(PathBuf::from("/dev/site"))
+        );
+        assert!(runtime.find("palette-alternative").is_none());
+        press(&mut runtime, Key::Enter, command());
+        assert!(runtime.state.palette.page.is_none());
     }
 
     #[test]
-    fn command_enter_on_the_jump_row_lists_worktrees_and_enter_opens_one() {
+    fn enter_on_a_page_row_opens_its_folder_or_selects_it_if_open() {
         let mut runtime = jump_runtime();
-        press(&mut runtime, Key::Enter, command());
-        assert!(runtime.state.palette.open);
-        assert!(runtime.state.palette.page.is_some());
-        let found = vec![
-            worktree("main", "/dev/site"),
-            worktree("feature", "/dev/site.feature"),
-        ];
-        runtime.state.palette.page = Some(loaded(found));
-        press(&mut runtime, Key::Down, Mods::default());
+        runtime.state.palette.page = Some(Page::loaded(vec![
+            folder_row("main", "/dev/site"),
+            folder_row("feature", "/dev/site.feature"),
+        ]));
+        press(&mut runtime, Key::Text("feat".into()), Mods::default());
         press(&mut runtime, Key::Enter, Mods::default());
         let workspace = &runtime.state.workspace;
         assert_eq!(workspace.projects.len(), 3);
         assert_eq!(workspace.projects[2].root, Path::new("/dev/site.feature"));
         assert!(!runtime.state.palette.open);
-    }
 
-    #[test]
-    fn an_open_worktree_is_selected_rather_than_reopened() {
         let mut runtime = jump_runtime();
         let root = runtime.state.workspace.projects[1].root.clone();
-        runtime.state.palette.page = Some(loaded(vec![worktree_row(jump::Worktree {
-            branch: None,
-            path: root,
-        })]));
+        let open = folder_row("(detached)", root.to_str().unwrap());
+        runtime.state.palette.page = Some(Page::loaded(vec![open]));
         press(&mut runtime, Key::Enter, Mods::default());
         assert_eq!(runtime.state.workspace.projects.len(), 2);
         assert_eq!(runtime.state.workspace.active, 1);
@@ -1751,17 +1594,15 @@ mod tests {
     }
 
     #[test]
-    fn entering_worktree_mode_clears_the_query_and_typing_filters_the_list() {
-        let mut runtime = jump_runtime();
-        press(&mut runtime, Key::Enter, command());
-        assert_eq!(runtime.state.palette.edit.text, "");
-        runtime.state.palette.page = Some(loaded(vec![
-            worktree("main", "/dev/site"),
-            worktree("feature", "/dev/site.feature"),
-            worktree("redesign", "/dev/site.redesign"),
+    fn typing_filters_a_page_and_enter_opens_the_match() {
+        let mut runtime = palette_runtime();
+        runtime.state.palette.page = Some(Page::loaded(vec![
+            folder_row("main", "/dev/site"),
+            folder_row("feature", "/dev/site.feature"),
+            folder_row("redesign", "/dev/site.redesign"),
         ]));
         press(&mut runtime, Key::Text("rdsn".into()), Mods::default());
-        assert_eq!(branches(&runtime), ["redesign"]);
+        assert_eq!(names(&runtime), ["redesign"]);
         for _ in 0..3 {
             press(&mut runtime, Key::Down, Mods::default());
         }
@@ -1783,12 +1624,12 @@ mod tests {
         let hidden = home.file_name().unwrap().to_str().unwrap().to_owned();
         let mut runtime = palette_runtime();
         let site = home.join("dev/site");
-        runtime.state.palette.page = Some(loaded(vec![
-            worktree("main", site.to_str().unwrap()),
-            worktree("feature", &format!("{}.feature", site.display())),
+        runtime.state.palette.page = Some(Page::loaded(vec![
+            folder_row("main", site.to_str().unwrap()),
+            folder_row("feature", &format!("{}.feature", site.display())),
         ]));
         press(&mut runtime, Key::Text(hidden.clone()), Mods::default());
-        assert_eq!(branches(&runtime), Vec::<String>::new(), "{hidden}");
+        assert_eq!(names(&runtime), Vec::<String>::new(), "{hidden}");
     }
 
     fn page_row(label: &str, keywords: &[&str]) -> PageRow {
@@ -1811,7 +1652,7 @@ mod tests {
     #[test]
     fn page_rows_rank_best_first_with_keyword_only_matches_last() {
         let mut runtime = palette_runtime();
-        runtime.state.palette.page = Some(loaded(vec![
+        runtime.state.palette.page = Some(Page::loaded(vec![
             page_row("alpha", &["deploy"]),
             page_row("a deploy b", &[]),
             page_row("deploy", &[]),
@@ -1823,7 +1664,7 @@ mod tests {
     #[test]
     fn a_page_row_highlights_the_characters_that_matched() {
         let mut runtime = palette_runtime();
-        runtime.state.palette.page = Some(loaded(vec![page_row("redesign", &[])]));
+        runtime.state.palette.page = Some(Page::loaded(vec![page_row("redesign", &[])]));
         press(&mut runtime, Key::Text("rdsn".into()), Mods::default());
         assert_eq!(runtime.state.visible_rows()[0].positions, [0, 2, 4, 7]);
     }
@@ -1831,7 +1672,7 @@ mod tests {
     #[test]
     fn the_page_selection_follows_its_row_while_it_still_matches() {
         let mut runtime = palette_runtime();
-        runtime.state.palette.page = Some(loaded(vec![
+        runtime.state.palette.page = Some(Page::loaded(vec![
             page_row("fa", &[]),
             page_row("fb", &[]),
             page_row("fab", &[]),
@@ -1852,7 +1693,7 @@ mod tests {
     #[test]
     fn a_filter_matching_nothing_leaves_enter_with_nothing_to_open() {
         let mut runtime = jump_runtime();
-        runtime.state.palette.page = Some(loaded(vec![worktree("main", "/dev/site")]));
+        runtime.state.palette.page = Some(Page::loaded(vec![folder_row("main", "/dev/site")]));
         press(&mut runtime, Key::Text("zzz".into()), Mods::default());
         press(&mut runtime, Key::Enter, Mods::default());
         assert!(runtime.state.palette.open);
@@ -1860,43 +1701,40 @@ mod tests {
     }
 
     #[test]
-    fn no_worktrees_falls_back_to_opening_the_jump_target() {
-        let mut runtime = jump_runtime();
+    fn a_page_that_loads_no_rows_says_so() {
+        let mut runtime = palette_runtime();
         let (sender, receiver) = mpsc::channel();
         runtime.state.palette.page = Some(Page {
-            when_empty: WhenEmpty::Run(Action::Jump(PathBuf::from("/dev/elsewhere"))),
             pending: Some(receiver),
-            ..loaded(Vec::new())
+            ..Page::loaded(Vec::new())
         });
         assert!(!poll_page(&mut runtime.state, &mut Tx::default()));
-        assert!(runtime.state.palette.open);
         sender.send(Ok(Outcome::Rows(Vec::new()))).unwrap();
         assert!(poll_page(&mut runtime.state, &mut Tx::default()));
-        let workspace = &runtime.state.workspace;
-        assert_eq!(workspace.projects[2].root, Path::new("/dev/elsewhere"));
-        assert!(!runtime.state.palette.open);
+        assert!(runtime.state.palette.open);
+        assert_eq!(runtime.state.palette.error.as_deref(), Some(NOTHING_FOUND));
     }
 
     #[test]
-    fn closing_the_palette_while_worktrees_load_does_not_open_a_project() {
-        let mut runtime = jump_runtime();
+    fn closing_the_palette_while_a_page_loads_does_not_run_its_answer() {
+        let mut runtime = palette_runtime();
         let (sender, receiver) = mpsc::channel();
-        press(&mut runtime, Key::Enter, command());
-        if let Some(page) = &mut runtime.state.palette.page {
-            page.when_empty = WhenEmpty::Run(Action::Jump(PathBuf::from("/dev/elsewhere")));
-            page.pending = Some(receiver);
-        }
+        runtime.state.palette.page = Some(Page {
+            pending: Some(receiver),
+            ..Page::loaded(Vec::new())
+        });
         press(&mut runtime, Key::Escape, Mods::default());
         // The poll after Escape may already have dropped the page, and with it the receiver.
-        sender.send(Ok(Outcome::Rows(Vec::new()))).ok();
+        let open = Action::Jump(PathBuf::from("/dev/elsewhere"));
+        sender.send(Ok(Outcome::Run(open))).ok();
         poll_page(&mut runtime.state, &mut Tx::default());
         assert_eq!(runtime.state.workspace.projects.len(), 2);
     }
 
     #[test]
-    fn escape_closes_the_worktree_list_and_reopening_resets_it() {
-        let mut runtime = jump_runtime();
-        press(&mut runtime, Key::Enter, command());
+    fn escape_closes_a_page_and_reopening_resets_it() {
+        let mut runtime = palette_runtime();
+        runtime.state.palette.page = Some(Page::loaded(vec![page_row("main", &[])]));
         press(&mut runtime, Key::Escape, Mods::default());
         assert!(!runtime.state.palette.open);
         press_command(&mut runtime, Command::Palette);
@@ -1944,237 +1782,6 @@ mod tests {
         press(&mut runtime, Key::Down, Mods::default());
         runtime.frame(0.0);
         assert_eq!(runtime.state.palette.selected, 1);
-    }
-
-    #[test]
-    fn the_wt_prefix_offers_creating_a_worktree_first() {
-        let workspace = one_project();
-        let create = Action::CreateWorktree("feature-x".to_owned());
-        let actions = main_window_actions("wt feature-x", None, &workspace, &Config::default());
-        assert_eq!(actions[0], create);
-        assert!(actions.contains(&Action::Run("wt feature-x".to_owned())));
-        for query in [
-            "feature-x",
-            "wt",
-            "wt ",
-            "wt -x",
-            "wt two words",
-            "wtf x",
-            "",
-        ] {
-            assert!(
-                !main_window_actions(query, None, &workspace, &Config::default())
-                    .iter()
-                    .any(|action| matches!(action, Action::CreateWorktree(_))),
-                "{query:?}"
-            );
-        }
-        let none = main_window_actions(
-            "wt feature-x",
-            None,
-            &Workspace::default(),
-            &Config::default(),
-        );
-        assert!(!none.contains(&create));
-    }
-
-    #[test]
-    fn the_wts_query_offers_listing_the_current_projects_worktrees_first() {
-        let workspace = one_project();
-        let list = |filter: &str| Action::ListWorktrees("benches".to_owned(), filter.to_owned());
-        for (query, filter) in [
-            ("wts", ""),
-            (" wts ", ""),
-            ("wts fea", "fea"),
-            ("wts  a b", "a b"),
-        ] {
-            let actions = main_window_actions(query, None, &workspace, &Config::default());
-            assert_eq!(actions[0], list(filter), "{query:?}");
-        }
-        for query in ["wt", "wtsx", "wtsx a", ""] {
-            assert!(
-                !main_window_actions(query, None, &workspace, &Config::default())
-                    .iter()
-                    .any(|action| matches!(action, Action::ListWorktrees(..))),
-                "{query:?}"
-            );
-        }
-        let none = main_window_actions("wts", None, &Workspace::default(), &Config::default());
-        assert!(!none.contains(&list("")));
-        assert_eq!(
-            list("fea").label(Path::new("/")),
-            "Open a worktree of benches matching “fea”"
-        );
-    }
-
-    #[test]
-    fn enter_on_wts_lists_the_current_projects_worktrees_filtered_and_enter_opens_one() {
-        let mut runtime = palette_runtime();
-        let root = runtime.state.active_root().unwrap();
-        press(&mut runtime, Key::Text("wts feat".into()), Mods::default());
-        press(&mut runtime, Key::Enter, Mods::default());
-        assert!(runtime.state.palette.open);
-        assert_eq!(runtime.state.palette.edit.text, "feat");
-        let page = runtime.state.palette.page.as_ref().unwrap();
-        assert_eq!(page.when_empty, no_worktrees(&root));
-        runtime.state.palette.page = Some(loaded(vec![
-            worktree("main", "/dev/site"),
-            worktree("feature", "/dev/site.feature"),
-        ]));
-        assert_eq!(branches(&runtime), ["feature"]);
-        press(&mut runtime, Key::Enter, Mods::default());
-        let workspace = &runtime.state.workspace;
-        assert_eq!(workspace.projects.len(), 3);
-        assert_eq!(workspace.projects[2].root, Path::new("/dev/site.feature"));
-        assert!(!runtime.state.palette.open);
-    }
-
-    #[test]
-    fn no_worktrees_for_the_current_project_says_so_instead_of_closing() {
-        let mut runtime = palette_runtime();
-        let (sender, receiver) = mpsc::channel();
-        press(&mut runtime, Key::Text("wts".into()), Mods::default());
-        press(&mut runtime, Key::Enter, Mods::default());
-        if let Some(page) = &mut runtime.state.palette.page {
-            page.pending = Some(receiver);
-        }
-        sender.send(Ok(Outcome::Rows(Vec::new()))).unwrap();
-        assert!(poll_page(&mut runtime.state, &mut Tx::default()));
-        runtime.invalidate();
-        runtime.frame(1.0);
-        assert!(runtime.state.palette.open);
-        assert_eq!(runtime.state.workspace.projects.len(), 2);
-        assert_eq!(runtime.state.workspace.active, 0);
-        let error = runtime.state.palette.error.as_deref().unwrap();
-        assert!(error.starts_with("No worktrees found in "), "{error}");
-        assert!(runtime.find("palette-error").is_some());
-    }
-
-    #[test]
-    fn worktree_commands_are_searchable_only_with_a_project() {
-        for (query, command) in [
-            ("open worktree", Command::OpenWorktree),
-            ("create worktree", Command::CreateWorktree),
-        ] {
-            let action = Action::Command(command);
-            let actions = main_window_actions(query, None, &one_project(), &Config::default());
-            assert!(actions.contains(&action), "{query}");
-            let none = main_window_actions(query, None, &Workspace::default(), &Config::default());
-            assert!(!none.contains(&action), "{query}");
-            assert!(
-                !main_window_actions("", None, &one_project(), &Config::default())
-                    .contains(&action)
-            );
-        }
-    }
-
-    #[test]
-    fn the_open_worktree_command_lists_the_current_projects_worktrees() {
-        let mut runtime = workspace_runtime();
-        let root = runtime.state.active_root().unwrap();
-        let mut tx = Tx::default();
-        run_command(&mut runtime.state, Command::OpenWorktree, &mut tx);
-        assert!(runtime.state.palette.open);
-        let page = runtime.state.palette.page.as_ref().unwrap();
-        assert_eq!(page.when_empty, no_worktrees(&root));
-    }
-
-    #[test]
-    fn the_create_worktree_command_opens_the_command_centre_with_wt_typed() {
-        let mut runtime = palette_runtime();
-        press(
-            &mut runtime,
-            Key::Text("create worktree".into()),
-            Mods::default(),
-        );
-        press(&mut runtime, Key::Enter, Mods::default());
-        assert!(runtime.state.palette.open);
-        assert_eq!(runtime.state.palette.edit.text, "wt ");
-        assert_eq!(runtime.state.palette.edit.range(), (3, 3));
-        press(&mut runtime, Key::Text("feature-x".into()), Mods::default());
-        assert_eq!(
-            runtime.state.palette_rows(false).actions[0],
-            Action::CreateWorktree("feature-x".to_owned())
-        );
-    }
-
-    fn create_worktree_from_palette(shell: PathBuf, branch: &str) -> Runtime<State> {
-        let mut state = workspace_state();
-        state.config.shell = shell;
-        state.workspace.projects[0].root = std::env::temp_dir();
-        let mut runtime = runtime_with(state);
-        press_command(&mut runtime, Command::Palette);
-        press(
-            &mut runtime,
-            Key::Text(format!("wt {branch}")),
-            Mods::default(),
-        );
-        press(&mut runtime, Key::Enter, Mods::default());
-        runtime
-    }
-
-    fn poll_until_created(runtime: &mut Runtime<State>) {
-        frame_until(runtime, "the worktree creation to end", |runtime| {
-            runtime.state.palette.busy.is_none()
-        });
-    }
-
-    #[test]
-    fn creating_a_worktree_runs_wt_switch_and_opens_the_result_as_a_project() {
-        let created = tempfile::tempdir().unwrap();
-        let (_directory, shell, record) = stub_shell(&format!(
-            "echo '{{\"path\":\"{}\"}}'",
-            created.path().display()
-        ));
-        let mut runtime = create_worktree_from_palette(shell, "feature-x");
-        assert!(runtime.state.palette.open);
-        assert!(runtime.find("palette-0").is_some());
-        poll_until_created(&mut runtime);
-        let workspace = &runtime.state.workspace;
-        assert_eq!(workspace.projects.len(), 3);
-        assert_eq!(workspace.active, 2);
-        assert_eq!(workspace.projects[2].root, created.path());
-        assert!(!runtime.state.palette.open);
-        let args = std::fs::read_to_string(record).unwrap();
-        assert!(
-            args.contains("wt switch --create --no-cd --format=json \"$@\""),
-            "{args}"
-        );
-        assert!(args.contains("benches\nfeature-x\n"));
-    }
-
-    #[test]
-    fn a_refused_worktree_keeps_the_command_centre_open_with_the_reason() {
-        let (_directory, shell, _) =
-            stub_shell("echo '✗ Branch feature-x already exists' >&2; exit 1");
-        let mut runtime = create_worktree_from_palette(shell, "feature-x");
-        poll_until_created(&mut runtime);
-        runtime.frame(1000.0);
-        assert_eq!(runtime.state.workspace.projects.len(), 2);
-        assert!(runtime.state.palette.open);
-        assert_eq!(
-            runtime.state.palette.error.as_deref(),
-            Some("✗ Branch feature-x already exists")
-        );
-        assert!(runtime.find("palette-error").is_some());
-    }
-
-    #[test]
-    fn escape_cancels_a_running_worktree_creation_without_opening_a_project() {
-        let pids = tempfile::tempdir().unwrap();
-        let pid_file = pids.path().join("pid");
-        let (_directory, shell, _) = stub_shell(&format!(
-            "echo $$ > '{}'; echo '{{\"path\":\"/tmp\"}}'; sleep 30",
-            pid_file.display()
-        ));
-        let mut runtime = create_worktree_from_palette(shell, "feature-x");
-        let pid = wait_for_pid(&pid_file);
-        press(&mut runtime, Key::Escape, Mods::default());
-        assert!(runtime.state.palette.busy.is_none());
-        assert!(!runtime.state.palette.open);
-        wait_for_pid_exit(pid, Duration::from_secs(15), "wt");
-        runtime.frame(1000.0);
-        assert_eq!(runtime.state.workspace.projects.len(), 2);
     }
 
     #[test]

@@ -7,13 +7,13 @@ use libghostty_vt::effect::ClipboardLocation;
 use crate::app::{Confirm, State};
 use anyhow::Context;
 
-use crate::jump;
-use crate::palette::{Action, Page, PageRow, WhenEmpty, worktree_row, worktrees_page};
+use crate::palette::{Action, Page, PageRow};
 use crate::session::Session;
 use crate::workspace::{Project, Status, Tab};
 use benches_core::grid::{Grid, GridBuilder, Presentation, new_terminal};
 use benches_core::protocol::{Progress, ProgressKind};
 use benches_core::search::Searcher;
+use benches_plugin::Effect;
 
 pub(crate) const SCENE_FIXTURE: &[u8] = b"\x1b[1;32mbenches\x1b[0m fixture\r\n\x1b[31mred\x1b[0m \x1b[42;30m on green \x1b[0m \x1b[7minverse\x1b[0m\r\na != b // c == d ... \x1b[1m!=\x1b[0m \x1b[3m!=\x1b[0m\r\n$ ";
 const SCENE_UNICODE: &str = concat!(
@@ -261,9 +261,8 @@ pub(crate) const SCENES: &[Scene] = &[
     ("no-worktrees", |state| {
         show_workspace_scene(state);
         state.palette.open = true;
-        let error = "No worktrees found in ~/dev/site".to_owned();
-        state.palette.page = Some(worktrees_page(WhenEmpty::Error(error.clone()), Vec::new()));
-        state.palette.error = Some(error);
+        state.palette.page = Some(Page::loaded(Vec::new()));
+        state.palette.error = Some("No worktrees found in ~/dev/site".to_owned());
     }),
     ("plugin-page", |state| {
         show_workspace_scene(state);
@@ -275,36 +274,32 @@ pub(crate) const SCENES: &[Scene] = &[
             keywords: keywords.iter().map(|&word| word.to_owned()).collect(),
             action: Action::Run(label.to_owned()),
         };
-        state.palette.page = Some(Page::loaded(
-            WhenEmpty::Error("Nothing found".to_owned()),
-            vec![
-                row("deploy", Some("production · 2m ago"), &[]),
-                row("staging", Some("dependabot bump"), &[]),
-                row("rollback", None, &["deploy"]),
-                row("main", Some("~/dev/site"), &[]),
-            ],
-        ));
+        state.palette.page = Some(Page::loaded(vec![
+            row("deploy", Some("production · 2m ago"), &[]),
+            row("staging", Some("dependabot bump"), &[]),
+            row("rollback", None, &["deploy"]),
+            row("main", Some("~/dev/site"), &[]),
+        ]));
     }),
     ("worktrees", |state| {
         show_workspace_scene(state);
         state.palette.edit = TextEdit::new("site");
         state.palette.open = true;
-        state.palette.page = Some(worktrees_page(
-            WhenEmpty::Run(Action::Jump(PathBuf::from("/Users/me/dev/site"))),
-            [
-                jump::Worktree {
-                    branch: Some("main".to_owned()),
-                    path: PathBuf::from("/Users/me/dev/site"),
-                },
-                jump::Worktree {
-                    branch: Some("redesign".to_owned()),
-                    path: PathBuf::from("/Users/me/dev/site.redesign"),
-                },
-            ]
-            .into_iter()
-            .map(worktree_row)
-            .collect(),
-        ));
+        // As the worktrunk plugin answers.
+        let row = |branch: &str, path: &str| {
+            let label = format!("{branch}  {path}");
+            let path = PathBuf::from(path);
+            PageRow {
+                label: label.clone(),
+                detail: None,
+                keywords: Vec::new(),
+                action: Action::Effects(label, vec![Effect::OpenProject { path }]),
+            }
+        };
+        state.palette.page = Some(Page::loaded(vec![
+            row("main", "/Users/me/dev/site"),
+            row("redesign", "/Users/me/dev/site.redesign"),
+        ]));
     }),
     ("tray", show_tray_scene),
     ("progress", show_progress_scene),

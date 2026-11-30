@@ -4,6 +4,8 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 publish.workspace = true
+# The workspace builds plugin executables too.
+default-run = "benches"
 
 [dependencies]
 benches-core.workspace = true
@@ -43,8 +45,8 @@ benches-font = { workspace = true, features = ["test-support"] }
 tempfile.workspace = true
 
 [workspace]
-members = ["crates/*"]
-default-members = [".", "crates/*"]
+members = ["crates/*", "plugins/*"]
+default-members = [".", "crates/*", "plugins/*"]
 
 [workspace.package]
 version = "0.1.0"

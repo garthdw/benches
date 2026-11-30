@@ -1,0 +1,45 @@
+#:schema ../../schema/plugin.schema.json
+name = "worktrunk"
+description = "Git worktrees through Worktrunk's `wt`"
+exec = "benches-worktrunk"
+requires = ["wt"]
+
+[[command]]
+id = "open"
+label = "Open worktree…"
+when = "project"
+invoke = "list"
+loading = "Loading worktrees…"
+
+[[command]]
+id = "create"
+label = "Create worktree…"
+when = "project"
+fill = "wt "
+
+# One branch name, which `wt` couldn't take for an option.
+[[prefix]]
+id = "create"
+prefix = "wt "
+arg = '^[^-\s]\S*$'
+label = "Create worktree “{arg}”"
+when = "project"
+busy = "Creating worktree…"
+# `wt switch --create` runs the project's `pre-start` hooks first.
+timeout = "120s"
+
+[[prefix]]
+id = "list"
+prefix = "wts"
+arg = '^(| .*)$'
+label = "Open a worktree of {project.name}"
+label_with_arg = "Open a worktree of {project.name} matching “{arg}”"
+when = "project"
+loading = "Loading worktrees…"
+
+[[row_action]]
+id = "list"
+subject = "folder"
+chord = "mod+enter"
+hint = "worktrees"
+loading = "Loading worktrees…"

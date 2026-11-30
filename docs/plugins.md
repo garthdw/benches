@@ -1,6 +1,6 @@
 # Command palette plugins
 
-Status: phases 1 and 2 implemented: the host and oneshot runner load plugins, while worktrunk is still built in.
+Status: phases 1 to 3 implemented: the host and oneshot runner load plugins, and worktrunk is a bundled plugin.
 
 Plugins are separate executables described by a `plugin.toml` manifest and spoken to in JSON Lines. They return rows and effects, and the palette stays the only code that touches UI. Worktrunk (`wt`, `wts`, ⌘↵ worktrees on a jump folder) becomes the first plugin, with no visible change.
 
@@ -52,7 +52,7 @@ Everything the palette shows before Enter comes from `plugin.toml`, so typing `w
 ```toml
 name = "worktrunk"
 description = "Git worktrees through Worktrunk's `wt`"
-exec = "benches-worktrunk"   # relative to the plugin dir, else resolved by the login shell
+exec = "benches-worktrunk"   # in the plugin dir or beside Benches, else resolved by the login shell
 requires = ["wt"]            # hidden unless `command -v wt` succeeds (checked once, cached)
 
 [[command]]
@@ -144,15 +144,15 @@ The host goes in `benches-core` so it stays free of Rune; only the palette glue 
 
 | Location | Holds |
 | --- | --- |
-| `crates/benches-plugin` (new, `plugin.rs` root) | Protocol and manifest types, serde only; shared by the host and Rust plugins |
-| `benches-core::process` | `run`, `login_args`, `Cancel`, `strip_escapes`, moved out of `src/jump.rs`, with errors naming the command |
+| `crates/benches-plugin` (new, `plugin.rs` root) | Protocol and manifest types, serde only, and `strip_escapes` and `abbreviate_home`; shared by the host and Rust plugins |
+| `benches-core::process` | `run`, `login_args` and `Cancel`, moved out of `src/jump.rs`, with errors naming the command |
 | `benches-core::plugins` | Discovery, manifest validation, `requires` probing, oneshot and persistent runners |
 | `src/palette.rs` | `Action::Plugin{plugin, contribution, row}`; `Page` and `Busy` replacing `WorktreeChoice` and `Creation`; one debounced `Lookup` replacing `JumpLookup`'s own debounce; ranking bands |
 | `plugins/worktrunk/` (new binary `benches-worktrunk`) | The `wt list` and `wt switch --create` code and tests from `jump.rs` |
 
 **Ranking** keeps today's order: prefix rows first, as `wt` and `wts` are now; plugin commands fuzzy-ranked with `COMMANDS`; row actions as ⌘↵ hints.
 
-**Discovery**: bundled plugins first (`Benches.app/Contents/Resources/plugins`, or `PREFIX/share/benches/plugins` on Linux beside terminfo, through `dirs.rs`), then `~/.config/benches/plugins/*`. A user plugin with the same name overrides a bundled one. `plugins.disabled = ["worktrunk"]` in the config turns one off, and Reload Config rescans.
+**Discovery**: bundled plugins first (`Benches.app/Contents/Resources/plugins`, or `PREFIX/share/benches/plugins` on Linux beside terminfo, through `dirs.rs`; a debug build reads the source tree's `plugins/`), then `~/.config/benches/plugins/*`. A bundled plugin's executable sits beside the app's (`Contents/MacOS`, `PREFIX/bin`), where code belongs in a signed bundle. A user plugin with the same name overrides a bundled one. `plugins.disabled = ["worktrunk"]` in the config turns one off, and Reload Config rescans.
 
 **Trust**: plugins run with the user's privileges, like their shell config. Arguments go in as argv, never spliced into a script, as `login_args` does. No sandbox, and the docs say so.
 
