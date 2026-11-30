@@ -17,7 +17,8 @@ pub struct Manifest {
     /// Unique among plugins. A user plugin overrides a bundled one with the same name.
     pub name: String,
     pub description: Option<String>,
-    /// The executable, relative to the plugin's folder, else found by the login shell.
+    /// The executable, in the plugin's folder or beside the Benches executable, else found by
+    /// the login shell.
     pub exec: String,
     /// Commands the login shell must find, or the plugin stays hidden.
     #[serde(default)]

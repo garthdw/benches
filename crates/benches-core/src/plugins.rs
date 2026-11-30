@@ -79,14 +79,16 @@ impl Plugin {
             .unwrap_or(DEFAULT_TIMEOUT)
     }
 
-    /// The executable in the plugin's folder, else the name for the login shell to find.
-    fn exec(&self) -> String {
-        let bundled = self.dir.join(&self.manifest.exec);
-        if bundled.is_file() {
-            bundled.display().to_string()
-        } else {
-            self.manifest.exec.clone()
-        }
+    /// The executable in the plugin's folder, else in `app_dir`, the folder of the Benches
+    /// executable, where a bundled plugin's lives, else the name for the login shell to find.
+    fn exec(&self, app_dir: Option<&Path>) -> String {
+        let exec = &self.manifest.exec;
+        [Some(self.dir.as_path()), app_dir]
+            .into_iter()
+            .flatten()
+            .map(|dir| dir.join(exec))
+            .find(|path| path.is_file())
+            .map_or_else(|| exec.clone(), |path| path.display().to_string())
     }
 }
 
@@ -219,7 +221,8 @@ pub fn invoke(
     timeout: Duration,
     cancel: &Cancel,
 ) -> Result<Answer> {
-    let exec = plugin.exec();
+    let app = std::env::current_exe().log_err("find the app's executable");
+    let exec = plugin.exec(app.as_deref().and_then(Path::parent));
     // The path goes in as an argument, so nothing in it is interpreted by the shell.
     let command = r"printf '\036' >&2; exec";
     let args = login_args(shell, command, "", [exec.as_str()].into_iter());
@@ -526,6 +529,23 @@ printf '{before}{{"id":%s,{answer}}}\n' "$id""#
         )
         .unwrap_err();
         assert!(format!("{error:#}").contains("took longer"), "{error:#}");
+    }
+
+    #[test]
+    fn the_executable_is_found_in_the_plugin_then_beside_the_app_then_by_the_shell() {
+        let (dir, plugin) = load("exit 0");
+        let in_plugin = dir.path().join("stub/run");
+        let app = tempfile::tempdir().unwrap();
+        assert_eq!(
+            plugin.exec(Some(app.path())),
+            in_plugin.display().to_string()
+        );
+        std::fs::remove_file(&in_plugin).unwrap();
+        assert_eq!(plugin.exec(Some(app.path())), "run");
+        std::fs::write(app.path().join("run"), "").unwrap();
+        let beside_app = app.path().join("run").display().to_string();
+        assert_eq!(plugin.exec(Some(app.path())), beside_app);
+        assert_eq!(plugin.exec(None), "run");
     }
 
     #[test]

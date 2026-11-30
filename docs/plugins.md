@@ -52,7 +52,7 @@ Everything the palette shows before Enter comes from `plugin.toml`, so typing `w
 ```toml
 name = "worktrunk"
 description = "Git worktrees through Worktrunk's `wt`"
-exec = "benches-worktrunk"   # relative to the plugin dir, else resolved by the login shell
+exec = "benches-worktrunk"   # in the plugin dir or beside Benches, else resolved by the login shell
 requires = ["wt"]            # hidden unless `command -v wt` succeeds (checked once, cached)
 
 [[command]]

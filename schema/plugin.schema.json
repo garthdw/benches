@@ -220,7 +220,7 @@
       ]
     },
     "exec": {
-      "description": "The executable, relative to the plugin's folder, else found by the login shell.",
+      "description": "The executable, in the plugin's folder or beside the Benches executable, else found by\nthe login shell.",
       "type": "string"
     },
     "name": {
