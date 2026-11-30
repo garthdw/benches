@@ -1,10 +1,9 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use anyhow::{Context, Result, bail};
+use anyhow::Result;
 use benches_core::process::{Cancel, login_args, run};
 use benches_plugin::{abbreviate_home, strip_escapes};
-use serde::Deserialize;
 
 /// Where the lookup starts, so a command that only `cd`s is told apart by the `pwd` after it.
 const START: &str = "/";
@@ -25,105 +24,6 @@ pub fn lookup(
         .success()
         .then(|| parse_output(&String::from_utf8_lossy(&output.stdout)))
         .flatten())
-}
-
-/// A worktrunk worktree of a repository.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Worktree {
-    pub branch: Option<String>,
-    pub path: PathBuf,
-}
-
-#[derive(Deserialize)]
-struct WorktreeList {
-    items: Vec<WorktreeItem>,
-}
-
-#[derive(Deserialize)]
-struct WorktreeItem {
-    branch: Option<String>,
-    /// Absent for a branch with no worktree.
-    worktree: Option<WorktreePath>,
-}
-
-#[derive(Deserialize)]
-struct WorktreePath {
-    path: PathBuf,
-}
-
-/// Lists the worktrees of the repository at `root` with `wt list`, through the login shell so
-/// `wt` is on the `PATH`. A folder that isn't a repository has none.
-pub fn worktrees(shell: &Path, root: &Path, timeout: Duration) -> Result<Vec<Worktree>> {
-    let args = ["-l", "-i", "-c", "wt list --format=json"].map(str::to_owned);
-    let output = run(shell, &args, root, timeout, "wt list", &Cancel::default())?;
-    if !output.status.success() {
-        return Ok(Vec::new());
-    }
-    parse_worktrees(&String::from_utf8_lossy(&output.stdout))
-}
-
-/// Creates `branch` and its worktree with `wt switch --create` in the repository at `root`, and
-/// returns the worktree's path. `wt` runs the project's hooks first, so this can take a while.
-pub fn create_worktree(
-    shell: &Path,
-    root: &Path,
-    branch: &str,
-    timeout: Duration,
-    cancel: &Cancel,
-) -> Result<PathBuf> {
-    let command = "wt switch --create --no-cd --format=json";
-    let args = login_args(shell, command, "", [branch].into_iter());
-    let output = run(shell, &args, root, timeout, "wt switch", cancel)?;
-    if !output.status.success() {
-        bail!(
-            "{}",
-            failure_reason(&String::from_utf8_lossy(&output.stderr))
-        );
-    }
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    let json = &stdout[stdout.find('{').unwrap_or(0)..];
-    let created: Created = serde_json::Deserializer::from_str(json)
-        .into_iter()
-        .next()
-        .context("no output")?
-        .context("parse wt switch")?;
-    Ok(created.path)
-}
-
-#[derive(Deserialize)]
-struct Created {
-    path: PathBuf,
-}
-
-/// The `✗` line `wt` prints for a refusal, else the last line.
-fn failure_reason(stderr: &str) -> String {
-    let plain = strip_escapes(stderr);
-    let lines = || plain.lines().map(str::trim).filter(|line| !line.is_empty());
-    lines()
-        .find(|line| line.starts_with('✗'))
-        .or_else(|| lines().next_back())
-        .unwrap_or("wt switch failed")
-        .to_owned()
-}
-
-/// Interactive shells may print a banner before the JSON.
-fn parse_worktrees(output: &str) -> Result<Vec<Worktree>> {
-    let json = &output[output.find('{').unwrap_or(0)..];
-    let list: WorktreeList = serde_json::Deserializer::from_str(json)
-        .into_iter()
-        .next()
-        .context("no output")?
-        .context("parse wt list")?;
-    Ok(list
-        .items
-        .into_iter()
-        .filter_map(|item| {
-            Some(Worktree {
-                branch: item.branch,
-                path: item.worktree?.path,
-            })
-        })
-        .collect())
 }
 
 /// The query goes in as separate arguments rather than spliced into the script, so nothing in
@@ -187,36 +87,6 @@ mod tests {
         );
         assert_eq!(parse_output(&output), Some(second));
         assert_eq!(parse_output("autojump: not found\n.\n/\n"), None);
-    }
-
-    #[test]
-    fn wt_list_output_parses_into_worktrees() {
-        let output = concat!(
-            "welcome back\n",
-            r#"{"schema":2,"repo":{},"items":["#,
-            r#"{"branch":"main","head":{"sha":"a"},"worktree":{"path":"/dev/site","main":true}},"#,
-            r#"{"branch":"feature","worktree":{"path":"/dev/site.feature"}},"#,
-            r#"{"branch":null,"worktree":{"path":"/dev/site.detached"}},"#,
-            r#"{"branch":"remote-only"}]}"#,
-        );
-        assert_eq!(
-            parse_worktrees(output).unwrap(),
-            [
-                Worktree {
-                    branch: Some("main".to_owned()),
-                    path: PathBuf::from("/dev/site")
-                },
-                Worktree {
-                    branch: Some("feature".to_owned()),
-                    path: PathBuf::from("/dev/site.feature")
-                },
-                Worktree {
-                    branch: None,
-                    path: PathBuf::from("/dev/site.detached")
-                },
-            ]
-        );
-        assert!(parse_worktrees("not json").is_err());
     }
 
     #[test]
@@ -304,44 +174,14 @@ mod tests {
         );
     }
 
-    #[test]
-    fn creating_a_worktree_runs_wt_switch_create_and_returns_its_path() {
-        let (_root, shell, record) = stub_shell(
-            r#"echo 'welcome'; echo '{"action":"created","path":"/dev/site.new-branch"}'"#,
-        );
-        let path = create_worktree(
-            &shell,
-            Path::new("/"),
-            "new-branch",
-            TIMEOUT,
-            &Cancel::default(),
-        )
-        .unwrap();
-        assert_eq!(path, Path::new("/dev/site.new-branch"));
-        assert_eq!(
-            std::fs::read_to_string(record).unwrap(),
-            "-l\n-i\n-c\nwt switch --create --no-cd --format=json \"$@\"\nbenches\nnew-branch\n"
-        );
-    }
-
-    #[test]
-    fn a_refused_worktree_reports_wts_reason() {
-        let (_root, shell, _) = stub_shell(
-            "printf '\\033[31m✗ Branch x already exists\\033[0m\\n↳ run without --create\\n' >&2; exit 1",
-        );
-        let error =
-            create_worktree(&shell, Path::new("/"), "x", TIMEOUT, &Cancel::default()).unwrap_err();
-        assert_eq!(error.to_string(), "✗ Branch x already exists");
-    }
-
-    /// Creates a worktree on another thread, so the test can cancel it meanwhile.
-    fn create_in_background(shell: &Path, cancel: &Cancel) -> mpsc::Receiver<Result<PathBuf>> {
+    /// Looks up on another thread, so the test can cancel it meanwhile.
+    fn lookup_in_background(
+        shell: &Path,
+        cancel: &Cancel,
+    ) -> mpsc::Receiver<Result<Option<PathBuf>>> {
         let (sender, receiver) = mpsc::channel();
         let (shell, cancel) = (shell.to_owned(), cancel.clone());
-        thread::spawn(move || {
-            let created = create_worktree(&shell, Path::new("/"), "x", TIMEOUT, &cancel);
-            sender.send(created)
-        });
+        thread::spawn(move || sender.send(lookup(&shell, "j", "x", TIMEOUT, &cancel)));
         receiver
     }
 
@@ -357,11 +197,12 @@ mod tests {
         for _ in 0..10 {
             std::fs::remove_file(&pid_file).ok();
             let cancel = Cancel::default();
-            let receiver = create_in_background(&shell, &cancel);
+            let receiver = lookup_in_background(&shell, &cancel);
             let group = wait_for_pid(&pid_file);
             thread::sleep(Duration::from_millis(20));
             cancel.cancel().unwrap();
-            assert!(receiver.recv_timeout(TIMEOUT).unwrap().is_err());
+            let found = receiver.recv_timeout(TIMEOUT).unwrap();
+            assert!(!matches!(found, Ok(Some(_))), "{found:?}");
             // Killed processes linger as zombies until their new parent reaps them.
             wait_until(
                 Duration::from_secs(2),
@@ -383,12 +224,13 @@ mod tests {
             pid_file.display()
         ));
         let cancel = Cancel::default();
-        let receiver = create_in_background(&shell, &cancel);
+        let receiver = lookup_in_background(&shell, &cancel);
         let (holder, pid) = (wait_for_pid(&holder_file), wait_for_pid(&pid_file));
         cancel.cancel().unwrap();
         let ended = receiver.recv_timeout(Duration::from_secs(5));
         kill(Pid::from_raw(holder), Signal::SIGKILL).unwrap();
-        assert!(ended.unwrap().is_err());
+        let found = ended.unwrap();
+        assert!(!matches!(found, Ok(Some(_))), "{found:?}");
         wait_for_pid_exit(pid, Duration::from_secs(5), "the cancelled command");
     }
 
@@ -396,15 +238,17 @@ mod tests {
     fn a_command_ends_while_another_process_holds_its_output_open() {
         let pids = tempfile::tempdir().unwrap();
         let holder_file = pids.path().join("holder");
+        let folder = pids.path().canonicalize().unwrap();
         let (_directory, shell, _) = stub_shell(&format!(
-            "set -m; sleep 30 & echo $! > '{}'; echo '{{\"path\":\"/dev/site.x\"}}'",
-            holder_file.display()
+            "set -m; sleep 30 & echo $! > '{}'; echo '{}'",
+            holder_file.display(),
+            folder.display()
         ));
-        let receiver = create_in_background(&shell, &Cancel::default());
+        let receiver = lookup_in_background(&shell, &Cancel::default());
         let holder = wait_for_pid(&holder_file);
         let ended = receiver.recv_timeout(Duration::from_secs(5));
         kill(Pid::from_raw(holder), Signal::SIGKILL).unwrap();
-        assert_eq!(ended.unwrap().unwrap(), Path::new("/dev/site.x"));
+        assert_eq!(ended.unwrap().unwrap(), Some(folder));
     }
 
     #[test]

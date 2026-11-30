@@ -1,7 +1,7 @@
 //! The command centre's side of palette plugins: loading them for every window, the rows their
 //! manifests offer, calling them, and running the effects they answer with.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use anyhow::{Context as _, Result, anyhow, bail, ensure};
@@ -19,8 +19,8 @@ use serde_json::Value;
 use crate::app::{State, open_project, open_tab, open_tray, run_command};
 use crate::keymap::Command;
 use crate::palette::{
-    Action, CancelOnDrop, Outcome, Page, PageRow, RowAction, nothing_found, open_page,
-    open_palette_with, show_error, spawn_waking, start_busy,
+    Action, CancelOnDrop, Outcome, Page, PageRow, RowAction, open_page, open_palette_with,
+    show_error, spawn_waking, start_busy,
 };
 use crate::session::Session;
 use crate::workspace::{Project, Workspace};
@@ -73,7 +73,15 @@ pub(crate) fn load_plugins(state: &mut State) {
     let bundled = std::env::current_exe()
         .ok()
         .and_then(|exe| benches_platform::dirs::bundled_plugins_dir(&exe));
-    let dirs: Vec<PathBuf> = bundled.into_iter().chain([paths.plugins()]).collect();
+    // A debug build isn't bundled, so it takes the source tree's plugins, whose executables
+    // `cargo build` leaves beside its own. Tests load only the plugins they ask for.
+    let source = (cfg!(debug_assertions) && !cfg!(test))
+        .then(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("plugins"));
+    let dirs: Vec<PathBuf> = bundled
+        .into_iter()
+        .chain(source)
+        .chain([paths.plugins()])
+        .collect();
     let config = &state.config;
     (state.fleet).load_plugins(&dirs, &config.disabled_plugins, config.shell.clone());
 }
@@ -239,7 +247,7 @@ pub(crate) fn invoke(state: &mut State, call: &PluginCall, tx: &mut Tx) {
                     .unwrap_or_else(|| "Loading…".to_owned()),
                 pending: Some(answer),
                 _cancel: CancelOnDrop(cancel),
-                ..Page::loaded(nothing_found(), Vec::new())
+                ..Page::loaded(Vec::new())
             };
             open_page(state, page, call.arg.as_deref().unwrap_or_default(), tx);
         }
@@ -634,6 +642,7 @@ esac"#;
         press(&mut runtime, Key::Text("site".into()), Mods::default());
         runtime.state.palette.jump.query = "site".to_owned();
         runtime.state.palette.jump.found = Some(PathBuf::from("/dev/site"));
+        runtime.invalidate();
         runtime.frame(0.0);
         assert!(runtime.find("palette-alternative").is_some());
         press(&mut runtime, Key::Enter, command());
@@ -646,6 +655,131 @@ esac"#;
                 path: PathBuf::from("/dev/site")
             })
         );
+    }
+
+    /// The bundled worktrunk plugin, from the source tree.
+    fn worktrunk() -> Vec<Plugin> {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("plugins");
+        let (plugins, errors) = plugins::discover(&[dir], &[]);
+        assert!(errors.is_empty(), "{errors:?}");
+        plugins
+            .into_iter()
+            .filter(|plugin| plugin.name() == "worktrunk")
+            .collect()
+    }
+
+    /// The worktrunk call `query` offers first, if any.
+    fn worktrunk_call(query: &str, workspace: &Workspace) -> Option<PluginCall> {
+        let plugins = worktrunk();
+        let actions = palette_actions(query, None, workspace, &Config::default(), false, &plugins);
+        match actions.into_iter().next() {
+            Some(Action::Plugin(call)) => Some(call),
+            _ => None,
+        }
+    }
+
+    #[test]
+    fn wt_and_a_branch_offers_creating_that_worktree_first() {
+        let workspace = one_project();
+        let call = worktrunk_call("wt feature-x", &workspace).unwrap();
+        assert_eq!(call.label, "Create worktree “feature-x”");
+        assert_eq!(
+            (call.contribution.as_str(), call.arg.as_deref()),
+            ("create", Some("feature-x"))
+        );
+        assert_eq!(call.busy.as_deref(), Some("Creating worktree…"));
+        assert_eq!(call.timeout, Duration::from_secs(120));
+        for query in [
+            "feature-x",
+            "wt",
+            "wt ",
+            "wt -x",
+            "wt two words",
+            "wtf x",
+            "",
+        ] {
+            assert_eq!(worktrunk_call(query, &workspace), None, "{query:?}");
+        }
+        assert_eq!(worktrunk_call("wt feature-x", &Workspace::default()), None);
+    }
+
+    #[test]
+    fn wts_offers_listing_the_projects_worktrees_first() {
+        let workspace = one_project();
+        for (query, label, arg) in [
+            ("wts", "Open a worktree of benches", ""),
+            (" wts ", "Open a worktree of benches", ""),
+            (
+                "wts fea",
+                "Open a worktree of benches matching “fea”",
+                "fea",
+            ),
+            (
+                "wts  a b",
+                "Open a worktree of benches matching “a b”",
+                "a b",
+            ),
+        ] {
+            let call = worktrunk_call(query, &workspace).unwrap();
+            assert_eq!(
+                (call.label.as_str(), call.arg.as_deref()),
+                (label, Some(arg))
+            );
+            assert_eq!(call.loading.as_deref(), Some("Loading worktrees…"));
+            assert_eq!(call.busy, None);
+        }
+        for query in ["wtsx", "wtsx a"] {
+            assert_eq!(worktrunk_call(query, &workspace), None, "{query:?}");
+        }
+        assert_eq!(worktrunk_call("wts", &Workspace::default()), None);
+    }
+
+    #[test]
+    fn worktree_commands_are_searchable_only_with_a_project() {
+        let plugins = worktrunk();
+        let labels = |query, workspace: &Workspace| -> Vec<String> {
+            palette_actions(query, None, workspace, &Config::default(), false, &plugins)
+                .iter()
+                .map(label)
+                .collect()
+        };
+        for (query, command) in [
+            ("open worktree", "Open worktree…"),
+            ("create worktree", "Create worktree…"),
+        ] {
+            let command = command.to_owned();
+            assert!(labels(query, &one_project()).contains(&command), "{query}");
+            assert!(!labels(query, &Workspace::default()).contains(&command));
+            assert!(!labels("", &one_project()).contains(&command));
+        }
+    }
+
+    #[test]
+    fn create_worktree_types_wt_and_a_branch_then_offers_creating_it() {
+        let mut runtime = palette_runtime();
+        runtime.state.fleet.set_plugins(worktrunk());
+        type_and_enter(&mut runtime, "create worktree");
+        assert!(runtime.state.palette.open);
+        assert_eq!(runtime.state.palette.edit.text, "wt ");
+        assert_eq!(runtime.state.palette.edit.range(), (3, 3));
+        press(&mut runtime, Key::Text("feature-x".into()), Mods::default());
+        let actions = runtime.state.palette_rows(false).actions;
+        assert_eq!(label(&actions[0]), "Create worktree “feature-x”");
+    }
+
+    #[test]
+    fn the_jump_folder_hints_at_its_worktrees() {
+        let subject = Subject::Folder {
+            path: PathBuf::from("/dev/site"),
+        };
+        let action = row_action(&worktrunk(), &subject).unwrap();
+        assert_eq!(action.hint, "worktrees");
+        let Action::Plugin(call) = action.action else {
+            panic!("not a plugin call");
+        };
+        assert_eq!(call.contribution, "list");
+        assert_eq!(call.loading.as_deref(), Some("Loading worktrees…"));
+        assert_eq!(call.timeout, Duration::from_secs(5));
     }
 
     #[test]

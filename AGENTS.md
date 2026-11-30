@@ -24,7 +24,10 @@ scripts/nerd-font-table PATH/nerd_font_tables.zig   # regenerate crates/benches-
 scripts/bundle                              # macOS: release build into a signed target/release/Benches.app, without installing
 scripts/install                             # macOS: scripts/bundle, then into ~/Applications/Benches.app, relaunching a running copy
 scripts/icon                                # macOS: regenerate assets/benches.icns from scripts/icon.swift
+scripts/install-linux [PREFIX]              # Linux: release build into PREFIX (default ~/.local): bin/, share/benches/{terminfo,plugins}
 ```
+
+`cargo run` builds only the app. A debug build also loads the source tree's `plugins/`, whose executables (`benches-worktrunk`) it finds beside its own once `cargo build` or `cargo test` has built them, and offers worktrunk only where `wt` is installed.
 
 On Linux, the tests also expect fontconfig's `monospace` family, an emoji font, Unifont, `/bin/bash` and `pgrep` (`sudo apt install fonts-dejavu-core fonts-noto-color-emoji fonts-unifont procps` on Debian and Ubuntu; add `zsh` for the tests that skip without it), and Monaspace Neon, the default font, which they don't package: install its static fonts from [its releases](https://github.com/githubnext/monaspace/releases) into `~/.local/share/fonts`. Without a GPU, `--snap` runs on Mesa's lavapipe.
 
@@ -45,7 +48,8 @@ The repository is a Cargo workspace:
 - `crates/benches-platform` (`platform.rs`): OS services behind one API: opening a link, opening a PTY with both ends close-on-exec, process queries, the system locale and the fallback locale and shell, thread priority, the Full Disk Access settings link, the secure-input call and notifications. `platform.rs` declares each and forwards to `os` (`open_pty` is shared code there but for opening the replica), which `#[cfg(target_os)]` binds to `macos.rs` or `linux.rs`; each OS's dependencies are target-specific in the crate's `Cargo.toml`. On Linux, each D-Bus user (notifications, revealing a file) blocks on its own thread, using Rune's zbus (5, over async-io). `dirs.rs` holds the folders for config, state, logs, Ghostty's themes and the installed terminfo and bundled plugins (`PREFIX/share/benches/{terminfo,plugins}` beside `PREFIX/bin` on Linux, `Contents/Resources` in the app bundle), branching with `cfg!`.
 - `crates/benches-font` (`font.rs` is the crate root): `font`, `coretext`, `swash`, `colr`, `constraint`, `sprite` and `nerd_font_table`, with `DEFAULT_FONT_FAMILY` and the `Fnv` hasher.
 - `crates/benches-core` (`core.rs`, which also holds `LogErr`): `actor`, `protocol`, `grid`, `terminal_input`, `link`, `search`, `images`, `config`, `history`, `process` and `plugins` (discovery, manifest checks, `requires` probing and the oneshot runner).
-- `crates/benches-plugin` (`plugin.rs`): the palette plugins' `plugin.toml` manifest and protocol v1, serde types only, shared by the host and plugins written in Rust. `docs/plugins.md` has the design.
+- `crates/benches-plugin` (`plugin.rs`): the palette plugins' `plugin.toml` manifest and protocol v1, serde types, plus `strip_escapes` and `abbreviate_home`, shared by the host and plugins written in Rust. `docs/plugins.md` has the design.
+- `plugins/worktrunk` (`benches-worktrunk`, with its `plugin.toml`): the bundled worktrunk plugin, which runs `wt list` and `wt switch --create`. It depends only on `benches-plugin`. A plugin's executable is found in its folder, else beside the Benches executable (`Contents/MacOS`, `PREFIX/bin` or `target/debug`), else by the login shell.
 - The root `benches` package: `app`, `view`, `input`, `render`, `session`, `workspace`, `windows`, `palette`, `plugins`, `keymap`, `find`, `jump`, `scenes`, `secure_input` and `main`.
 
 Other platform differences stay where they're used, behind `cfg!(target_os = "macos")` or `#[cfg]` (`rg target_os` finds them), apart from `keymap.rs`'s `Keys`, which pairs each chord for macOS and Linux through Rune's `KeyPlatform`. Rune's native menu, which holds the Reload Config item, exists only on macOS.

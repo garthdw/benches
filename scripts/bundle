@@ -13,6 +13,11 @@ app=target/release/Benches.app
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp target/release/benches "$app/Contents/MacOS/Benches"
+# A plugin's executable goes beside the app's, where code belongs in a bundle, and its manifest in
+# Resources, where Benches looks for bundled plugins.
+cp target/release/benches-worktrunk "$app/Contents/MacOS/"
+mkdir -p "$app/Contents/Resources/plugins/worktrunk"
+cp plugins/worktrunk/plugin.toml "$app/Contents/Resources/plugins/worktrunk/"
 cp assets/benches.icns "$app/Contents/Resources/icon.icns"
 # The standard About panel shows Credits.html, which carries the third-party notices.
 cargo about generate --locked --fail about.hbs -o "$app/Contents/Resources/Credits.html"
@@ -51,5 +56,7 @@ cat >"$app/Contents/Info.plist" <<EOF
 </plist>
 EOF
 plutil -lint "$app/Contents/Info.plist" >/dev/null
+# Nested code is signed before the bundle that seals it.
+codesign --force --sign "${MAC_APP_SIGN:--}" "$app/Contents/MacOS/benches-worktrunk"
 codesign --force --sign "${MAC_APP_SIGN:--}" "$app"
 echo "$app"

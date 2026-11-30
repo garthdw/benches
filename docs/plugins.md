@@ -1,6 +1,6 @@
 # Command palette plugins
 
-Status: phases 1 and 2 implemented: the host and oneshot runner load plugins, while worktrunk is still built in.
+Status: phases 1 to 3 implemented: the host and oneshot runner load plugins, and worktrunk is a bundled plugin.
 
 Plugins are separate executables described by a `plugin.toml` manifest and spoken to in JSON Lines. They return rows and effects, and the palette stays the only code that touches UI. Worktrunk (`wt`, `wts`, ⌘↵ worktrees on a jump folder) becomes the first plugin, with no visible change.
 
@@ -152,7 +152,7 @@ The host goes in `benches-core` so it stays free of Rune; only the palette glue 
 
 **Ranking** keeps today's order: prefix rows first, as `wt` and `wts` are now; plugin commands fuzzy-ranked with `COMMANDS`; row actions as ⌘↵ hints.
 
-**Discovery**: bundled plugins first (`Benches.app/Contents/Resources/plugins`, or `PREFIX/share/benches/plugins` on Linux beside terminfo, through `dirs.rs`), then `~/.config/benches/plugins/*`. A user plugin with the same name overrides a bundled one. `plugins.disabled = ["worktrunk"]` in the config turns one off, and Reload Config rescans.
+**Discovery**: bundled plugins first (`Benches.app/Contents/Resources/plugins`, or `PREFIX/share/benches/plugins` on Linux beside terminfo, through `dirs.rs`; a debug build reads the source tree's `plugins/`), then `~/.config/benches/plugins/*`. A bundled plugin's executable sits beside the app's (`Contents/MacOS`, `PREFIX/bin`), where code belongs in a signed bundle. A user plugin with the same name overrides a bundled one. `plugins.disabled = ["worktrunk"]` in the config turns one off, and Reload Config rescans.
 
 **Trust**: plugins run with the user's privileges, like their shell config. Arguments go in as argv, never spliced into a script, as `login_args` does. No sandbox, and the docs say so.
 
