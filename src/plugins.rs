@@ -644,7 +644,16 @@ esac"#;
         runtime.state.palette.jump.found = Some(PathBuf::from("/dev/site"));
         runtime.invalidate();
         runtime.frame(0.0);
-        assert!(runtime.find("palette-alternative").is_some());
+        let hint = runtime
+            .elements()
+            .into_iter()
+            .find(|element| element.key.as_deref() == Some("palette-alternative"))
+            .and_then(|element| element.text);
+        assert!(
+            hint.as_deref()
+                .is_some_and(|hint| hint.ends_with(" stub things")),
+            "{hint:?}"
+        );
         press(&mut runtime, Key::Enter, command());
         wait_for_answer(&mut runtime);
         assert_eq!(runtime.state.palette.page.as_ref().unwrap().rows.len(), 2);
