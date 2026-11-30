@@ -16,6 +16,9 @@ use crate::config::parse_duration;
 use crate::process::{Cancel, login_args, run, run_with_input, strip_escapes};
 
 const MANIFEST: &str = "plugin.toml";
+/// Written to stderr just before the plugin starts, so what the login shell printed as it
+/// started, such as `no job control in this shell`, isn't taken for the plugin's error.
+const STDERR_MARK: char = '\x1e';
 const DEFAULT_TIMEOUT: Duration = Duration::from_secs(5);
 /// How long the login shell may take to say whether a required command exists.
 const PROBE_TIMEOUT: Duration = Duration::from_secs(5);
@@ -218,7 +221,8 @@ pub fn invoke(
 ) -> Result<Answer> {
     let exec = plugin.exec();
     // The path goes in as an argument, so nothing in it is interpreted by the shell.
-    let args = login_args(shell, "exec", "", [exec.as_str()].into_iter());
+    let command = r"printf '\036' >&2; exec";
+    let args = login_args(shell, command, "", [exec.as_str()].into_iter());
     let mut input = serde_json::to_vec(request).context("encode request")?;
     input.push(b'\n');
     let output = run_with_input(
@@ -242,6 +246,7 @@ pub fn invoke(
         return Ok(response.answer);
     }
     let stderr = strip_escapes(&String::from_utf8_lossy(&output.stderr));
+    let stderr = stderr.rsplit(STDERR_MARK).next().unwrap_or_default();
     match stderr.lines().map(str::trim).rfind(|line| !line.is_empty()) {
         Some(reason) => bail!("{}: {reason}", plugin.name()),
         None if !output.status.success() => bail!("{} failed: {}", plugin.name(), output.status),
@@ -478,6 +483,35 @@ printf '{before}{{"id":%s,{answer}}}\n' "$id""#
         let (_dir, plugin) = load("exit 0");
         let error = call(&plugin, &request("list")).unwrap_err();
         assert_eq!(format!("{error:#}"), "stub gave no answer");
+    }
+
+    #[test]
+    fn what_the_login_shell_prints_as_it_starts_is_not_the_plugins_error() {
+        // As dash and bash do when started with `-i` and no terminal.
+        let shell_dir = tempfile::tempdir().unwrap();
+        let shell = shell_dir.path().join("sh");
+        crate::test_support::write_executable(
+            &shell,
+            "#!/bin/sh\necho 'sh: no job control in this shell' >&2\nexec /bin/sh \"$@\"\n",
+        );
+        let noisy_call = |script| {
+            let (_dir, plugin) = load(script);
+            let request = request("list");
+            let error = invoke(
+                &shell,
+                &plugin,
+                &request,
+                Duration::from_secs(15),
+                &Cancel::default(),
+            );
+            format!("{:#}", error.unwrap_err())
+        };
+        assert_eq!(noisy_call("exit 0"), "stub gave no answer");
+        assert_eq!(noisy_call("exit 3"), "stub failed: exit status: 3");
+        assert_eq!(
+            noisy_call("echo '✗ no repository' >&2; exit 3"),
+            "stub: ✗ no repository"
+        );
     }
 
     #[test]
