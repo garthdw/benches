@@ -383,6 +383,7 @@ fn apply_config(state: &mut State, config: Config) {
     for tab in state.workspace.tabs_mut() {
         tab.session.configure(&config);
     }
+    state.restart_notice = !state.transparent && config.background_opacity < 1.0;
     state.config = config;
 }
 
@@ -498,6 +499,33 @@ mod tests {
         let jump = |state: &State| state.config.jump_command.clone();
         assert_eq!(jump(&runtime.state).as_deref(), Some("j"));
         assert_eq!(jump(&second.state).as_deref(), Some("j"));
+    }
+
+    #[test]
+    fn a_reload_asks_for_a_restart_while_an_opaque_window_wants_opacity() {
+        let mut runtime = workspace_runtime();
+        let root = tempfile::tempdir().unwrap();
+        let paths = Paths::under(root.path());
+        std::fs::create_dir_all(&paths.dir).unwrap();
+        let write = |text: &str| std::fs::write(paths.dir.join("config.toml"), text).unwrap();
+        runtime.state.paths = Some(paths.clone());
+
+        write("background-opacity = 0.8\n");
+        press_command(&mut runtime, Command::ReloadConfig);
+        assert!(runtime.find("restart-notice").is_some());
+        click(&mut runtime, "restart-notice-dismiss");
+        assert!(runtime.find("restart-notice").is_none());
+
+        press_command(&mut runtime, Command::ReloadConfig);
+        assert!(runtime.find("restart-notice").is_some());
+        write("background-opacity = 1\n");
+        press_command(&mut runtime, Command::ReloadConfig);
+        assert!(runtime.find("restart-notice").is_none());
+
+        runtime.state.transparent = true;
+        write("background-opacity = 0.8\n");
+        press_command(&mut runtime, Command::ReloadConfig);
+        assert!(runtime.find("restart-notice").is_none());
     }
 
     #[test]

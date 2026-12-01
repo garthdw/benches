@@ -544,6 +544,26 @@ fn full_disk_access_banner(state: &State, theme: &tok::Theme) -> Option<El> {
     ))
 }
 
+fn restart_notice(state: &State, theme: &tok::Theme) -> Option<El> {
+    state.restart_notice.then(|| {
+        let detail = text(
+            "This window opened opaque, so background-opacity applies once Benches restarts."
+                .to_owned(),
+        )
+        .color(theme.text_secondary)
+        .wrap();
+        let dismiss = bar_button(theme, "restart-notice-dismiss", "Dismiss")
+            .on_press(|state: &mut State| state.restart_notice = false);
+        banner(
+            theme,
+            "restart-notice",
+            "Restart Benches to see through the window",
+            detail,
+            vec![dismiss],
+        )
+    })
+}
+
 /// The caret, composition and confirmations belong to whichever terminal takes keys.
 fn focus_overlays(state: &State, theme: &tok::Theme) -> Vec<El> {
     let mut overlays = Vec::new();
@@ -817,6 +837,7 @@ pub(crate) fn view(state: &State, cx: &mut Cx<State>) -> El {
             |state| state.fleet.dismiss_plugin_error(),
         ),
         full_disk_access_banner(state, &theme),
+        restart_notice(state, &theme),
     ]
     .into_iter()
     .flatten()

@@ -69,6 +69,9 @@ pub(crate) struct State {
     pub(crate) window: WindowId,
     /// Whether the window opened transparent, as `background-opacity` was below 1 then.
     pub(crate) transparent: bool,
+    /// Whether to say that a `background-opacity` below 1 waits for a restart, as the window
+    /// opened opaque.
+    pub(crate) restart_notice: bool,
     pub(crate) workspace: Workspace,
     pub(crate) started: bool,
     /// Session id and scrollbar presence last built for the tab, the drawer and the overlay.
@@ -113,6 +116,7 @@ impl Default for State {
             fleet: Default::default(),
             window: Default::default(),
             transparent: Default::default(),
+            restart_notice: Default::default(),
             workspace: Default::default(),
             started: Default::default(),
             drawn: Default::default(),
