@@ -10,7 +10,7 @@ use crate::app::{State, default_config, dismiss_confirms, save_layout, window_ap
 use crate::plugins::load_plugins;
 use crate::workspace::{Project, SavedWorkspace};
 use benches_core::LogErr;
-use benches_core::config::Config;
+use benches_core::config::{Config, Paths};
 use benches_core::plugins::{self, Plugin};
 
 pub(crate) type WindowId = u32;
@@ -329,10 +329,17 @@ pub(crate) fn torn_off([x, y]: [f32; 2], sidebar_width: f32) -> bool {
     x < 0.0 || y < 0.0 || x > sidebar_width + TEAR_OFF_DISTANCE
 }
 
-/// The config at launch. A config.toml that fails falls back to the defaults, and the window says why.
-pub(crate) fn load_config(state: &mut State) {
-    let Some(paths) = &state.paths else { return };
-    let (config, error) = Config::load(paths, default_config());
+/// The config at launch, read before any window opens. A config.toml that fails falls back to
+/// the defaults, with the reason.
+pub(crate) fn load_config(paths: Option<&Paths>) -> (Config, Option<anyhow::Error>) {
+    paths.map_or_else(
+        || (default_config(), None),
+        |paths| Config::load(paths, default_config()),
+    )
+}
+
+/// Starts a window on the config `load_config` read, saying why config.toml was skipped.
+pub(crate) fn start_config(state: &mut State, (config, error): (Config, Option<anyhow::Error>)) {
     state.config = config;
     report_config_error(state, error);
     load_plugins(state);
@@ -401,7 +408,6 @@ mod tests {
     use crate::session::Session;
     use crate::test_support::*;
     use crate::view::SIDEBAR_WIDTH;
-    use benches_core::config::Paths;
     use benches_core::protocol::Visibility;
     use libghostty_vt::effect::ClipboardLocation;
     use rune::Runtime;
@@ -499,11 +505,8 @@ mod tests {
         let paths = Paths::under(root.path());
         std::fs::create_dir_all(&paths.dir).unwrap();
         std::fs::write(paths.dir.join("config.toml"), "shel = 1\n").unwrap();
-        let mut state = State {
-            paths: Some(paths),
-            ..State::default()
-        };
-        load_config(&mut state);
+        let mut state = State::default();
+        start_config(&mut state, load_config(Some(&paths)));
         assert_eq!(state.config, default_config());
         assert!(
             state
