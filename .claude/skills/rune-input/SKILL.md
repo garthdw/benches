@@ -28,7 +28,7 @@ Making the terminal `.focusable(true)` moves it out of step 6 and exposes Tab an
 
 ## Dispatch timing
 
-Native windows queue keys and pointer presses/releases and drain them on the next display-paced frame. `App::keyboard_dispatch(KeyboardDispatch::Immediate)` and `App::pointer_dispatch(PointerDispatch::Immediate)` (also on `WindowSpec`) run them on receipt without presenting, so a key reaches the PTY before the next vblank; drawing stays paced. `RUNE_KEYBOARD_DISPATCH` / `RUNE_POINTER_DISPATCH` (`immediate` or `batched`) override without a rebuild. Ignored headless, so tests can't show the difference. Benches uses the default.
+Native windows queue keys and pointer presses/releases and drain them on the next display-paced frame. `App::keyboard_dispatch(KeyboardDispatch::Immediate)` and `App::pointer_dispatch(PointerDispatch::Immediate)` (also on `WindowSpec`) run them on receipt without presenting, so a key reaches the PTY before the next vblank; drawing stays paced. `RUNE_KEYBOARD_DISPATCH` / `RUNE_POINTER_DISPATCH` (`immediate` or `batched`) override without a rebuild. Ignored headless, so tests can't show the difference. Benches sets both to `Immediate` in `window_app`.
 
 ## References
 
