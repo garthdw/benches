@@ -3,8 +3,9 @@ use std::path::PathBuf;
 use libghostty_vt::mouse;
 use rune::tok;
 use rune::{
-    Color, Cursor, Cx, Drag, El, Icon, Phase, PointerButton, PointerEvent, PopupItem, PopupMenu,
-    Span, SystemMaterial, Tx, WheelEvent, WindowBackdrop, col, effect, el, icon, row, text,
+    Color, Cursor, Cx, Drag, El, Icon, ImePurpose, Phase, PointerButton, PointerEvent, PopupItem,
+    PopupMenu, Span, SystemMaterial, Tx, WheelEvent, WindowBackdrop, col, effect, el, icon, row,
+    text,
 };
 
 use crate::app::{
@@ -573,6 +574,8 @@ fn focus_overlays(state: &State, theme: &tok::Theme) -> Vec<El> {
                 .absolute(x, y)
                 .size(width, height)
                 .ime_cursor()
+                // Lets Wayland virtual keyboards drop accent popups that would block key repeat.
+                .ime_purpose(ImePurpose::Terminal)
                 .ime_option_as_alt(true),
         );
         if !state.preedit.is_empty() {
