@@ -12,6 +12,7 @@ macos:
   - crates/benches-platform/src/dirs.rs
   - crates/benches-platform/src/macos.rs
   - crates/benches-platform/src/platform.rs
+  - src/view.rs
   # Behaviour picked at run time by `KeyPlatform`, `LINK_MODIFIER` or `SECURE_INPUT_SUPPORTED`.
   - crates/benches-core/src/terminal_input.rs
   - src/input.rs
