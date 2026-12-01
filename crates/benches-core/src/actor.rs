@@ -28,7 +28,7 @@ use crate::grid::{
 use crate::link::reported_directory;
 use crate::protocol::{Event, Msg, Visibility};
 use crate::search::Searcher;
-use crate::terminal_input::{TerminalInput, open_link, paste_text, selection_text};
+use crate::terminal_input::{TerminalInput, open_link, selection_text};
 use crate::{LogErr, Waker};
 
 /// How long the size must hold before the program sees it, as each SIGWINCH makes inline TUIs reprint.
@@ -376,7 +376,7 @@ impl Actor {
                         }
                     }
                     Ok(Msg::Paste { text, allow_unsafe }) => {
-                        match paste_text(&mut terminal, &text, allow_unsafe).log_err("paste") {
+                        match SessionEffects::paste(&mut terminal, &text, allow_unsafe).log_err("paste") {
                             Some(true) => {
                                 publisher.borrow_mut().restart_blink(Instant::now());
                                 dirty = true;

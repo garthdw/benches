@@ -7,17 +7,19 @@ use crossbeam_channel::Sender;
 use libghostty_vt::Terminal;
 use libghostty_vt::color::Rgb;
 use libghostty_vt::effect::{
-    self, ClipboardLocation, ClipboardRead, ClipboardReadError, ClipboardWrite,
-    ClipboardWriteError, ConformanceLevel, DesktopNotification, DeviceAttributeFeature,
-    DeviceAttributes, DeviceType, PrimaryDeviceAttributes, ProgramStatus, ProgramStatusKind,
-    ProgramStatusState, ProgressReport, ProgressState, Replied, SecondaryDeviceAttributes,
-    SemanticPrompt, SemanticPromptKind, TertiaryDeviceAttributes,
+    self, ClipboardLocation, ClipboardMime, ClipboardRead, ClipboardReadError,
+    ClipboardReplyContent, ClipboardWrite, ClipboardWriteError, ConformanceLevel,
+    DesktopNotification, DeviceAttributeFeature, DeviceAttributes, DeviceType,
+    PrimaryDeviceAttributes, ProgramStatus, ProgramStatusKind, ProgramStatusState, ProgressReport,
+    ProgressState, Replied, SecondaryDeviceAttributes, SemanticPrompt, SemanticPromptKind,
+    TertiaryDeviceAttributes,
 };
 use libghostty_vt::report::{ColorScheme, SizeReportSize};
 
 use crate::LogErr;
 use crate::config::{ClipboardAccess, TerminalSettings};
 use crate::protocol::{Event, Progress, ProgressKind};
+use crate::terminal_input::paste_text;
 
 pub(crate) struct Finished {
     pub failed: bool,
@@ -79,6 +81,8 @@ pub(crate) struct SessionEffects {
     clipboard_write: ClipboardAccess,
     command_finish_after: Option<Duration>,
     commands: CommandTimer,
+    /// What the user last pasted, for a program in paste event mode (5522) to read.
+    pasted: String,
     pub render_hold: Option<RenderHold>,
     pub reported: Reported,
 }
@@ -94,6 +98,7 @@ impl SessionEffects {
             clipboard_write: ClipboardAccess::Deny,
             command_finish_after: None,
             commands: CommandTimer::default(),
+            pasted: String::new(),
             render_hold: None,
             reported: Reported::default(),
         };
@@ -144,6 +149,12 @@ impl SessionEffects {
 
     pub fn of<'t>(terminal: &'t mut Terminal<'_>) -> Result<&'t mut Self> {
         Ok(terminal.effect_handler_mut::<Self>()?)
+    }
+
+    /// A program in paste event mode is sent an event instead of the text, then reads the text.
+    pub fn paste(terminal: &mut Terminal<'_>, text: &str, allow_unsafe: bool) -> Result<bool> {
+        Self::of(terminal)?.pasted = text.to_owned();
+        paste_text(terminal, text, allow_unsafe)
     }
 }
 
@@ -306,6 +317,16 @@ impl effect::OnClipboardRead for SessionEffects {
         _: &'t Terminal<'_>,
         request: ClipboardRead<'t>,
     ) -> Replied {
+        // Only a paste event's password grants a read, and the user pasted, so it needs no permission.
+        if request.granted() {
+            let pasted = self.pasted.clone();
+            let contents = [ClipboardReplyContent::new(b"text/plain", pasted.as_bytes())];
+            let wanted = request.mimes().any(|mime| mime == b"text/plain");
+            return request
+                .reply(Ok(if wanted { &contents } else { &[] }))
+                .with_available_mimes(&[ClipboardMime::new(b"text/plain")])
+                .finish();
+        }
         let text_only = request.mimes().eq([&b"text/plain"[..]]) && !request.list();
         let error = match self.clipboard_read {
             _ if !text_only => ClipboardReadError::Unsupported,
@@ -586,6 +607,36 @@ mod tests {
 
     const WRITE_HI: &[u8] = b"\x1b]52;c;aGk=\x07";
     const READ: &[u8] = b"\x1b]52;c;?\x07";
+
+    /// A program in Kitty's paste event mode (5522) is told of a paste, then reads it with the
+    /// event's password; the user pasted, so no setting or prompt stands in the way.
+    #[test]
+    fn a_program_reading_its_paste_event_gets_the_pasted_text() {
+        for read in [
+            ClipboardAccess::Deny,
+            ClipboardAccess::Ask,
+            ClipboardAccess::Allow,
+        ] {
+            let (mut terminal, replies) = session(&settings(Theme::default(), read, read));
+            terminal.vt_write(b"\x1b[?5522h");
+            assert!(SessionEffects::paste(&mut terminal, "hi", false).unwrap());
+            let event = String::from_utf8(replies.try_iter().flatten().collect()).unwrap();
+            let password = event
+                .split(":pw=")
+                .nth(1)
+                .and_then(|rest| rest.split(['\x1b', ';', ':']).next())
+                .unwrap();
+            // A read of text/plain by a program named "app".
+            terminal.vt_write(
+                format!("\x1b]5522;type=read:id=r:name=YXBw:pw={password};dGV4dC9wbGFpbg==\x1b\\")
+                    .as_bytes(),
+            );
+            let reply = String::from_utf8(replies.try_iter().flatten().collect()).unwrap();
+            assert!(reply.contains(";aGk=\x1b\\"), "{read:?}: {reply:?}");
+            let effects = SessionEffects::of(&mut terminal).unwrap();
+            assert!(effects.reported.clipboard.is_empty(), "{read:?}");
+        }
+    }
 
     #[test]
     fn an_osc_52_write_reaches_the_ui_when_allowed() {
