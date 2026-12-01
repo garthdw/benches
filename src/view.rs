@@ -4,7 +4,7 @@ use libghostty_vt::mouse;
 use rune::tok;
 use rune::{
     Color, Cursor, Cx, Drag, El, Icon, Phase, PointerButton, PointerEvent, PopupItem, PopupMenu,
-    Span, Tx, WheelEvent, col, effect, el, icon, row, text,
+    Span, SystemMaterial, Tx, WheelEvent, WindowBackdrop, col, effect, el, icon, row, text,
 };
 
 use crate::app::{
@@ -370,7 +370,7 @@ fn sidebar(state: &State, theme: &tok::Theme, accent: Color) -> El {
         .pt(TAB_STRIP_HEIGHT)
         .px(sidebar_padding)
         .clip_rounded(0.0)
-        .fill(theme.card)
+        .fill(theme.card.alpha(state.background_opacity()))
         .children(projects)
 }
 
@@ -420,6 +420,7 @@ fn tab_strip(state: &State, theme: &tok::Theme, accent: Color, titlebar_inset: f
         .key("tab-strip")
         .w_full()
         .h(TAB_STRIP_HEIGHT)
+        .fill(theme.bg.alpha(state.background_opacity()))
         .gap(4.0)
         // Clears the traffic lights once the sidebar is narrower than them.
         .pl((titlebar_inset + 8.0 - sidebar_width).max(8.0))
@@ -543,6 +544,26 @@ fn full_disk_access_banner(state: &State, theme: &tok::Theme) -> Option<El> {
     ))
 }
 
+fn restart_notice(state: &State, theme: &tok::Theme) -> Option<El> {
+    state.restart_notice.then(|| {
+        let detail = text(
+            "This window opened opaque, so background-opacity applies once Benches restarts."
+                .to_owned(),
+        )
+        .color(theme.text_secondary)
+        .wrap();
+        let dismiss = bar_button(theme, "restart-notice-dismiss", "Dismiss")
+            .on_press(|state: &mut State| state.restart_notice = false);
+        banner(
+            theme,
+            "restart-notice",
+            "Restart Benches to see through the window",
+            detail,
+            vec![dismiss],
+        )
+    })
+}
+
 /// The caret, composition and confirmations belong to whichever terminal takes keys.
 fn focus_overlays(state: &State, theme: &tok::Theme) -> Vec<El> {
     let mut overlays = Vec::new();
@@ -635,7 +656,7 @@ fn focus_overlays(state: &State, theme: &tok::Theme) -> Vec<El> {
     overlays
 }
 
-fn tray_bar(project: &Project, theme: &tok::Theme, accent: Color) -> Option<El> {
+fn tray_bar(project: &Project, theme: &tok::Theme, accent: Color, opacity: f32) -> Option<El> {
     (!project.tray.is_empty()).then(|| {
         let chips = project.tray.iter().enumerate().map(|(index, tab)| {
             let key = format!("chip-{index}");
@@ -669,7 +690,7 @@ fn tray_bar(project: &Project, theme: &tok::Theme, accent: Color) -> Option<El> 
             .gap(4.0)
             .px(8.0)
             .items_center()
-            .fill(theme.card)
+            .fill(theme.card.alpha(opacity))
             .children(chips)
             .child(
                 pill(theme, "tray-new".to_owned(), "+", false, None)
@@ -816,6 +837,7 @@ pub(crate) fn view(state: &State, cx: &mut Cx<State>) -> El {
             |state| state.fleet.dismiss_plugin_error(),
         ),
         full_disk_access_banner(state, &theme),
+        restart_notice(state, &theme),
     ]
     .into_iter()
     .flatten()
@@ -841,7 +863,8 @@ pub(crate) fn view(state: &State, cx: &mut Cx<State>) -> El {
     } else {
         overlays.extend(focus_overlays);
     }
-    let tray_bar = project.and_then(|project| tray_bar(project, &theme, accent));
+    let opacity = state.background_opacity();
+    let tray_bar = project.and_then(|project| tray_bar(project, &theme, accent, opacity));
     let drawer =
         project.map(|project| drawer(state, &theme, project, tray_bar.is_some(), drawer_overlays));
     let overlay = project
@@ -868,24 +891,34 @@ pub(crate) fn view(state: &State, cx: &mut Cx<State>) -> El {
         .children(drawer)
         .children(overlay);
     let palette = palette::view(state, &theme);
-    row()
-        .w_full()
-        .h_full()
-        .fill(theme.bg)
-        .child(
-            el().key("repaint")
-                .absolute(0.0, 0.0)
-                .size(0.0, 0.0)
-                .live_opacity(&state.repaint.live),
-        )
-        .on_drop_files(|state: &mut State, paths: &[PathBuf], _: &mut Tx| {
-            for path in paths.iter().filter(|path| path.is_dir()) {
-                open_project(state, path.clone());
-            }
-        })
-        .child(sidebar(state, &theme, accent))
-        .child(terminal)
-        .children(palette)
+    // Each surface fills itself, so a translucent root would stack its alpha under theirs.
+    let root = row().w_full().h_full().fill(if opacity < 1.0 {
+        Color::TRANSPARENT
+    } else {
+        theme.bg
+    });
+    // Without a native blur, Rune would cover the window with its near-opaque fallback tint.
+    let native_blur = (cfg!(target_os = "macos") && !rune::is_headless())
+        || cx.window_backdrop_supported(WindowBackdrop::Blur);
+    let root = if opacity < 1.0 && state.config.background_blur && native_blur {
+        root.system_material(SystemMaterial::Glass)
+    } else {
+        root
+    };
+    root.child(
+        el().key("repaint")
+            .absolute(0.0, 0.0)
+            .size(0.0, 0.0)
+            .live_opacity(&state.repaint.live),
+    )
+    .on_drop_files(|state: &mut State, paths: &[PathBuf], _: &mut Tx| {
+        for path in paths.iter().filter(|path| path.is_dir()) {
+            open_project(state, path.clone());
+        }
+    })
+    .child(sidebar(state, &theme, accent))
+    .child(terminal)
+    .children(palette)
 }
 
 pub(crate) fn window_title(workspace: &Workspace) -> String {

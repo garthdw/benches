@@ -70,9 +70,12 @@ fn main() {
     }
     log_to_file_without_terminal().log_err("log file");
     let fleet = Fleet::default();
-    let app = window_app(&fleet, MAIN_WINDOW, |state| {
-        state.paths = config::Paths::from_env();
-        windows::load_config(state);
+    let paths = config::Paths::from_env();
+    let launch = windows::load_config(paths.as_ref());
+    let transparent = launch.0.background_opacity < 1.0;
+    let app = window_app(&fleet, MAIN_WINDOW, transparent, move |state| {
+        state.paths = paths;
+        windows::start_config(state, launch);
     });
     let handle = app.handle();
     benches_platform::notify::start(move |session| match session {

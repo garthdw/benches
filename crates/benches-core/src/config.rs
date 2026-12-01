@@ -27,6 +27,12 @@ pub struct Config {
     pub shell: PathBuf,
     pub font: FontConfig,
     pub theme: Theme,
+    /// `background-opacity`, from 0 to 1: how much the terminal's default background and the
+    /// window's chrome hide what is behind the window. Only a window opened below 1 is
+    /// transparent, so going below 1 from 1 waits for a new window.
+    pub background_opacity: f32,
+    /// `background-blur`: blur what shows through a translucent background.
+    pub background_blur: bool,
     /// The tabs a new project opens with.
     pub tabs: Vec<TabSpec>,
     /// `jump-command`: a command such as `j` or `zoxide query` that the command centre runs
@@ -127,6 +133,8 @@ impl Default for Config {
                 adjust_icon_height: None,
             },
             theme: Theme::default(),
+            background_opacity: 1.0,
+            background_blur: false,
             tabs: default_tabs(claude_installed(
                 std::env::var_os("PATH"),
                 &home_dir(),
@@ -154,6 +162,15 @@ struct File {
     /// A Ghostty theme name or absolute path; `light:X,dark:Y` picks the dark one.
     /// Falls back to Ghostty's theme.
     theme: Option<String>,
+    /// How opaque the window's background is, from 0 to 1, as Ghostty's `background-opacity`;
+    /// backgrounds that programs set stay opaque. A window opened at 1 stays opaque, so going
+    /// below 1 takes a restart. Falls back to Ghostty's setting, then 1.
+    #[serde(rename = "background-opacity")]
+    background_opacity: Option<f32>,
+    /// Whether to blur what shows through a translucent background, on macOS and on Wayland
+    /// compositors that offer blur. Falls back to Ghostty's `background-blur`, then false.
+    #[serde(rename = "background-blur")]
+    background_blur: Option<bool>,
     /// The terminal font. Each key falls back to Ghostty's config.
     #[serde(default)]
     font: FontFile,
@@ -359,6 +376,10 @@ fn default_config_text() -> String {
          # shell = {shell}\n\
          # A Ghostty theme name or absolute path; unset uses Ghostty's theme.\n\
          # theme = \"dusk\"\n\
+         # How opaque the background is, from 0 to 1, and whether to blur what shows through;\n\
+         # unset uses Ghostty's, then 1 and false. Going below 1 from 1 takes a restart.\n\
+         # background-opacity = 0.85\n\
+         # background-blur = true\n\
          # A command the command centre runs through `shell` with the query to find a folder.\n\
          # jump-command = \"zoxide query\"\n\
          # The command the git overlay runs in the project's folder; unset runs `lazygit`, and an\n\
@@ -520,6 +541,20 @@ impl Config {
                     .and_then(|value| value.parse().log_err("adjust-icon-height")),
             },
             theme,
+            background_opacity: file
+                .background_opacity
+                .or_else(|| {
+                    ghostty_value("background-opacity")
+                        .and_then(|value| value.parse().log_err("background-opacity"))
+                })
+                .filter(|opacity: &f32| !opacity.is_nan())
+                .map_or(defaults.background_opacity, |opacity| {
+                    opacity.clamp(0.0, 1.0)
+                }),
+            background_blur: file
+                .background_blur
+                .or_else(|| ghostty_value("background-blur").map(|value| ghostty_blur(&value)))
+                .unwrap_or(defaults.background_blur),
             tabs: file.tabs.unwrap_or(defaults.tabs),
             jump_command: file.jump_command,
             git_command: file.git_command,
@@ -727,6 +762,12 @@ fn shaping_breaks_at_cursor(values: &[String]) -> bool {
             "no-cursor" => false,
             _ => breaks,
         })
+}
+
+/// Ghostty's `background-blur`: `false` or a radius of 0 is off, and `true`, another radius or
+/// a glass style is on.
+fn ghostty_blur(value: &str) -> bool {
+    !matches!(value, "false" | "0")
 }
 
 /// A theme name as Ghostty takes it; `light:X,dark:Y` picks the dark one, as Benches is dark.
@@ -990,6 +1031,50 @@ mod tests {
         assert_eq!(
             adjust(Some("[font]\nadjust-icon-height = \"big\"\n"), None),
             None
+        );
+    }
+
+    #[test]
+    fn background_comes_from_config_toml_then_ghostty_within_bounds() {
+        let background = |config: Option<&str>, ghostty: Option<&str>| {
+            let (_root, paths) = paths(config, ghostty);
+            let config = Config::load(&paths, Config::default()).0;
+            (config.background_opacity, config.background_blur)
+        };
+        assert_eq!(background(None, None), (1.0, false));
+        assert_eq!(
+            background(
+                None,
+                Some("background-opacity = 0.8\nbackground-blur = 20\n")
+            ),
+            (0.8, true)
+        );
+        assert_eq!(
+            background(None, Some("background-blur = macos-glass-regular\n")),
+            (1.0, true)
+        );
+        assert_eq!(
+            background(None, Some("background-blur = 0\n")),
+            (1.0, false)
+        );
+        assert_eq!(
+            background(
+                Some("background-opacity = 0.5\nbackground-blur = false\n"),
+                Some("background-opacity = 0.8\nbackground-blur = true\n")
+            ),
+            (0.5, false)
+        );
+        assert_eq!(
+            background(Some("background-opacity = 1.5\n"), None),
+            (1.0, false)
+        );
+        assert_eq!(
+            background(Some("background-opacity = -1\n"), None),
+            (0.0, false)
+        );
+        assert_eq!(
+            background(Some("background-opacity = nan\n"), None),
+            (1.0, false)
         );
     }
 

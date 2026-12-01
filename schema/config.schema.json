@@ -109,6 +109,21 @@
         "null"
       ]
     },
+    "background-blur": {
+      "description": "Whether to blur what shows through a translucent background, on macOS and on Wayland\ncompositors that offer blur. Falls back to Ghostty's `background-blur`, then false.",
+      "type": [
+        "boolean",
+        "null"
+      ]
+    },
+    "background-opacity": {
+      "description": "How opaque the window's background is, from 0 to 1, as Ghostty's `background-opacity`;\nbackgrounds that programs set stay opaque. A window opened at 1 stays opaque, so going\nbelow 1 takes a restart. Falls back to Ghostty's setting, then 1.",
+      "format": "float",
+      "type": [
+        "number",
+        "null"
+      ]
+    },
     "clipboard-read": {
       "anyOf": [
         {
