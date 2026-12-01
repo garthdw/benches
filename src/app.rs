@@ -6,7 +6,7 @@ use std::time::Duration;
 use libghostty_vt::effect::ClipboardLocation;
 use rune::{
     App, AppSpec, ClipboardContent, FileDialogOptions, Ime, Key, KeyEvent, Live, MenuItem, Mods,
-    Tx, Waker,
+    Tx, Waker, WindowOptions,
 };
 
 use crate::find::{Find, open_find, poll_find};
@@ -20,7 +20,7 @@ use crate::plugins::poll_plugins;
 use crate::render::TerminalSource;
 use crate::secure_input::SecureInput;
 use crate::session::{Attention, Retarget, Session};
-use crate::view::{DRAWER_MARK, OVERLAY_MARK, view, window_title};
+use crate::view::{DRAWER_MARK, OVERLAY_MARK, TERMINAL_MARK, view, window_title};
 use crate::windows::{
     Fleet, MAIN_WINDOW, WindowId, adopt_config, adopt_projects, move_to_main_window,
     move_to_new_window, on_close, on_quit, reload_config,
@@ -67,6 +67,8 @@ pub(crate) struct State {
     pub(crate) repaint: Repaint,
     pub(crate) fleet: Fleet,
     pub(crate) window: WindowId,
+    /// Whether the window opened transparent, as `background-opacity` was below 1 then.
+    pub(crate) transparent: bool,
     pub(crate) workspace: Workspace,
     pub(crate) started: bool,
     /// Session id and scrollbar presence last built for the tab, the drawer and the overlay.
@@ -110,6 +112,7 @@ impl Default for State {
             repaint: Default::default(),
             fleet: Default::default(),
             window: Default::default(),
+            transparent: Default::default(),
             workspace: Default::default(),
             started: Default::default(),
             drawn: Default::default(),
@@ -161,6 +164,15 @@ impl State {
         (self.config.font.size + self.font_zoom).clamp(MIN_FONT_SIZE, MAX_FONT_SIZE)
     }
 
+    /// The configured `background-opacity`, once the window can show what is behind it.
+    pub(crate) fn background_opacity(&self) -> f32 {
+        if self.transparent {
+            self.config.background_opacity
+        } else {
+            1.0
+        }
+    }
+
     pub(crate) fn zoom(&mut self, points: f64) {
         let size = (self.font_size() + points).clamp(MIN_FONT_SIZE, MAX_FONT_SIZE);
         self.font_zoom = size - self.config.font.size;
@@ -190,6 +202,14 @@ impl TerminalSource for State {
 
     fn waker(&self) -> Waker {
         self.window_waker()
+    }
+
+    /// The drawer and overlay terminals sit on opaque panels, so only the tab's shows through.
+    fn background_alpha(&self, mark: u32) -> f32 {
+        match mark {
+            TERMINAL_MARK => self.background_opacity(),
+            _ => 1.0,
+        }
     }
 
     fn drawn_session(&self, mark: u32) -> Option<&Session> {
@@ -923,10 +943,12 @@ fn reload_menu_item() -> MenuItem<State> {
     }
 }
 
-/// One window's app, with its state made by `init`.
+/// One window's app, with its state made by `init`. Only a `transparent` window can draw a
+/// translucent background, and that can't change once it opens.
 pub(crate) fn window_app(
     fleet: &Fleet,
     window: WindowId,
+    transparent: bool,
     configure: impl FnOnce(&mut State) + 'static,
 ) -> App<State> {
     let spec = AppSpec::<State> {
@@ -945,10 +967,15 @@ pub(crate) fn window_app(
             let mut state = State {
                 fleet: init_fleet,
                 window,
+                transparent,
                 ..State::default()
             };
             configure(&mut state);
             state
+        })
+        .window_options(WindowOptions {
+            transparent,
+            ..WindowOptions::default()
         })
         .compositor(crate::render::TerminalCompositor::default())
         .on_ime(on_ime)
@@ -995,6 +1022,17 @@ mod tests {
             generation,
             ..fixture_grid(bytes)
         }
+    }
+
+    #[test]
+    fn only_a_transparent_windows_tab_terminal_shows_through() {
+        let mut state = State::default();
+        state.config.background_opacity = 0.7;
+        assert_eq!(state.background_alpha(TERMINAL_MARK), 1.0);
+        state.transparent = true;
+        assert_eq!(state.background_alpha(TERMINAL_MARK), 0.7);
+        assert_eq!(state.background_alpha(DRAWER_MARK), 1.0);
+        assert_eq!(state.background_alpha(OVERLAY_MARK), 1.0);
     }
 
     #[test]

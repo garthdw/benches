@@ -285,7 +285,8 @@ pub(crate) fn move_to_new_window(state: &mut State, index: usize, position: Opti
     let window = state.fleet.reserve_window();
     state.fleet.send(window, project);
     let (config, paths) = (state.config.clone(), state.paths.clone());
-    let app = window_app(&state.fleet, window, move |state| {
+    let transparent = config.background_opacity < 1.0;
+    let app = window_app(&state.fleet, window, transparent, move |state| {
         state.config = config;
         state.paths = paths;
         state.started = true;
@@ -329,8 +330,8 @@ pub(crate) fn torn_off([x, y]: [f32; 2], sidebar_width: f32) -> bool {
     x < 0.0 || y < 0.0 || x > sidebar_width + TEAR_OFF_DISTANCE
 }
 
-/// The config at launch, read before any window opens. A config.toml that fails falls back to
-/// the defaults, with the reason.
+/// The config at launch, read before any window opens, as it decides whether they are
+/// transparent. A config.toml that fails falls back to the defaults, with the reason.
 pub(crate) fn load_config(paths: Option<&Paths>) -> (Config, Option<anyhow::Error>) {
     paths.map_or_else(
         || (default_config(), None),

@@ -72,7 +72,8 @@ fn main() {
     let fleet = Fleet::default();
     let paths = config::Paths::from_env();
     let launch = windows::load_config(paths.as_ref());
-    let app = window_app(&fleet, MAIN_WINDOW, move |state| {
+    let transparent = launch.0.background_opacity < 1.0;
+    let app = window_app(&fleet, MAIN_WINDOW, transparent, move |state| {
         state.paths = paths;
         windows::start_config(state, launch);
     });

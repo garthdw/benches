@@ -49,19 +49,21 @@ const MODE_IMAGE_LINEAR: u32 = 5;
 struct Quad {
     rect: [f32; 4],
     uv: [f32; 4],
-    color: [f32; 3],
+    /// Straight alpha; only solids use it.
+    color: [f32; 4],
     mode: u32,
 }
 
-fn color(rgb: [u8; 3], srgb_blend: bool) -> [f32; 3] {
-    rgb.map(|channel| {
+fn color(rgb: [u8; 3], alpha: f32, srgb_blend: bool) -> [f32; 4] {
+    let [red, green, blue] = rgb.map(|channel| {
         let encoded = f32::from(channel) / 255.0;
         if srgb_blend {
             encoded
         } else {
             srgb_decode(encoded)
         }
-    })
+    });
+    [red, green, blue, alpha]
 }
 
 /// Cell `index` of a run shaped together, for a cell that differs from standing alone. Cells
@@ -805,7 +807,7 @@ fn image_quad(
             (x1 - x0) / width * source_width / image_width,
             (y1 - y0) / height * source_height / image_height,
         ],
-        color: [0.0; 3],
+        color: [0.0; 4],
         mode: if srgb_blend {
             MODE_IMAGE
         } else {
@@ -814,11 +816,11 @@ fn image_quad(
     })
 }
 
-fn solid(rect: [f32; 4], fill: [u8; 3], srgb_blend: bool) -> Quad {
+fn solid(rect: [f32; 4], fill: [u8; 3], alpha: f32, srgb_blend: bool) -> Quad {
     Quad {
         rect,
         uv: [0.0; 4],
-        color: color(fill, srgb_blend),
+        color: color(fill, alpha, srgb_blend),
         mode: MODE_SOLID,
     }
 }
@@ -830,11 +832,15 @@ fn build_quads(
     metrics: Metrics,
     font: &Font,
     srgb_blend: bool,
+    background_alpha: f32,
     atlas_sizes: [u32; 2],
     quads: &mut Vec<Quad>,
     mut glyph: impl FnMut(GlyphKey) -> (Option<AtlasGlyph>, u64),
 ) -> usize {
-    let solid = |rect, fill| solid(rect, fill, srgb_blend);
+    quads.clear();
+    // Only the default background lets the window show through; programs' colours stay opaque.
+    quads.push(solid(rect, grid.bg, background_alpha, srgb_blend));
+    let solid = |rect, fill| solid(rect, fill, 1.0, srgb_blend);
     let (width, height) = (
         f32::from(metrics.cell_width),
         f32::from(metrics.cell_height),
@@ -844,8 +850,6 @@ fn build_quads(
     let cell_rect =
         |index: usize| metrics.cell_rect(origin, (index % cols) as u16, (index / cols) as u16);
 
-    quads.clear();
-    quads.push(solid(rect, grid.bg));
     for (index, cell) in grid.cells.iter().enumerate() {
         if let Some(cell_bg) = cell.bg {
             quads.push(solid(cell_rect(index), cell_bg));
@@ -899,7 +903,7 @@ fn build_quads(
                 width * cells / atlas_size as f32,
                 height / atlas_size as f32,
             ],
-            color: color(fg, srgb_blend),
+            color: color(fg, 1.0, srgb_blend),
             mode: match (found.kind, srgb_blend) {
                 (GlyphKind::Coverage, _) => MODE_COVERAGE,
                 (GlyphKind::Color, true) => MODE_COLOR,
@@ -1162,7 +1166,8 @@ fn scrollbar_thumb(grid: &Grid, rect: [f32; 4], metrics: Metrics) -> Option<[f32
 }
 
 /// Two fifths of the way from the background toward white or black, whichever contrasts,
-/// scaled by `opacity`. The thumb lies on the plain background, so this fades it with no blending.
+/// scaled by `opacity`. The thumb lies on the plain background and takes its alpha, so this fades
+/// it with no blending.
 fn thumb_color(bg: [u8; 3], opacity: f32) -> [u8; 3] {
     let dark = bg.iter().map(|&channel| u16::from(channel)).sum::<u16>() < 3 * 128;
     let toward = if dark { 255.0 } else { 0.0 };
@@ -1180,7 +1185,7 @@ struct Slot {
     uniforms: wgpu::Buffer,
     bind_group: wgpu::BindGroup,
     /// Session id, generation, rect, atlas epoch and blend mode; generations restart per session.
-    built: Option<(u64, u64, [f32; 4], u64, bool)>,
+    built: Option<(u64, u64, [f32; 4], u64, bool, f32)>,
     /// Where each part of `scratch` ends: the cell backgrounds and cursor, the text and its
     /// decorations, and the scrollbar. The background fill is the first quad, and the images the rest.
     bounds: [u32; 3],
@@ -1288,7 +1293,7 @@ impl Gpu {
                     buffers: &[Some(wgpu::VertexBufferLayout {
                         array_stride: size_of::<Quad>() as u64,
                         step_mode: wgpu::VertexStepMode::Instance,
-                        attributes: &wgpu::vertex_attr_array![0 => Float32x4, 1 => Float32x4, 2 => Float32x3, 3 => Uint32],
+                        attributes: &wgpu::vertex_attr_array![0 => Float32x4, 1 => Float32x4, 2 => Float32x4, 3 => Uint32],
                     })],
                 },
                 primitive: wgpu::PrimitiveState { topology: wgpu::PrimitiveTopology::TriangleStrip, ..Default::default() },
@@ -1389,6 +1394,8 @@ pub trait TerminalSource: 'static {
     fn drawn_session(&self, mark: u32) -> Option<&Session>;
     /// Wakes the window this compositor draws, for glyphs that finish after their frame.
     fn waker(&self) -> Waker;
+    /// The alpha of the default background in the area of effect `mark`.
+    fn background_alpha(&self, mark: u32) -> f32;
 }
 
 struct LoadedFont {
@@ -1471,12 +1478,14 @@ impl TerminalCompositor {
         let session = source.drawn_session(site.mark);
 
         let grid = session.map_or_else(Default::default, Session::grid);
+        let background_alpha = source.background_alpha(site.mark);
         let mut built = (
             session.map_or(0, Session::id),
             grid.generation,
             rect,
             gpu.atlas.epoch,
             site.srgb_blend,
+            background_alpha,
         );
         if slot.built != Some(built) {
             let wait = if rune::is_headless() {
@@ -1497,6 +1506,7 @@ impl TerminalCompositor {
                     metrics,
                     font,
                     site.srgb_blend,
+                    background_alpha,
                     atlas.sizes(),
                     &mut slot.scratch,
                     |key| (atlas.glyph(&rasterizer.jobs, key), atlas.epoch),
@@ -1516,6 +1526,7 @@ impl TerminalCompositor {
                 slot.scratch.push(solid(
                     thumb,
                     thumb_color(grid.bg, scrollbar.opacity),
+                    background_alpha,
                     site.srgb_blend,
                 ));
             }
@@ -1948,11 +1959,35 @@ mod tests {
             metrics(&font, 0.0, scale),
             &font,
             true,
+            1.0,
             [ATLAS_SIZE; 2],
             &mut quads,
             |_| (Some(fake_glyph([0, 0])), 0),
         );
         (quads, font)
+    }
+
+    #[test]
+    fn only_the_default_background_takes_the_background_alpha() {
+        let grid = Grid::from_vt(b"\x1b[41mred\x1b[0m plain \x1b[7minverse", 30, 2).unwrap();
+        let font = Font::new(benches_font::DEFAULT_FONT_FAMILY, 18.0, 2.0).unwrap();
+        let mut quads = Vec::new();
+        build_quads(
+            &grid,
+            [0.0, 0.0, 800.0, 600.0],
+            metrics(&font, 0.0, 2.0),
+            &font,
+            true,
+            0.5,
+            [ATLAS_SIZE; 2],
+            &mut quads,
+            |_| (Some(fake_glyph([0, 0])), 0),
+        );
+        let mut solids = quads.iter().filter(|quad| quad.mode == MODE_SOLID);
+        assert_eq!(solids.next().map(|quad| quad.color[3]), Some(0.5));
+        let alphas: Vec<f32> = solids.map(|quad| quad.color[3]).collect();
+        assert!(alphas.len() >= 2, "{alphas:?}");
+        assert!(alphas.iter().all(|&alpha| alpha == 1.0), "{alphas:?}");
     }
 
     /// `cargo test --release -- --ignored rebuild_cost --nocapture`
@@ -1986,6 +2021,7 @@ mod tests {
                 metrics,
                 &font,
                 true,
+                1.0,
                 [ATLAS_SIZE; 2],
                 quads,
                 |key| {
@@ -2150,6 +2186,7 @@ mod tests {
             metrics(&font, 0.0, 2.0),
             &font,
             true,
+            1.0,
             [ATLAS_SIZE; 2],
             &mut Vec::new(),
             |key| {
@@ -2301,6 +2338,7 @@ mod tests {
             metrics(&font, 0.0, 2.0),
             &font,
             true,
+            1.0,
             [ATLAS_SIZE; 2],
             &mut Vec::new(),
             |key| {
@@ -2418,7 +2456,7 @@ mod tests {
         assert_eq!(block[0].rect[2], 2.0 * font.cell_width as f32);
     }
 
-    fn glyph_colour(bytes: &[u8]) -> [f32; 3] {
+    fn glyph_colour(bytes: &[u8]) -> [f32; 4] {
         let (quads, _) = built_quads(bytes);
         quads
             .iter()
@@ -2495,6 +2533,7 @@ mod tests {
                 metrics(&font, 0.0, 2.0),
                 &font,
                 true,
+                1.0,
                 [ATLAS_SIZE; 2],
                 quads,
                 |key| (atlas.glyph(&jobs, key), atlas.epoch),
@@ -2559,6 +2598,7 @@ mod tests {
                 metrics(&font, 0.0, 2.0),
                 &font,
                 true,
+                1.0,
                 [ATLAS_SIZE; 2],
                 &mut quads,
                 |_| (Some(fake_glyph([0, 0])), 0),
@@ -2642,6 +2682,7 @@ mod tests {
             metrics(&font, 0.0, 1.0),
             &font,
             true,
+            1.0,
             [ATLAS_SIZE; 2],
             &mut quads,
             |key| {
