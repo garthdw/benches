@@ -5,7 +5,7 @@ description: Testing and verifying Rune apps in Benches - the headless Runtime h
 
 # Testing Rune apps
 
-Verified against Rune rev `4918969`. If the pin has moved, check anything you rely on.
+Verified against Rune rev `e3e98b7`. If the pin has moved, check anything you rely on.
 
 ## Benches specifics
 
@@ -13,6 +13,9 @@ Verified against Rune rev `4918969`. If the pin has moved, check anything you re
 - Real-process behaviour is tested through `Session::spawn` with a polling `wait_for_line`.
 - App tests build their runtime with `src/test_support.rs`: `runtime_with`, `workspace_runtime`, `palette_runtime`, `press`, `press_command`, `click`, `hover`, `settle`, `frame_until`, `stub_shell`, `wait_until`. Core's `test_support` (feature `test-support`) is terminal-level (`scrolled_terminal`, `pointer_at`, `wheel_by`) and has no `Runtime`.
 - Write snapshots to the session scratchpad, not the repo.
+- Text-field carets (the palette and find `text_input`s) blink only in a real window; test runtimes and headless runs draw them solid, so snapshots stay deterministic. A unit test can opt in with `rt.set_system_caret_blink(Some((on, off)))`. Benches' own terminal caret (`state.caret`) is unaffected.
+- Rune's `[profile.test] opt-level = 2` (rustc 1.99.1 on aarch64 miscompiles a derived `PartialEq` at opt-level 1) doesn't reach Benches: profiles apply only from the root manifest. If you ever raise Benches' test opt-level, skip 1.
+- `rune check --pins-only` (from `crates/rune-cli`) compares the Rune git pins, `[patch.crates-io]` and `Cargo.lock` against Rune's patch list. Benches omits `accesskit_windows` on purpose, so it reports that one as missing.
 
 ## What headless cannot prove
 
@@ -43,8 +46,8 @@ For these, run the real app and state what was and wasn't checked.
 | Headless run | `src/tooling/headless.rs`, `src/tooling/headless/{app,frame}.rs` |
 | Script parsing | `src/tooling/script.rs`, `src/tooling/key_names.rs` (names from `src/input/key_table.rs`) |
 | Script replay | `src/tooling.rs` (`script_point`, `script_input`), `src/window/host/window_script.rs` |
-| Public `Runtime` methods | `src/runtime/api.rs`, `src/runtime/input/api.rs`, forwarding to the non-generic `RuntimeCore` |
-| App hooks on a runtime | `src/runtime/driver.rs` (`RuntimeHooks`), `src/app/config.rs` (`Runtime::configure`) |
-| Runtime input | `src/runtime/input/{pointer,keys,gesture,physical}.rs` |
+| Public `Runtime` methods | `src/runtime/api/*.rs`, `src/runtime/input/api.rs`, forwarding to the non-generic `RuntimeCore` |
+| App hooks on a runtime | `src/runtime/driver.rs` (`RuntimeHooks`), `src/app/config.rs` (`Runtime::configure`), `src/playground/testing.rs` (`App::headless_runtime`), `src/app/settle.rs` (`App::settle_ready`) |
+| Runtime input | `src/runtime/input/{keys,gesture,physical}.rs`, `src/runtime/input/pointer/{cursor,drag,press,wheel}.rs` |
 | Example tests, public API | `tests/integration/*.rs` (one `integration` binary), e.g. `hover_delays.rs`, `selection_copy_breaks.rs` |
 | Example tests, in-crate | `src/runtime/tests/app_ime.rs`, `src/runtime/tests/input_clipboard.rs`; they set the crate-private `rt.hooks`, which Benches can't |

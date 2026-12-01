@@ -29,6 +29,8 @@ terminal.paste(paste::Options::new().with_allow_unsafe(allow), &mimes,
     |_mime, out: &mut dyn Write| out.write_all(text))?;
 ```
 
-Applies bracketed paste, control-byte stripping and newline conversion from terminal state, and writes through `on_pty_write`, which must be installed.
+Applies bracketed paste, control-byte stripping and newline conversion from terminal state, and writes through the `OnPtyWrite` effect, which must be registered.
+
+With `OnClipboardRead` registered, a program that enables Kitty paste events (mode 5522) gets an event naming the MIME types instead of the text, and reads it back with the event's one-time password (`granted()` set). The reader isn't called and the unsafe-text check doesn't apply to an event. Benches pastes through `SessionEffects::paste`, which keeps the text to answer that granted read.
 
 Without `with_allow_unsafe`, text that could inject commands returns `Error::Rejected` and writes nothing: the intended flow is confirm, then retry. Use `.with_source(paste::Source::...)` for non-clipboard text, such as IME commit.

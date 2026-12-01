@@ -4,20 +4,15 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
 use libghostty_vt::color::Rgb;
-use libghostty_vt::effect::{
-    ConformanceLevel, DeviceAttributeFeature, DeviceAttributes, DeviceType,
-    PrimaryDeviceAttributes, SecondaryDeviceAttributes, TertiaryDeviceAttributes,
-};
 use libghostty_vt::mode::Mode;
 use libghostty_vt::render::{CellIteration, CellIterator, Colors, Dirty, RowIterator};
-use libghostty_vt::report::{ColorScheme, SizeReportSize};
 use libghostty_vt::screen::{CellContentTag, CellWide, Screen, cell};
 use libghostty_vt::style::{StyleColor, Underline};
 use libghostty_vt::terminal::CursorStyle;
 use libghostty_vt::{RenderState, Terminal};
 
 use crate::LogErr;
-use crate::config::{ClipboardAccess, Theme};
+use crate::config::Theme;
 use crate::images::{ImageReader, Placement};
 
 pub const FRAME: Duration = Duration::from_millis(8);
@@ -303,7 +298,7 @@ pub struct Scrollbar {
 
 impl Scrollbar {
     /// `None` when there is nothing to scroll, including on the alternate screen, which has no scrollback.
-    pub(crate) fn of(terminal: &Terminal<'static, '_>) -> Result<Option<Self>> {
+    pub(crate) fn of(terminal: &Terminal<'_>) -> Result<Option<Self>> {
         if terminal.active_screen()? == Screen::Alternate {
             return Ok(None);
         }
@@ -358,12 +353,12 @@ impl ScrollbarFade {
     }
 
     /// Ends any fade and takes the current viewport as unscrolled.
-    pub(crate) fn hide(&mut self, terminal: &Terminal<'static, '_>) {
+    pub(crate) fn hide(&mut self, terminal: &Terminal<'_>) {
         *self = Self::default();
         self.follow(terminal);
     }
 
-    pub(crate) fn follow(&mut self, terminal: &Terminal<'static, '_>) {
+    pub(crate) fn follow(&mut self, terminal: &Terminal<'_>) {
         self.offset = terminal
             .scrollbar()
             .log_err("read scrollbar")
@@ -372,12 +367,7 @@ impl ScrollbarFade {
 
     /// The thumb's opacity at `now`, showing it if the viewport moved since the last call or
     /// `follow`, or the pointer holds it or just let it go.
-    pub(crate) fn opacity(
-        &mut self,
-        terminal: &Terminal<'static, '_>,
-        held: bool,
-        now: Instant,
-    ) -> f32 {
+    pub(crate) fn opacity(&mut self, terminal: &Terminal<'_>, held: bool, now: Instant) -> f32 {
         let offset = terminal
             .scrollbar()
             .log_err("read scrollbar")
@@ -584,7 +574,7 @@ impl GridBuilder {
 
     pub fn build(
         &mut self,
-        terminal: &Terminal<'static, '_>,
+        terminal: &Terminal<'_>,
         generation: u64,
         presentation: Presentation,
     ) -> Result<Option<Grid>> {
@@ -795,7 +785,7 @@ pub(crate) fn enable_png_images() {
     });
 }
 
-pub fn new_terminal<'cb>(cols: u16, rows: u16) -> Result<Terminal<'static, 'cb>> {
+pub fn new_terminal(cols: u16, rows: u16) -> Result<Terminal<'static>> {
     enable_png_images();
     let mut terminal = Terminal::new(cols, rows)?;
     terminal
@@ -818,7 +808,7 @@ pub fn new_terminal<'cb>(cols: u16, rows: u16) -> Result<Terminal<'static, 'cb>>
     Ok(terminal)
 }
 
-pub(crate) fn apply_theme(terminal: &mut Terminal<'static, '_>, theme: &Theme) -> Result<()> {
+pub(crate) fn apply_theme(terminal: &mut Terminal<'_>, theme: &Theme) -> Result<()> {
     let mut palette = terminal.default_color_palette()?;
     for &(index, color) in &theme.palette {
         palette.0[usize::from(index)] = color;
@@ -831,50 +821,6 @@ pub(crate) fn apply_theme(terminal: &mut Terminal<'static, '_>, theme: &Theme) -
     Ok(())
 }
 
-/// Answers the queries libghostty-vt leaves unanswered without a callback. The replies match
-/// Ghostty's, so programs that probe it for features behave the same here.
-pub(crate) fn answer_queries(
-    terminal: &mut Terminal<'static, '_>,
-    theme: &Theme,
-    clipboard_write: ClipboardAccess,
-) -> Result<()> {
-    let Rgb { r, g, b } = theme.background;
-    let luma = 0.2126 * f32::from(r) + 0.7152 * f32::from(g) + 0.0722 * f32::from(b);
-    let scheme = if luma < 128.0 {
-        ColorScheme::Dark
-    } else {
-        ColorScheme::Light
-    };
-    let mut features = vec![DeviceAttributeFeature::ANSI_COLOR];
-    if clipboard_write != ClipboardAccess::Deny {
-        features.push(DeviceAttributeFeature::CLIPBOARD);
-    }
-    terminal.on_device_attributes(move |_| {
-        Some(DeviceAttributes {
-            primary: PrimaryDeviceAttributes::new(ConformanceLevel::LEVEL_2, &features),
-            secondary: SecondaryDeviceAttributes {
-                device_type: DeviceType::VT220,
-                firmware_version: 10,
-                rom_cartridge: 0,
-            },
-            tertiary: TertiaryDeviceAttributes::default(),
-        })
-    })?;
-    terminal.on_xtversion(|_| Some(concat!("benches ", env!("CARGO_PKG_VERSION"))))?;
-    terminal.on_enquiry(|_| None)?;
-    terminal.on_color_scheme(move |_| Some(scheme))?;
-    terminal.on_size(|terminal| {
-        let (cols, rows) = (terminal.cols().ok()?, terminal.rows().ok()?);
-        Some(SizeReportSize {
-            rows,
-            columns: cols,
-            cell_width: terminal.width_px().ok()?.checked_div(u32::from(cols))?,
-            cell_height: terminal.height_px().ok()?.checked_div(u32::from(rows))?,
-        })
-    })?;
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -883,91 +829,6 @@ mod tests {
     use crate::test_support::{THEME_BLUE, THEME_RED, fractional_metrics, scrolled_terminal};
     use libghostty_vt::render::ImageLayer;
     use libghostty_vt::terminal::ScrollViewport;
-
-    fn reply_to(theme: &Theme, query: &[u8]) -> Vec<u8> {
-        reply_with_clipboard(theme, ClipboardAccess::Allow, query)
-    }
-
-    fn reply_with_clipboard(theme: &Theme, write: ClipboardAccess, query: &[u8]) -> Vec<u8> {
-        let replies = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
-        let mut terminal = new_terminal(80, 24).unwrap();
-        terminal.resize(80, 24, 9, 18).unwrap();
-        answer_queries(&mut terminal, theme, write).unwrap();
-        terminal
-            .on_pty_write({
-                let replies = replies.clone();
-                move |_, data| replies.borrow_mut().extend_from_slice(data)
-            })
-            .unwrap();
-        terminal.vt_write(query);
-        replies.take()
-    }
-
-    #[test]
-    fn device_attributes_quack_as_a_level_two_terminal_with_ghosttys_features() {
-        let theme = Theme::default();
-        assert_eq!(reply_to(&theme, b"\x1b[c"), b"\x1b[?62;22;52c");
-        assert_eq!(reply_to(&theme, b"\x1b[>c"), b"\x1b[>1;10;0c");
-        assert_eq!(reply_to(&theme, b"\x1b[=c"), b"\x1bP!|00000000\x1b\\");
-    }
-
-    #[test]
-    fn device_attributes_omit_clipboard_when_writes_are_denied() {
-        let reply = |write| reply_with_clipboard(&Theme::default(), write, b"\x1b[c");
-        assert_eq!(reply(ClipboardAccess::Deny), b"\x1b[?62;22c");
-        assert_eq!(reply(ClipboardAccess::Ask), b"\x1b[?62;22;52c");
-    }
-
-    #[test]
-    fn xtversion_names_benches_and_its_version() {
-        let expected = format!("\x1bP>|benches {}\x1b\\", env!("CARGO_PKG_VERSION"));
-        assert_eq!(reply_to(&Theme::default(), b"\x1b[>q"), expected.as_bytes());
-    }
-
-    #[test]
-    fn enquiry_gets_no_answer() {
-        assert_eq!(reply_to(&Theme::default(), b"\x05"), b"");
-    }
-
-    #[test]
-    fn size_queries_report_cells_and_pixels() {
-        let theme = Theme::default();
-        assert_eq!(reply_to(&theme, b"\x1b[14t"), b"\x1b[4;432;720t");
-        assert_eq!(reply_to(&theme, b"\x1b[16t"), b"\x1b[6;18;9t");
-        assert_eq!(reply_to(&theme, b"\x1b[18t"), b"\x1b[8;24;80t");
-        assert_eq!(reply_to(&theme, b"\x1b[?2048h"), b"\x1b[48;24;80;432;720t");
-    }
-
-    #[test]
-    fn a_resize_is_reported_in_band_once_mode_2048_is_set() {
-        let replies = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
-        let mut terminal = new_terminal(80, 24).unwrap();
-        answer_queries(&mut terminal, &Theme::default(), ClipboardAccess::Allow).unwrap();
-        terminal
-            .on_pty_write({
-                let replies = replies.clone();
-                move |_, data| replies.borrow_mut().extend_from_slice(data)
-            })
-            .unwrap();
-        terminal.vt_write(b"\x1b[?2048h");
-        replies.take();
-        terminal.resize(100, 30, 10, 20).unwrap();
-        assert_eq!(replies.take(), b"\x1b[48;30;100;600;1000t");
-    }
-
-    #[test]
-    fn the_colour_scheme_follows_the_background_luminance() {
-        let light = Theme {
-            background: Rgb {
-                r: 0xfa,
-                g: 0xfa,
-                b: 0xfa,
-            },
-            ..Theme::default()
-        };
-        assert_eq!(reply_to(&Theme::default(), b"\x1b[?996n"), b"\x1b[?997;1n");
-        assert_eq!(reply_to(&light, b"\x1b[?996n"), b"\x1b[?997;2n");
-    }
 
     #[test]
     fn terminfo_is_bundled_only_when_the_entry_exists_in_either_layout() {
@@ -1160,7 +1021,7 @@ mod tests {
         );
     }
 
-    fn busy_terminal() -> Terminal<'static, 'static> {
+    fn busy_terminal() -> Terminal<'static> {
         let mut terminal = new_terminal(200, 60).unwrap();
         for row in 0..80 {
             terminal.vt_write(
@@ -1179,9 +1040,9 @@ mod tests {
     /// Times only the build; `prepare` writes to the terminal and picks the presentation.
     fn per_frame(
         label: &str,
-        terminal: &mut Terminal<'static, 'static>,
+        terminal: &mut Terminal<'_>,
         builder: &mut GridBuilder,
-        mut prepare: impl FnMut(&mut Terminal<'static, 'static>, u32) -> Presentation,
+        mut prepare: impl FnMut(&mut Terminal<'_>, u32) -> Presentation,
     ) {
         let frames = 300;
         let mut elapsed = std::time::Duration::ZERO;
@@ -1390,7 +1251,7 @@ mod tests {
         assert_ne!(after.scrollbar, before.scrollbar);
     }
 
-    fn faded(terminal: &Terminal<'static, '_>) -> (ScrollbarFade, Instant) {
+    fn faded(terminal: &Terminal<'_>) -> (ScrollbarFade, Instant) {
         let mut fade = ScrollbarFade::default();
         fade.follow(terminal);
         (fade, Instant::now())
@@ -1465,13 +1326,13 @@ mod tests {
 
     const TWO_PIXELS: &str = "\x1b_Ga=T,f=32,s=2,v=1,i=7,q=2;/wAA/wD/AP8=\x1b\\";
 
-    fn image_terminal<'cb>() -> Terminal<'static, 'cb> {
+    fn image_terminal() -> Terminal<'static> {
         let mut terminal = new_terminal(10, 5).unwrap();
         terminal.resize(10, 5, 10, 20).unwrap();
         terminal
     }
 
-    fn build(builder: &mut GridBuilder, terminal: &Terminal<'static, '_>, generation: u64) -> Grid {
+    fn build(builder: &mut GridBuilder, terminal: &Terminal<'_>, generation: u64) -> Grid {
         builder
             .build(terminal, generation, Presentation::default())
             .unwrap()

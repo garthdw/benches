@@ -4,8 +4,17 @@
 - Setup chain: `set_scrollback_max_lines(Some(n))`, `set_terminfo_name`, `set_default_fg_color`, `set_default_bg_color`, `set_default_cursor_color`, `set_default_cursor_style`, `set_default_cursor_blink`, `set_default_color_palette`.
 - State: `mode(Mode::X)`, `active_screen() -> Screen::{Primary, Alternate}`, `is_mouse_tracking()`, `viewport_active()`, `mouse_shape()`, `title()`, `pwd()`, `total_rows()`, `scrollback_rows()`.
 - Modes: `mode::Mode::{BRACKETED_PASTE, ALT_SCROLL, FOCUS_EVENT, NORMAL_MOUSE, BUTTON_MOUSE, ANY_MOUSE, SGR_MOUSE, ALT_SCREEN_SAVE, ...}`.
-- Callbacks (`on_*`): `pty_write, bell, render_hold, enquiry, xtversion, title_changed, pwd_changed, size, color_scheme, device_attributes, clipboard_write, clipboard_read, desktop_notification, progress_report, program_status, semantic_prompt, reset, resize_window, unknown_sequence`.
-- `on_render_hold(|term, held|)`: synchronized output. Capture the finished frame when a hold begins, or a constantly redrawing program looks frozen. Holds can be ignored when live content matters, such as during scrolling or selection.
+
+## Effects
+
+- One handler per terminal: a `'static` type implementing any of the `effect::On*` traits (`OnPtyWrite, OnBell, OnRenderHold, OnEnquiry, OnXtversion, OnTitleChanged, OnPwdChanged, OnSize, OnColorScheme, OnDeviceAttributes, OnClipboardWrite, OnClipboardRead, OnDesktopNotification, OnProgressReport, OnProgramStatus, OnSemanticPrompt, OnReset, OnResizeWindow, OnUnknownSequence`). Each method takes `&mut self, terminal: &Terminal<'_>` plus the effect's arguments.
+- `terminal.register_effects(handler)?.with_on_bell()?.with_on_pty_write()?…`: implementing a trait registers nothing; each `with_on_*` does. Calling `register_effects` again replaces the handler and clears every registration, so Benches registers once (`SessionEffects::install` in `crates/benches-core/src/effects.rs`) and applies a reloaded config by mutating the handler.
+- `terminal.effect_handler::<H>()` / `effect_handler_mut::<H>()` borrow it back (`Err(InvalidValue)` for another type or none). State the actor reads between writes lives in the handler.
+- The `&Terminal` a handler gets is a borrowed view with no handler attached: read state from it (`cols()`, `pwd()`), but `effect_handler` on it fails.
+- Query effects return the answer: `on_xtversion`/`on_enquiry` return `Option<&'t [u8]>` tied to the terminal borrow (a `'static` slice works, a slice of `self` doesn't); `on_size`, `on_color_scheme` and `on_device_attributes` return `Option<…>`. An unregistered query goes unanswered.
+- Clipboard handlers must return `effect::Replied`, which only `request.reply(..).finish()` makes, so every request is answered inside the call. The reply is written synchronously, re-entering `OnPtyWrite` on the same handler, so finish all work on `self` first and make `finish()` the last expression. Any read error answers OSC 52 with an empty clipboard. Registering `OnClipboardRead` also turns on Kitty paste events (mode 5522), whose follow-up read arrives with `granted()` set.
+- A new title is only readable once the write that set it returns, so flag it in the handler and read `title()` after `vt_write`.
+- `OnRenderHold::on_render_hold(&mut self, term, held)`: synchronized output. Capture the finished frame when a hold begins, or a constantly redrawing program looks frozen. Holds can be ignored when live content matters, such as during scrolling or selection. A panic in any handler aborts the process.
 
 ## Scrollback
 

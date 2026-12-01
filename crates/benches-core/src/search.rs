@@ -17,7 +17,7 @@ pub struct Searcher {
 }
 
 fn track(
-    terminal: &Terminal<'_, '_>,
+    terminal: &Terminal<'_>,
     selected: Option<Match<'_, '_, '_>>,
 ) -> Result<Option<TrackedGridRef>> {
     let Some(selected) = selected else {
@@ -34,7 +34,7 @@ fn track(
 type Span = ((u16, u32), (u16, u32));
 
 /// `None` while the match is scrolled out of the viewport.
-fn span(terminal: &Terminal<'_, '_>, selection: &Selection<'_>) -> Result<Option<Span>> {
+fn span(terminal: &Terminal<'_>, selection: &Selection<'_>) -> Result<Option<Span>> {
     let cell = |grid_ref| -> Result<Option<(u16, u32)>> {
         Ok(terminal
             .point_from_grid_ref(grid_ref, Space::Viewport)?
@@ -65,7 +65,7 @@ fn rows(
 
 impl Searcher {
     /// An empty query ends the search. A new one selects the first match, scrolling to it.
-    pub fn set(&mut self, terminal: &mut Terminal<'static, '_>, query: &str) -> Result<()> {
+    pub fn set(&mut self, terminal: &mut Terminal<'_>, query: &str) -> Result<()> {
         if query.is_empty() {
             self.search = None;
             self.selected = None;
@@ -82,7 +82,7 @@ impl Searcher {
     }
 
     /// Wraps around, and scrolls to the match.
-    pub(crate) fn step(&mut self, terminal: &mut Terminal<'static, '_>, older: bool) -> Result<()> {
+    pub(crate) fn step(&mut self, terminal: &mut Terminal<'_>, older: bool) -> Result<()> {
         if let Some(search) = &mut self.search {
             let selected = if older {
                 search.select_next(terminal)?
@@ -97,7 +97,7 @@ impl Searcher {
     /// The matches in view and the count, after catching up with output since the last call.
     pub fn highlights(
         &mut self,
-        terminal: &mut Terminal<'static, '_>,
+        terminal: &mut Terminal<'_>,
         cols: u16,
     ) -> Result<(Vec<Highlight>, Option<Found>)> {
         let Some(search) = &mut self.search else {
@@ -145,7 +145,7 @@ mod tests {
     /// The text of the current match and of the other matches in view, and the viewport's rows.
     fn view(
         searcher: &mut Searcher,
-        terminal: &mut Terminal<'static, '_>,
+        terminal: &mut Terminal<'_>,
     ) -> (String, Vec<String>, Vec<String>, Option<Found>) {
         let (highlights, found) = searcher.highlights(terminal, 20).unwrap();
         let mut builder = GridBuilder::new().unwrap();

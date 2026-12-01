@@ -5,8 +5,8 @@ use std::time::Duration;
 
 use libghostty_vt::effect::ClipboardLocation;
 use rune::{
-    App, AppSpec, ClipboardContent, FileDialogOptions, Ime, Key, KeyEvent, Live, MenuItem, Mods,
-    Tx, Waker, WindowOptions,
+    App, AppSpec, ClipboardContent, FileDialogOptions, Ime, Key, KeyEvent, KeyboardDispatch, Live,
+    MenuItem, Mods, PointerDispatch, Tx, Waker, WindowOptions,
 };
 
 use crate::find::{Find, open_find, poll_find};
@@ -982,6 +982,9 @@ pub(crate) fn window_app(
             ..WindowOptions::default()
         })
         .compositor(crate::render::TerminalCompositor::default())
+        // Keys and clicks reach the PTY on receipt rather than at the next vblank.
+        .keyboard_dispatch(KeyboardDispatch::Immediate)
+        .pointer_dispatch(PointerDispatch::Immediate)
         .on_ime(on_ime)
         .on_modifiers(|state, mods, _| modifiers_changed(state, mods))
         .menu_item(reload_menu_item())

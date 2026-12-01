@@ -79,7 +79,7 @@ impl ImageReader {
     pub(crate) fn read(
         &mut self,
         snapshot: &Snapshot<'static, '_>,
-        terminal: &Terminal<'static, '_>,
+        terminal: &Terminal<'_>,
         generation: u64,
     ) -> Result<Arc<[Placement]>> {
         if self.generation.replace(generation) == Some(generation) {
