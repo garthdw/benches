@@ -62,7 +62,7 @@ benches-platform = { path = "crates/benches-platform" }
 libghostty-vt = { git = "https://github.com/Uzaaft/libghostty-rs", rev = "4466c0f45f51f964f86d1974a50502dbec7cb0de", features = [
   "png",
 ] }
-anyhow = "1.0.104"
+anyhow = "1.0.105"
 crossbeam-channel = "0.5"
 libc = "0.2"
 nix = { version = "0.32", features = ["term", "fs", "signal", "poll", "hostname", "user"] }
@@ -81,7 +81,7 @@ unicode-segmentation = "1.13"
 schemars = "1.2.3"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
-toml = "1.2.1"
+toml = "1.2.3"
 tempfile = "3.27.0"
 
 # Rune's vendored copies, as a dependency's `[patch]` doesn't reach the app's workspace: its macOS
