@@ -1,6 +1,6 @@
 # Headless CLI
 
-Rune intercepts these flags on the app binary and renders with no window. The compositor still runs, on the same native Metal backend as the window; `RUNE_GPU_BACKEND=wgpu` forces wgpu-hal. At `4918969` the `fixture`, `unicode` and `tray` scenes snap byte-identical on both. A release build parses these flags only with `--features tooling`; without it every argument goes to the app.
+Rune intercepts these flags on the app binary and renders with no window. The compositor still runs, on the same native Metal backend as the window; `RUNE_GPU_BACKEND=wgpu` forces wgpu-hal. At `4918969` the `fixture`, `unicode` and `tray` scenes snap byte-identical on both, and all 26 `SCENES` snap byte-identical between `4918969` and `e3e98b7` on macOS. A release build parses these flags only with `--features tooling`; without it every argument goes to the app.
 
 Unlike a test `Runtime::new`, a headless run builds the runtime from the `App`, so `poll`, `on_key`, `setup` and the `App` hooks (`on_focus`, `on_modifiers`, `on_ime`, `on_visibility`, `modifier_keys`) all apply; a script's `{"focus": false}` reaches `on_window_focus`.
 
@@ -16,8 +16,10 @@ cargo run -- --snap "$SCRATCH/out.png" --scene fixture --size 960x640 --scale 2
 | `--crop KEY\|x,y,w,h` | Crop `--snap` to an element's key or path, or a rect in points |
 | `--size WxH`, `--scale N`, `--theme dark\|light` | Viewport in points, device scale (default 2), appearance |
 | `--script FILE.json` | Replay timestamped input |
-| `--tree out.json` | Element tree with animated values |
-| `--settle` | Run up to 3 zero-dt layout passes before the `--snap` or `--tree` capture |
+| `--tree out.json` | Element tree with animated values. `rune::tooling::set_tree_hook(f)`, `f: Fn(&mut serde_json::Value)`, edits each tree before it's written, to attach app state |
+| `--tree-at T1,T2,...` | Also write `out.<i>.json` at each time (seconds or `mark:NAME±S`) in one run; needs `--tree` |
+| `--settle` | Run up to 3 zero-dt layout passes before the `--snap` or `--tree` capture, then wait for `App::settle_ready(timeout, \|state\| …)` if the app set one (Benches doesn't): zero-dt frames that drain `AppHandle::update`s until it holds or times out. A timeout warns on stderr and `--tree` records `"settle"` |
+| `--font-smoothing MODE` | Override the app's `FontSmoothing` (`on`, `off`, `windfoil`, …). Headless keeps `On` even on a host with `AppleFontSmoothing = 0`, so Rune-drawn text can differ from that host's window. Benches' terminal glyphs come from its own rasteriser and ignore it |
 | `--frames N --fps 60 --start S --out DIR` | Dump frames |
 | `--strip out.png --crop x,y,w,h --every K` | Tile dumped frames |
 | `--trace out.jsonl` | Per-frame rects and motion |
@@ -28,7 +30,7 @@ cargo run -- --snap "$SCRATCH/out.png" --scene fixture --size 960x640 --scale 2
 
 ## `--script`
 
-`--script` takes a JSON array or `{"events": [...]}`. Each event has `t` (seconds). Forms confirmed:
+`--script` takes a JSON array or `{"events": [...]}`. Each event has `t` (seconds). `t`, `hold`, `gap`, `every`, `hover` and `wait_s` must lie in 0 s to a day, and a `drag`'s `dur` at most 600 s; anything else stops the run naming the field. Forms confirmed:
 
 - `{"focus": false}`, `{"menu": "item"}`, `{"reopen": true}`, `{"open_url": "myapp://..."}`, `{"close_request": true}`
 - `{"physical": "alt+e", "repeat": false}`: press, release, then modifiers up
@@ -40,6 +42,8 @@ cargo run -- --snap "$SCRATCH/out.png" --scene fixture --size 960x640 --scale 2
 - `{"drop_files": {"paths": [...], "key": K}}` (or `"at": [x, y]`) hovers then drops; `{"drag_files": …}` only hovers, `{"drag_files": "leave"}` leaves
 - `{"type": "ime", "commit": "…"}` or `{"type": "ime", "preedit": "…", "cursor": [start, end]}`; an empty preedit ends the composition
 - Pointer: `{"t": 0.5, "type": "move", "key": "project-1"}` (or `"x"`, `"y"` in points) hovers an element, so a hover state snapshots with `--snap --at 1`. Also `down`, `up`, `tap`/`click`, `double-click`, `drag`, `wheel`, `scroll`, `secondary-click`, `"button": "middle"`.
+- `{"type": "drag", "key": "tab-1", "to": "tab-3"}` drags to the `to` element's centre as measured at drag start (instead of `dx`/`dy`; not both).
+- `"wait_s": 2` on any keyed event (pointer, `drop_files`) makes a headless run pump zero-dt frames, clock stopped, until the key mounts, failing with `script: no element with key … after … s`. Use it for elements that appear after off-thread work, such as plugin palette rows. `--window-script` ignores it.
 - The rest: read `src/tooling/script.rs` for exact field names.
 
 ## `--window-script`

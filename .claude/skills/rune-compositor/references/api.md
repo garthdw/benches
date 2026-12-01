@@ -5,17 +5,19 @@
 - `render(&mut self, &mut Frame<S>)`, required. Runs after `Runtime::frame` built the instances.
 - `release_gpu(&mut self)`, default no-op. Called right after Rune drops its device and before it makes a replacement: drop everything made on the old device.
 - `features() -> wgpu::Features`, optional device features. Default empty; keep it so on macOS (see [metal-backend.md](metal-backend.md)).
-- `animating() -> bool`, default false. True keeps the display link running. Leave it false for a terminal: frames come from `poll` and wakes.
-- `draws_own() -> bool`, default true. False tells the window the last frame drew nothing beyond `Frame::draw_ui`, so a due timer whose frame would build the same instances draws nothing. Leave it true while the terminal slot is drawn.
+- `animating() -> bool`, default false. True keeps the display link running. Leave it false for a terminal: frames come from `poll` and wakes. To redraw once GPU work finishes, wait on a worker with a `GpuHandle` and wake the window, rather than holding this true.
+- `draws_own() -> bool`, default true. False tells the window the last frame drew nothing beyond `Frame::draw_ui`, so a due timer whose frame would build the same instances draws nothing. Leave it true while the terminal slot is drawn. While it's true every window frame draws whole; only false lets Rune's retained partial-damage redraw (macOS, Linux, Windows) redraw just the changed rectangles.
 - `summary(&mut self, &Device) -> Option<String>`, printed after a headless run.
 
 ## Frame
 
 `device, queue, encoder, target, format, size (device px), dt, update_ms, rt: &mut Runtime<S>, ui: &mut Renderer`.
 
-- `size` never exceeds the device's `max_texture_dimension_2d`: a window surface is clamped to it, and a resize past it keeps the previous drawable and viewport.
+- `size` never exceeds the device's `max_texture_dimension_2d`: a window surface is clamped to it, and a resize past it keeps the previous drawable and viewport. A minimised or 0x0 window skips the frame before acquiring, so `render` never sees a zero size.
 - `f.device_key()`: the device can change between frames. Rebuild GPU resources when the key changes. Never compare `wgpu::Device`s, whose ids repeat across instances.
 - `f.srgb_blend()`.
+- `f.gpu_handle() -> Option<GpuHandle>`: the device and queue for worker threads, `None` for a standalone `Renderer`. See below.
+- `f.effect_slot(mark)`, `f.effect_slots()` (also on `f.rt`, which borrows only `rt`): the frame's `El::effect` slots in painter order, readable before `prepare`, as `compose::EffectSlot { index, instance, mark, data, rect, scale, opacity, bleed, backdrop }`, for sizing offscreen work from the slot before the pass. `f.ui.effect_sites()`, after `prepare`, adds each slot's resolved `format`, `origin`, `size` and `in_layer` (with `backdrop: None`), skipping slots `draw_with` won't visit.
 - `f.instance()`, `f.adapter()`: the wgpu instance and adapter behind the device, `None` for a standalone `Renderer`. `f.restore_device_callbacks()` reinstalls Rune's device-lost and error callbacks after a compositor replaced them.
 - `f.fade_stops()`: the frame's packed `ScrollFade::stops`, `[0.0, 0.0]` when no scroller uses them. Only `draw_ui` hands them to the renderer; see the scroll-fade rule in `SKILL.md`.
 - `f.write_buffer(buffer, offset, data)`: `queue.write_buffer` via reused staging. Offset and length must be multiples of 4. It needs the `Frame`, so it isn't usable from inside the `draw_with` closure, where Benches uses `queue.write_buffer`.
@@ -29,6 +31,7 @@
 | `instance` | The record; `instance.rect` is `[x, y, w, h]` in device px, window space |
 | `data` | `[f32; 4]` from `El::effect_data` |
 | `scale` | Device px per point at this slot, including element scales |
+| `opacity` | Opacity to apply yourself; 1.0 unless the slot set `effect_applies_opacity(true)` |
 | `format` | Format of this pass; build a pipeline per format |
 | `origin` | Top-left of this pass in window px. Subtract from window coordinates. Non-zero in isolated layers |
 | `size` | Pass target size in device px |
@@ -37,3 +40,12 @@
 | `index` | Position in the painter stream |
 | `backdrop` | `Option<&TextureView>`, a copy of the target so far; only when the slot set `effect_backdrop(true)` |
 | `fade_stops` | The renderer's packed scroll-fade stops, matching `clip_alpha_stops` in `CLIP_WGSL` |
+
+## GpuHandle
+
+`Clone + Send + Sync`; take one from `f.gpu_handle()` whenever `device_key` changes, or on macOS before the first frame from `rune::prewarm_gpu_with(|gpu| ..)`, which runs on its own thread once the prewarmed device exists (the first window's frames get the same `key` if they draw on it; otherwise the handle reports lost).
+
+- `with(|device, queue| ..) -> Option<R>`: lends both for one closure; `None` once lost. Keep what it makes, not the device.
+- `is_lost()`: true after a loss or once Rune lets the device go (replaced, window closed). Drop what was made on it; the next frame has a new key and handle.
+- `key()`: matches the `Frame::device_key` of frames that can draw what it made.
+- `Queue::write_buffer`/`write_texture` from a worker land before the queue's next submission, so the frame that draws a handed-over resource sees its bytes.

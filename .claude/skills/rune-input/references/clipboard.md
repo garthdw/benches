@@ -1,6 +1,7 @@
 # Clipboard
 
-- `tx.copy(text)`, `tx.copy_rich(ClipboardContent)`.
+- `tx.copy(text)`, `tx.copy_rich(ClipboardContent)`. `tx.copy_then(text, |s, Result<(), CopyError>, tx|)` and `tx.copy_rich_then` report on a later frame whether the OS took the write (`CopyError::Superseded` by a newer write, or `Failed(msg)`; `#[non_exhaustive]`), for a "Copied" notice or an OSC 52 write that should report failure. On Linux `Ok` means the backend accepted it, not that the selection stays owned.
 - `tx.read_clipboard(|s: &mut S, content: &ClipboardContent, tx| ...)` reads off-thread; `content.text()`. It doesn't paste anywhere by itself.
 - `tx.request_paste()` routes to the focused field or a root `on_paste`.
 - ⌘C and ⌘V arrive in `on_key` as `Key::Command('c' | 'v')` when nothing is focused. Whether a native Edit menu's key equivalent intercepts them first needs a live check: Rune's `native_menu::take_unhandled` (`native_menu/standard_macos.rs`) hands such keys back, only for `Command(c)` without alt or ctrl.
+- Linux primary selection: Rune offers selections in its own fields and selectable text (now via `zwp_primary_selection_v1` on Wayland). The terminal's selection is the app's own, so offer it with `tx.offer_primary_selection(|s: &S| text)` when a selection ends (pointer up). The closure runs on the UI thread only when another app asks (once up front on X11 and Wayland without the protocol), so it must read text the UI state already holds; it can't ask the actor. macOS ignores it. Rune's middle-click paste from it goes only into text fields; there is no API for the terminal to read it.
