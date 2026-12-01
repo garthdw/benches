@@ -4,7 +4,7 @@ use libghostty_vt::{Terminal, key, mouse};
 use crate::grid::{Metrics, Surface, new_terminal};
 use crate::terminal_input::{PointerInput, PointerPhase, WheelInput};
 
-pub fn scrolled_terminal<'cb>() -> Terminal<'static, 'cb> {
+pub fn scrolled_terminal() -> Terminal<'static> {
     let mut terminal = new_terminal(20, 5).unwrap();
     for line in 0..30 {
         terminal.vt_write(format!("line{line}\r\n").as_bytes());

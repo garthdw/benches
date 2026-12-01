@@ -90,7 +90,7 @@ pub(crate) fn open_link(url: &str) {
 
 /// False if libghostty refused the text because it could run commands.
 pub(crate) fn paste_text(
-    terminal: &mut Terminal<'static, '_>,
+    terminal: &mut Terminal<'_>,
     text: &str,
     allow_unsafe: bool,
 ) -> Result<bool> {
@@ -108,7 +108,7 @@ pub(crate) fn paste_text(
     }
 }
 
-pub(crate) fn selection_text(terminal: &Terminal<'static, '_>) -> Result<Option<String>> {
+pub(crate) fn selection_text(terminal: &Terminal<'_>) -> Result<Option<String>> {
     let Some(selection) = terminal.selection()? else {
         return Ok(None);
     };
@@ -179,7 +179,7 @@ impl TerminalInput {
 
     /// Ends any press, drag or selection, whose release would go to whichever session is shown next.
     /// Returns the release report for a button the program saw pressed, so it isn't left held.
-    pub(crate) fn cancel_pointer(&mut self, terminal: &Terminal<'static, '_>) -> Result<Vec<u8>> {
+    pub(crate) fn cancel_pointer(&mut self, terminal: &Terminal<'_>) -> Result<Vec<u8>> {
         self.selecting = false;
         self.next_autoscroll = None;
         self.scrollbar_grab = None;
@@ -197,7 +197,7 @@ impl TerminalInput {
 
     fn select(
         &mut self,
-        terminal: &Terminal<'static, '_>,
+        terminal: &Terminal<'_>,
         selection: Option<libghostty_vt::selection::Selection<'_>>,
     ) -> Result<()> {
         terminal.set_selection(selection)?;
@@ -206,7 +206,7 @@ impl TerminalInput {
     }
 
     /// The output of the command above the cursor's prompt, as marked by OSC 133.
-    pub(crate) fn select_last_output(&mut self, terminal: &Terminal<'static, '_>) -> Result<()> {
+    pub(crate) fn select_last_output(&mut self, terminal: &Terminal<'_>) -> Result<()> {
         let cursor_row = terminal.scrollback_rows()? as u32 + u32::from(terminal.cursor_y()?);
         // The prompt rows themselves select nothing, so look upwards for the output.
         for y in (0..=cursor_row).rev() {
@@ -218,7 +218,7 @@ impl TerminalInput {
         Ok(())
     }
 
-    fn encode_key(&mut self, terminal: &Terminal<'static, '_>, input: KeyInput) -> Result<Vec<u8>> {
+    fn encode_key(&mut self, terminal: &Terminal<'_>, input: KeyInput) -> Result<Vec<u8>> {
         self.key_event
             .set_action(key::Action::Press)
             .set_key(input.key)
@@ -234,11 +234,7 @@ impl TerminalInput {
         Ok(encoded)
     }
 
-    pub fn key(
-        &mut self,
-        terminal: &mut Terminal<'static, '_>,
-        input: KeyInput,
-    ) -> Result<Vec<u8>> {
+    pub fn key(&mut self, terminal: &mut Terminal<'_>, input: KeyInput) -> Result<Vec<u8>> {
         let encoded = self.encode_key(terminal, input)?;
         if !encoded.is_empty() {
             terminal.scroll_viewport(ScrollViewport::Bottom)?;
@@ -271,7 +267,7 @@ impl TerminalInput {
 
     fn report(
         &mut self,
-        terminal: &Terminal<'static, '_>,
+        terminal: &Terminal<'_>,
         surface: Surface,
         action: mouse::Action,
         button: Option<mouse::Button>,
@@ -312,11 +308,7 @@ impl TerminalInput {
         Ok(encoded)
     }
 
-    fn schedule_autoscroll(
-        &mut self,
-        terminal: &Terminal<'static, '_>,
-        now: Instant,
-    ) -> Result<()> {
+    fn schedule_autoscroll(&mut self, terminal: &Terminal<'_>, now: Instant) -> Result<()> {
         self.next_autoscroll = match self.gesture.autoscroll(terminal)? {
             Autoscroll::None => None,
             _ => Some(now + AUTOSCROLL),
@@ -328,7 +320,7 @@ impl TerminalInput {
     /// `y` is in points from the top of the terminal surface.
     pub(crate) fn drag_scrollbar(
         &mut self,
-        terminal: &mut Terminal<'static, '_>,
+        terminal: &mut Terminal<'_>,
         phase: PointerPhase,
         y: f32,
     ) -> Result<()> {
@@ -371,7 +363,7 @@ impl TerminalInput {
     /// The new hover at the last pointer position, when it changed.
     pub(crate) fn hover(
         &mut self,
-        terminal: &Terminal<'static, '_>,
+        terminal: &Terminal<'_>,
         mods: key::Mods,
     ) -> Result<Option<Hover>> {
         let Some(surface) = self.surface else {
@@ -400,7 +392,7 @@ impl TerminalInput {
     /// press on, so it neither selects nor reaches a mouse-tracking program.
     pub(crate) fn link_under(
         &self,
-        terminal: &Terminal<'static, '_>,
+        terminal: &Terminal<'_>,
         input: PointerInput,
     ) -> Result<Option<String>> {
         let Some(surface) = self.surface else {
@@ -420,7 +412,7 @@ impl TerminalInput {
     /// An OSC 8 hyperlink, or else a URL in the text, which may wrap across rows, with the
     /// viewport cells it covers, `start..end` counted row by row.
     fn link_at(
-        terminal: &Terminal<'static, '_>,
+        terminal: &Terminal<'_>,
         surface: Surface,
         position: Coordinate,
     ) -> Result<Option<((usize, usize), String)>> {
@@ -495,11 +487,7 @@ impl TerminalInput {
         }))
     }
 
-    pub fn pointer(
-        &mut self,
-        terminal: &Terminal<'static, '_>,
-        input: PointerInput,
-    ) -> Result<Vec<u8>> {
+    pub fn pointer(&mut self, terminal: &Terminal<'_>, input: PointerInput) -> Result<Vec<u8>> {
         let Some(surface) = self.surface else {
             return Ok(Vec::new());
         };
@@ -573,11 +561,7 @@ impl TerminalInput {
     }
 
     /// Scrolls one line while a selection drag is held past the edge.
-    pub(crate) fn tick_autoscroll(
-        &mut self,
-        terminal: &Terminal<'static, '_>,
-        now: Instant,
-    ) -> Result<()> {
+    pub(crate) fn tick_autoscroll(&mut self, terminal: &Terminal<'_>, now: Instant) -> Result<()> {
         let Some(surface) = self.surface else {
             return Ok(());
         };
@@ -602,7 +586,7 @@ impl TerminalInput {
     /// Bytes for the program, or `None` when the wheel scrolled the viewport.
     pub(crate) fn wheel(
         &mut self,
-        terminal: &mut Terminal<'static, '_>,
+        terminal: &mut Terminal<'_>,
         input: WheelInput,
     ) -> Result<Option<Vec<u8>>> {
         let Some(surface) = self.surface else {
@@ -676,7 +660,7 @@ mod tests {
         input
     }
 
-    fn top_line(terminal: &Terminal<'static, '_>) -> String {
+    fn top_line(terminal: &Terminal<'_>) -> String {
         let grid = GridBuilder::new()
             .unwrap()
             .build(terminal, 1, Presentation::default())
@@ -865,11 +849,7 @@ mod tests {
     }
 
     /// Rune reports a hover move alongside every drag move, and `main.rs` forwards both.
-    fn report_drag(
-        terminal: &Terminal<'static, '_>,
-        input: &mut TerminalInput,
-        mods: key::Mods,
-    ) -> Vec<u8> {
+    fn report_drag(terminal: &Terminal<'_>, input: &mut TerminalInput, mods: key::Mods) -> Vec<u8> {
         let events = [
             (PointerPhase::Press, 2),
             (PointerPhase::Move, 3),
@@ -916,7 +896,7 @@ mod tests {
         assert!(bytes.is_empty() && input.selection_changed);
     }
 
-    fn select_hello(terminal: &Terminal<'static, '_>, input: &mut TerminalInput) {
+    fn select_hello(terminal: &Terminal<'_>, input: &mut TerminalInput) {
         input
             .pointer(terminal, pointer_at(PointerPhase::Press, 0, 0))
             .unwrap();
@@ -1089,12 +1069,21 @@ mod tests {
         assert_eq!(top_line(&terminal), bottom);
     }
 
-    fn terminal_capturing_replies<'cb>() -> (Terminal<'static, 'cb>, Rc<RefCell<Vec<u8>>>) {
+    struct Replies(Rc<RefCell<Vec<u8>>>);
+
+    impl libghostty_vt::effect::OnPtyWrite for Replies {
+        fn on_pty_write<'t>(&mut self, _: &'t Terminal<'_>, data: &'t [u8]) {
+            self.0.borrow_mut().extend_from_slice(data);
+        }
+    }
+
+    fn terminal_capturing_replies() -> (Terminal<'static>, Rc<RefCell<Vec<u8>>>) {
         let mut terminal = new_terminal(20, 5).unwrap();
         let written = Rc::new(RefCell::new(Vec::new()));
-        let sink = written.clone();
         terminal
-            .on_pty_write(move |_, data| sink.borrow_mut().extend_from_slice(data))
+            .register_effects(Replies(written.clone()))
+            .unwrap()
+            .with_on_pty_write()
             .unwrap();
         (terminal, written)
     }

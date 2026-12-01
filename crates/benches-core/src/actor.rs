@@ -1,4 +1,4 @@
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::io;
 use std::os::fd::{AsRawFd, OwnedFd};
 use std::path::PathBuf;
@@ -10,12 +10,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use anyhow::Result;
-use base64::Engine;
-use base64::engine::general_purpose::STANDARD;
 use crossbeam_channel::{Receiver, Sender, never, select};
-use libghostty_vt::effect::SemanticPromptKind;
-use libghostty_vt::effect::{ClipboardLocation, ClipboardReadError, ClipboardWriteError};
-use libghostty_vt::effect::{ProgramStatusKind, ProgramStatusState, ProgressState};
 use libghostty_vt::mode::Mode;
 use libghostty_vt::terminal::ScrollViewport;
 use libghostty_vt::{Terminal, focus, key};
@@ -25,13 +20,13 @@ use nix::sys::signal::{Signal, killpg};
 use nix::sys::termios::{LocalFlags, tcgetattr};
 use nix::unistd::Pid;
 
-use crate::config::{ClipboardAccess, TerminalSettings};
+use crate::config::TerminalSettings;
+use crate::effects::{SessionEffects, osc52_reply};
 use crate::grid::{
-    FRAME, Grid, GridBuilder, Presentation, ScrollbarFade, Surface, answer_queries, apply_theme,
-    new_terminal,
+    FRAME, Grid, GridBuilder, Presentation, ScrollbarFade, Surface, apply_theme, new_terminal,
 };
 use crate::link::reported_directory;
-use crate::protocol::{Event, Msg, Progress, ProgressKind, Visibility};
+use crate::protocol::{Event, Msg, Visibility};
 use crate::search::Searcher;
 use crate::terminal_input::{TerminalInput, open_link, paste_text, selection_text};
 use crate::{LogErr, Waker};
@@ -53,7 +48,7 @@ fn password_prompt(master: &OwnedFd) -> bool {
     })
 }
 
-fn focus_report(terminal: &Terminal<'static, '_>, focused: bool) -> Result<Option<Vec<u8>>> {
+fn focus_report(terminal: &Terminal<'_>, focused: bool) -> Result<Option<Vec<u8>>> {
     if !terminal.mode(Mode::FOCUS_EVENT)? {
         return Ok(None);
     }
@@ -65,61 +60,6 @@ fn focus_report(terminal: &Terminal<'static, '_>, focused: bool) -> Result<Optio
     let mut buffer = [0; 8];
     let length = event.encode(&mut buffer)?;
     Ok(Some(buffer[..length].to_vec()))
-}
-
-struct Finished {
-    failed: bool,
-    /// Ran past the configured threshold.
-    long: bool,
-}
-
-/// Times commands from OSC 133 C to D. A shell and its integration may both emit the marks, so
-/// only the first C and the first D after it count.
-#[derive(Default)]
-struct CommandTimer {
-    started: Option<Instant>,
-}
-
-impl CommandTimer {
-    fn start(&mut self, now: Instant) {
-        self.started.get_or_insert(now);
-    }
-
-    fn finish(
-        &mut self,
-        now: Instant,
-        exit_code: Option<i32>,
-        threshold: Option<Duration>,
-    ) -> Option<Finished> {
-        let ran = now.saturating_duration_since(self.started.take()?);
-        Some(Finished {
-            failed: exit_code.is_some_and(|code| code != 0),
-            long: threshold.is_some_and(|threshold| ran >= threshold),
-        })
-    }
-}
-
-fn watch_commands(
-    terminal: &mut Terminal<'static, '_>,
-    threshold: Rc<Cell<Option<Duration>>>,
-) -> Result<Rc<RefCell<Vec<Finished>>>> {
-    let finished = Rc::new(RefCell::new(Vec::new()));
-    let mut timer = CommandTimer::default();
-    terminal.on_semantic_prompt({
-        let finished = finished.clone();
-        move |_, prompt| match prompt.kind() {
-            Ok(SemanticPromptKind::OutputStart) => timer.start(Instant::now()),
-            Ok(SemanticPromptKind::CommandEnd) => {
-                if let Some(command) =
-                    timer.finish(Instant::now(), prompt.exit_code(), threshold.get())
-                {
-                    finished.borrow_mut().push(command);
-                }
-            }
-            _ => {}
-        }
-    })?;
-    Ok(finished)
 }
 
 pub fn store(slot: &Mutex<Arc<Grid>>, grid: Grid) {
@@ -186,7 +126,7 @@ impl Actor {
     fn update_hover(
         &self,
         input: &mut TerminalInput,
-        terminal: &Terminal<'static, '_>,
+        terminal: &Terminal<'_>,
         mods: key::Mods,
         shown: bool,
     ) {
@@ -204,7 +144,7 @@ impl Actor {
         (self.waker)();
     }
 
-    fn apply_resize(&self, terminal: &mut Terminal<'static, '_>, surface: Surface) {
+    fn apply_resize(&self, terminal: &mut Terminal<'_>, surface: Surface) {
         let Surface {
             cols,
             rows,
@@ -226,33 +166,9 @@ impl Actor {
         }
     }
 
-    /// Registering a callback again replaces it, so this also applies a reloaded config.
-    fn apply_settings(
-        &self,
-        terminal: &mut Terminal<'static, '_>,
-        reply_muted: &Rc<Cell<bool>>,
-    ) -> Result<()> {
-        let settings = &self.settings;
-        apply_theme(terminal, &settings.theme)?;
-        answer_queries(terminal, &settings.theme, settings.clipboard_write)?;
-        let events = self.events.clone();
-        let waker = self.waker.clone();
-        install_clipboard(
-            terminal,
-            settings.clipboard_read,
-            settings.clipboard_write,
-            reply_muted.clone(),
-            Rc::new(move |event| {
-                events.send(event).log_err("queue event");
-                waker();
-            }),
-        )
-    }
-
     pub fn run(&mut self) -> Result<()> {
         let mut terminal = new_terminal(self.cols, self.rows)?;
-        let reply_muted = Rc::new(Cell::new(false));
-        self.apply_settings(&mut terminal, &reply_muted)?;
+        apply_theme(&mut terminal, &self.settings.theme)?;
         let mut builder = GridBuilder::new()?;
         builder.set_selection_colors(&self.settings.theme);
         let publisher = Rc::new(RefCell::new(Publisher {
@@ -268,98 +184,26 @@ impl Actor {
             failing: false,
         }));
 
-        let pty_input = self.input.clone();
-        terminal.on_pty_write({
-            let reply_muted = reply_muted.clone();
-            move |_, data| queue_reply(&pty_input, &reply_muted, data)
-        })?;
-        let hold_publisher = publisher.clone();
-        terminal.on_render_hold(move |terminal, held| {
-            let mut publisher = hold_publisher.borrow_mut();
-            publisher.hold_started = held.then(Instant::now);
-            // Keep the finished frame from before the hold, or a program that redraws constantly looks frozen.
-            if held && publisher.visible() && Instant::now() >= publisher.next_frame {
-                publisher.publish_logged(terminal);
-            }
-        })?;
-
-        let title_changed = Rc::new(std::cell::Cell::new(false));
-        terminal.on_title_changed({
-            let title_changed = title_changed.clone();
-            move |_| title_changed.set(true)
-        })?;
-        terminal.on_pwd_changed({
-            let reported_cwd = self.reported_cwd.clone();
-            let hostname = nix::unistd::gethostname()
-                .log_err("read hostname")
-                .map(|name| name.to_string_lossy().into_owned())
-                .unwrap_or_default();
-            move |terminal| {
-                let directory = terminal
-                    .pwd()
-                    .log_err("read reported directory")
-                    .and_then(|reported| reported_directory(reported, &hostname));
-                *reported_cwd.lock().unwrap_or_else(PoisonError::into_inner) = directory;
-            }
-        })?;
-        let alerted = Rc::new(std::cell::Cell::new(false));
-        let notice = Rc::new(RefCell::new(None));
-        terminal.on_bell({
-            let alerted = alerted.clone();
-            move |_| alerted.set(true)
-        })?;
-        terminal.on_desktop_notification({
-            let alerted = alerted.clone();
-            let notice = notice.clone();
-            move |_, notification| {
-                alerted.set(true);
-                *notice.borrow_mut() = Some((
-                    String::from_utf8_lossy(notification.title()).into_owned(),
-                    String::from_utf8_lossy(notification.body()).into_owned(),
-                ));
-            }
-        })?;
-        terminal.on_program_status({
-            let alerted = alerted.clone();
-            let notice = notice.clone();
-            move |_, report| {
-                if !matches!(report.state(), Ok(ProgramStatusState::Blocked)) {
-                    return;
+        let mut effects = SessionEffects::new(self.input.clone(), &self.settings);
+        effects.render_hold = Some(Box::new({
+            let publisher = publisher.clone();
+            move |terminal, held| {
+                let mut publisher = publisher.borrow_mut();
+                publisher.hold_started = held.then(Instant::now);
+                // Keep the finished frame from before the hold, or a program that redraws constantly looks frozen.
+                if held && publisher.visible() && Instant::now() >= publisher.next_frame {
+                    publisher.publish_logged(terminal);
                 }
-                alerted.set(true);
-                let body = match report.kind() {
-                    Ok(ProgramStatusKind::Permission) => "Needs permission",
-                    Ok(ProgramStatusKind::Question) => "Has a question",
-                    Ok(ProgramStatusKind::Auth) => "Needs authentication",
-                    _ => "Needs input",
-                };
-                // A program's own OSC 9 or 777 text for the same prompt is more specific.
-                notice
-                    .borrow_mut()
-                    .get_or_insert_with(|| (String::new(), body.to_owned()));
             }
-        })?;
-        let reported = Rc::new(std::cell::Cell::new(None));
-        terminal.on_progress_report({
-            let reported = reported.clone();
-            move |_, report| {
-                let Ok(state) = report.state() else { return };
-                let percent = report.progress().unwrap_or(0).min(100);
-                let kind = match state {
-                    ProgressState::Remove => None,
-                    ProgressState::Set => Some(ProgressKind::Normal),
-                    ProgressState::Error => Some(ProgressKind::Error),
-                    ProgressState::Indeterminate => Some(ProgressKind::Indeterminate),
-                    ProgressState::Pause => Some(ProgressKind::Paused),
-                    _ => return,
-                };
-                reported.set(Some(kind.map(|kind| Progress { kind, percent })));
-            }
-        })?;
+        }));
+        effects.install(&mut terminal)?;
+        let hostname = nix::unistd::gethostname()
+            .log_err("read hostname")
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let mut title_changed = false;
         let mut progress_due: Option<Instant> = None;
         let mut notified = false;
-        let finish_threshold = Rc::new(Cell::new(self.settings.command_finish_after));
-        let finished_commands = watch_commands(&mut terminal, finish_threshold.clone())?;
 
         let mut input = TerminalInput::new()?;
         let mut searcher = Searcher::default();
@@ -387,7 +231,7 @@ impl Actor {
                 resize.due,
                 fade.next_change(now),
                 animation_due.filter(|_| visibility == Visibility::Shown),
-                titles.due(visibility).filter(|_| title_changed.get()),
+                titles.due(visibility).filter(|_| title_changed),
                 progress_due,
                 (visibility == Visibility::Shown).then_some(next_password_check),
             ]
@@ -399,6 +243,18 @@ impl Actor {
                 recv(self.output) -> bytes => match bytes {
                     Ok(bytes) => {
                         terminal.vt_write(&bytes);
+                        let reported = std::mem::take(&mut SessionEffects::of(&mut terminal)?.reported);
+                        for event in reported.clipboard {
+                            self.emit(event);
+                        }
+                        if reported.pwd_changed {
+                            let directory = terminal
+                                .pwd()
+                                .log_err("read reported directory")
+                                .and_then(|reported| reported_directory(reported, &hostname));
+                            *self.reported_cwd.lock().unwrap_or_else(PoisonError::into_inner) = directory;
+                        }
+                        title_changed |= reported.title_changed;
                         if publisher.borrow().visible() {
                             fade.follow(&terminal);
                         }
@@ -406,10 +262,7 @@ impl Actor {
                         self.update_hover(&mut input, &terminal, mods, publisher.borrow().visible());
                         dirty = true;
                         tick_animation = true;
-                        let alerted = alerted.replace(false);
-                        let notice = notice.borrow_mut().take();
-                        let finished = finished_commands.take();
-                        if (alerted || finished.iter().any(|command| command.long))
+                        if (reported.alerted || reported.finished.iter().any(|command| command.long))
                             && !publisher.borrow().visible()
                             && !self.alerted.swap(true, Ordering::AcqRel)
                         {
@@ -419,16 +272,16 @@ impl Actor {
                             let publisher = publisher.borrow();
                             publisher.visible() && publisher.presentation.focused
                         };
-                        if alerted && !seen && !notified {
+                        if reported.alerted && !seen && !notified {
                             notified = true;
-                            let (title, body) = notice.unwrap_or_default();
+                            let (title, body) = reported.notice.unwrap_or_default();
                             self.emit(Event::Notify { title, body });
                         }
-                        if let Some(progress) = reported.take() {
+                        if let Some(progress) = reported.progress {
                             progress_due = progress.map(|_| Instant::now() + self.settings.progress_timeout);
                             self.emit(Event::Progress(progress));
                         }
-                        for command in finished {
+                        for command in reported.finished {
                             self.emit(Event::CommandFinished {
                                 failed: command.failed,
                             });
@@ -548,8 +401,10 @@ impl Actor {
                     Ok(Msg::Stop) => terminate(&mut self.child, &self.pid),
                     Ok(Msg::Configure(settings)) => {
                         self.settings = settings;
-                        finish_threshold.set(self.settings.command_finish_after);
-                        self.apply_settings(&mut terminal, &reply_muted).log_err("apply config");
+                        apply_theme(&mut terminal, &self.settings.theme).log_err("apply theme");
+                        if let Some(effects) = SessionEffects::of(&mut terminal).log_err("configure effects") {
+                            effects.configure(&self.settings);
+                        }
                         publisher.borrow_mut().builder.set_selection_colors(&self.settings.theme);
                         dirty = true;
                     }
@@ -585,12 +440,12 @@ impl Actor {
             }
             // libghostty only exposes a new title once the write that set it returns.
             let visibility = publisher.borrow().visibility;
-            if title_changed.get()
+            if title_changed
                 && titles
                     .due(visibility)
                     .is_some_and(|due| Instant::now() >= due)
             {
-                title_changed.set(false);
+                title_changed = false;
                 if let Some(title) = terminal.title().log_err("read title")
                     && let Some(title) = titles.send(title, Instant::now())
                 {
@@ -674,78 +529,6 @@ impl Actor {
     }
 }
 
-/// Queues bytes libghostty writes to the program, unless the clipboard read callback muted the
-/// reply it automatically sends when it returns unanswered.
-fn queue_reply(input: &Sender<Vec<u8>>, reply_muted: &Cell<bool>, data: &[u8]) {
-    if !reply_muted.take() {
-        input.send(data.to_vec()).log_err("queue PTY reply");
-    }
-}
-
-/// libghostty answers a clipboard read only from inside its callback, which must not wait for
-/// the UI. So a permitted read returns unanswered, `reply_muted` swallows the empty reply that
-/// libghostty then sends, and `Msg::ClipboardReply` writes the real one later.
-fn install_clipboard(
-    terminal: &mut Terminal<'static, '_>,
-    read: ClipboardAccess,
-    write: ClipboardAccess,
-    reply_muted: Rc<Cell<bool>>,
-    emit: Rc<dyn Fn(Event)>,
-) -> Result<()> {
-    terminal.on_clipboard_write({
-        let emit = emit.clone();
-        move |_, request| {
-            let mut contents = request.contents().peekable();
-            let text = if contents.peek().is_none() {
-                Some(String::new())
-            } else {
-                contents
-                    .find(|content| content.mime == b"text/plain")
-                    .map(|content| String::from_utf8_lossy(content.data).into_owned())
-            };
-            match (write, text) {
-                (ClipboardAccess::Deny, _) => {
-                    request.reply(Err(ClipboardWriteError::Denied)).finish()
-                }
-                (_, None) => request
-                    .reply(Err(ClipboardWriteError::Unsupported))
-                    .finish(),
-                (access, Some(text)) => {
-                    emit(Event::ClipboardWrite {
-                        text,
-                        ask: access == ClipboardAccess::Ask,
-                    });
-                    request.reply(Ok(())).finish();
-                }
-            }
-        }
-    })?;
-    terminal.on_clipboard_read(move |_, request| {
-        let text_only = request.mimes().eq([&b"text/plain"[..]]) && !request.list();
-        match read {
-            _ if !text_only => request.reply(Err(ClipboardReadError::Unsupported)).finish(),
-            ClipboardAccess::Deny => request.reply(Err(ClipboardReadError::Denied)).finish(),
-            access => {
-                reply_muted.set(true);
-                emit(Event::ClipboardRead {
-                    location: request.location(),
-                    ask: access == ClipboardAccess::Ask,
-                });
-            }
-        }
-    })?;
-    Ok(())
-}
-
-fn osc52_reply(location: ClipboardLocation, text: &str) -> Vec<u8> {
-    let selector = match location {
-        ClipboardLocation::Standard => 'c',
-        ClipboardLocation::Selection => 's',
-        ClipboardLocation::Primary => 'p',
-    };
-    format!("\x1b]52;{selector};{}\x1b\\", STANDARD.encode(text)).into_bytes()
-}
-
 /// Sends program titles at most once a frame, and none while hidden, as animated titles can change constantly.
 struct Titles {
     sent: String,
@@ -816,7 +599,7 @@ impl Publisher {
     }
 
     /// A publish that keeps failing is retried every frame, so only the first failure of a streak is logged.
-    fn publish_logged(&mut self, terminal: &Terminal<'static, '_>) -> bool {
+    fn publish_logged(&mut self, terminal: &Terminal<'_>) -> bool {
         match self.publish(terminal) {
             Ok(()) => self.note_publish(false),
             Err(error) => {
@@ -835,7 +618,7 @@ impl Publisher {
         first_failure
     }
 
-    fn publish(&mut self, terminal: &Terminal<'static, '_>) -> Result<()> {
+    fn publish(&mut self, terminal: &Terminal<'_>) -> Result<()> {
         let now = Instant::now();
         self.next_frame = now + FRAME;
         if let Some(grid) = self
@@ -980,58 +763,6 @@ mod tests {
             failing: false,
         }
     }
-    const DUPLICATED_COMMAND: &[u8] =
-        b"\x1b]133;A\x07\x1b]133;A\x07$ \x1b]133;B\x07ls\r\n\x1b]133;C\x07\x1b]133;C\x07out\r\n\
-          \x1b]133;D;2\x07\x1b]133;D;2\x07";
-
-    fn finished_by(bytes: &[u8], threshold: Option<Duration>) -> Vec<(bool, bool)> {
-        let mut terminal = new_terminal(20, 5).unwrap();
-        let finished = watch_commands(&mut terminal, Rc::new(Cell::new(threshold))).unwrap();
-        terminal.vt_write(bytes);
-        let finished = finished.borrow();
-        finished
-            .iter()
-            .map(|command| (command.failed, command.long))
-            .collect()
-    }
-    #[test]
-    fn duplicate_marks_finish_a_command_once() {
-        assert_eq!(
-            finished_by(DUPLICATED_COMMAND, Some(Duration::ZERO)),
-            [(true, true)]
-        );
-    }
-    #[test]
-    fn only_a_command_past_the_threshold_is_long() {
-        let hour = Some(Duration::from_secs(3600));
-        assert_eq!(finished_by(DUPLICATED_COMMAND, hour), [(true, false)]);
-        assert_eq!(finished_by(DUPLICATED_COMMAND, None), [(true, false)]);
-    }
-    #[test]
-    fn a_finish_without_a_start_or_an_exit_code_is_not_a_failure() {
-        assert!(finished_by(b"\x1b]133;D;0\x07", Some(Duration::ZERO)).is_empty());
-        assert_eq!(
-            finished_by(b"\x1b]133;C\x07\x1b]133;D\x07", Some(Duration::ZERO)),
-            [(false, true)]
-        );
-    }
-    #[test]
-    fn the_first_start_times_the_command() {
-        let now = Instant::now();
-        let mut timer = CommandTimer::default();
-        timer.start(now);
-        timer.start(now + Duration::from_secs(9));
-        let threshold = Some(Duration::from_secs(5));
-        let finished = timer
-            .finish(now + Duration::from_secs(10), Some(0), threshold)
-            .unwrap();
-        assert!(finished.long);
-        assert!(
-            timer
-                .finish(now + Duration::from_secs(11), Some(0), threshold)
-                .is_none()
-        );
-    }
     #[test]
     fn duplicate_prompt_marks_give_one_stop_per_prompt() {
         let mut terminal = new_terminal(20, 3).unwrap();
@@ -1045,7 +776,7 @@ mod tests {
             );
         }
         terminal.vt_write(b"\x1b]133;A\x07$ ");
-        let offset = |terminal: &mut Terminal<'static, '_>, delta| {
+        let offset = |terminal: &mut Terminal<'_>, delta| {
             terminal
                 .scroll_viewport(ScrollViewport::DeltaPrompt(delta))
                 .unwrap();
@@ -1220,115 +951,6 @@ mod tests {
                 .is_none()
         );
     }
-    /// What the program would receive after `input` is written to a terminal with the given access.
-    fn clipboard_session(
-        read: ClipboardAccess,
-        write: ClipboardAccess,
-        input: &[u8],
-    ) -> (Vec<Event>, Vec<u8>) {
-        let mut terminal = new_terminal(10, 2).unwrap();
-        let (events_tx, events) = crossbeam_channel::unbounded();
-        let (replies_tx, replies) = crossbeam_channel::unbounded();
-        let reply_muted = Rc::new(Cell::new(false));
-        terminal
-            .on_pty_write({
-                let reply_muted = reply_muted.clone();
-                move |_, data| queue_reply(&replies_tx, &reply_muted, data)
-            })
-            .unwrap();
-        install_clipboard(
-            &mut terminal,
-            read,
-            write,
-            reply_muted,
-            Rc::new(move |event| events_tx.send(event).unwrap()),
-        )
-        .unwrap();
-        terminal.vt_write(input);
-        (
-            events.try_iter().collect(),
-            replies.try_iter().flatten().collect(),
-        )
-    }
-
-    const WRITE_HI: &[u8] = b"\x1b]52;c;aGk=\x07";
-    const READ: &[u8] = b"\x1b]52;c;?\x07";
-
-    #[test]
-    fn an_osc_52_write_reaches_the_ui_when_allowed() {
-        let (events, replies) =
-            clipboard_session(ClipboardAccess::Ask, ClipboardAccess::Allow, WRITE_HI);
-        assert!(
-            matches!(&events[..], [Event::ClipboardWrite { text, ask: false }] if text == "hi")
-        );
-        assert!(replies.is_empty());
-    }
-
-    #[test]
-    fn an_osc_52_write_waits_for_the_user_when_asking() {
-        let (events, _) = clipboard_session(ClipboardAccess::Ask, ClipboardAccess::Ask, WRITE_HI);
-        assert!(matches!(&events[..], [Event::ClipboardWrite { text, ask: true }] if text == "hi"));
-    }
-
-    #[test]
-    fn a_denied_osc_52_write_goes_nowhere() {
-        let (events, _) = clipboard_session(ClipboardAccess::Ask, ClipboardAccess::Deny, WRITE_HI);
-        assert!(events.is_empty());
-    }
-
-    #[test]
-    fn an_osc_52_read_is_held_for_the_ui_with_no_reply_yet() {
-        let (events, replies) =
-            clipboard_session(ClipboardAccess::Ask, ClipboardAccess::Allow, READ);
-        assert!(matches!(
-            &events[..],
-            [Event::ClipboardRead {
-                location: ClipboardLocation::Standard,
-                ask: true
-            }]
-        ));
-        assert!(replies.is_empty());
-    }
-
-    #[test]
-    fn an_osc_52_read_goes_ahead_without_asking_when_allowed() {
-        let (events, _) = clipboard_session(ClipboardAccess::Allow, ClipboardAccess::Allow, READ);
-        assert!(matches!(
-            &events[..],
-            [Event::ClipboardRead { ask: false, .. }]
-        ));
-    }
-
-    #[test]
-    fn a_denied_osc_52_read_gets_an_empty_clipboard() {
-        let (events, replies) =
-            clipboard_session(ClipboardAccess::Deny, ClipboardAccess::Allow, READ);
-        assert!(events.is_empty());
-        assert_eq!(replies, b"\x1b]52;c;\x07");
-    }
-
-    #[test]
-    fn the_muted_reply_does_not_swallow_later_replies() {
-        let (_, replies) = clipboard_session(
-            ClipboardAccess::Ask,
-            ClipboardAccess::Allow,
-            b"\x1b]52;c;?\x07\x1b[c",
-        );
-        assert!(replies.starts_with(b"\x1b[?"), "{replies:?}");
-    }
-
-    #[test]
-    fn a_clipboard_reply_is_an_osc_52_with_the_text_in_base64() {
-        assert_eq!(
-            osc52_reply(ClipboardLocation::Standard, "hi"),
-            b"\x1b]52;c;aGk=\x1b\\"
-        );
-        assert_eq!(
-            osc52_reply(ClipboardLocation::Primary, ""),
-            b"\x1b]52;p;\x1b\\"
-        );
-    }
-
     #[test]
     fn echo_off_with_line_editing_is_a_password_prompt() {
         use nix::sys::termios::{SetArg, tcsetattr};

@@ -1,0 +1,633 @@
+use std::time::{Duration, Instant};
+
+use anyhow::Result;
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD;
+use crossbeam_channel::Sender;
+use libghostty_vt::Terminal;
+use libghostty_vt::color::Rgb;
+use libghostty_vt::effect::{
+    self, ClipboardLocation, ClipboardRead, ClipboardReadError, ClipboardWrite,
+    ClipboardWriteError, ConformanceLevel, DesktopNotification, DeviceAttributeFeature,
+    DeviceAttributes, DeviceType, PrimaryDeviceAttributes, ProgramStatus, ProgramStatusKind,
+    ProgramStatusState, ProgressReport, ProgressState, Replied, SecondaryDeviceAttributes,
+    SemanticPrompt, SemanticPromptKind, TertiaryDeviceAttributes,
+};
+use libghostty_vt::report::{ColorScheme, SizeReportSize};
+
+use crate::LogErr;
+use crate::config::{ClipboardAccess, TerminalSettings};
+use crate::protocol::{Event, Progress, ProgressKind};
+
+pub(crate) struct Finished {
+    pub failed: bool,
+    /// Ran past the configured threshold.
+    pub long: bool,
+}
+
+/// Times commands from OSC 133 C to D. A shell and its integration may both emit the marks, so
+/// only the first C and the first D after it count.
+#[derive(Default)]
+struct CommandTimer {
+    started: Option<Instant>,
+}
+
+impl CommandTimer {
+    fn start(&mut self, now: Instant) {
+        self.started.get_or_insert(now);
+    }
+
+    fn finish(
+        &mut self,
+        now: Instant,
+        exit_code: Option<i32>,
+        threshold: Option<Duration>,
+    ) -> Option<Finished> {
+        let ran = now.saturating_duration_since(self.started.take()?);
+        Some(Finished {
+            failed: exit_code.is_some_and(|code| code != 0),
+            long: threshold.is_some_and(|threshold| ran >= threshold),
+        })
+    }
+}
+
+/// What the program asked of Benches during a write, for the actor to act on once it returns.
+#[derive(Default)]
+pub(crate) struct Reported {
+    pub title_changed: bool,
+    pub pwd_changed: bool,
+    pub alerted: bool,
+    /// A desktop notification's title and body.
+    pub notice: Option<(String, String)>,
+    /// The latest progress report, where `Some(None)` ends one.
+    pub progress: Option<Option<Progress>>,
+    pub finished: Vec<Finished>,
+    pub clipboard: Vec<Event>,
+}
+
+/// Called when a program starts or ends a synchronized update (mode 2026).
+pub(crate) type RenderHold = Box<dyn FnMut(&Terminal<'_>, bool)>;
+
+/// The terminal's one effect handler: its replies to the program, and what the program reports.
+pub(crate) struct SessionEffects {
+    pty: Sender<Vec<u8>>,
+    /// Swallows the empty reply a held clipboard read gives, as `Msg::ClipboardReply` sends the real one.
+    reply_muted: bool,
+    scheme: ColorScheme,
+    features: Vec<DeviceAttributeFeature>,
+    clipboard_read: ClipboardAccess,
+    clipboard_write: ClipboardAccess,
+    command_finish_after: Option<Duration>,
+    commands: CommandTimer,
+    pub render_hold: Option<RenderHold>,
+    pub reported: Reported,
+}
+
+impl SessionEffects {
+    pub fn new(pty: Sender<Vec<u8>>, settings: &TerminalSettings) -> Self {
+        let mut effects = Self {
+            pty,
+            reply_muted: false,
+            scheme: ColorScheme::Dark,
+            features: Vec::new(),
+            clipboard_read: ClipboardAccess::Deny,
+            clipboard_write: ClipboardAccess::Deny,
+            command_finish_after: None,
+            commands: CommandTimer::default(),
+            render_hold: None,
+            reported: Reported::default(),
+        };
+        effects.configure(settings);
+        effects
+    }
+
+    /// The query replies match Ghostty's, so programs that probe it for features behave the same here.
+    pub fn configure(&mut self, settings: &TerminalSettings) {
+        let Rgb { r, g, b } = settings.theme.background;
+        let luma = 0.2126 * f32::from(r) + 0.7152 * f32::from(g) + 0.0722 * f32::from(b);
+        self.scheme = if luma < 128.0 {
+            ColorScheme::Dark
+        } else {
+            ColorScheme::Light
+        };
+        self.features = vec![DeviceAttributeFeature::ANSI_COLOR];
+        if settings.clipboard_write != ClipboardAccess::Deny {
+            self.features.push(DeviceAttributeFeature::CLIPBOARD);
+        }
+        self.clipboard_read = settings.clipboard_read;
+        self.clipboard_write = settings.clipboard_write;
+        self.command_finish_after = settings.command_finish_after;
+    }
+
+    /// Enquiry (ENQ) is left unregistered, so it goes unanswered, as in Ghostty.
+    pub fn install(self, terminal: &mut Terminal<'_>) -> Result<()> {
+        terminal
+            .register_effects(self)?
+            .with_on_pty_write()?
+            .with_on_render_hold()?
+            .with_on_title_changed()?
+            .with_on_pwd_changed()?
+            .with_on_bell()?
+            .with_on_desktop_notification()?
+            .with_on_program_status()?
+            .with_on_progress_report()?
+            .with_on_semantic_prompt()?
+            .with_on_clipboard_write()?
+            .with_on_clipboard_read()?
+            .with_on_device_attributes()?
+            .with_on_xtversion()?
+            .with_on_color_scheme()?
+            .with_on_size()?;
+        Ok(())
+    }
+
+    pub fn of<'t>(terminal: &'t mut Terminal<'_>) -> Result<&'t mut Self> {
+        Ok(terminal.effect_handler_mut::<Self>()?)
+    }
+}
+
+pub(crate) fn osc52_reply(location: ClipboardLocation, text: &str) -> Vec<u8> {
+    let selector = match location {
+        ClipboardLocation::Standard => 'c',
+        ClipboardLocation::Selection => 's',
+        ClipboardLocation::Primary => 'p',
+    };
+    format!("\x1b]52;{selector};{}\x1b\\", STANDARD.encode(text)).into_bytes()
+}
+
+impl effect::OnPtyWrite for SessionEffects {
+    fn on_pty_write<'t>(&mut self, _: &'t Terminal<'_>, data: &'t [u8]) {
+        if !std::mem::take(&mut self.reply_muted) {
+            self.pty.send(data.to_vec()).log_err("queue PTY reply");
+        }
+    }
+}
+
+impl effect::OnRenderHold for SessionEffects {
+    fn on_render_hold(&mut self, terminal: &Terminal<'_>, held: bool) {
+        if let Some(hold) = &mut self.render_hold {
+            hold(terminal, held);
+        }
+    }
+}
+
+impl effect::OnTitleChanged for SessionEffects {
+    fn on_title_changed(&mut self, _: &Terminal<'_>) {
+        self.reported.title_changed = true;
+    }
+}
+
+impl effect::OnPwdChanged for SessionEffects {
+    fn on_pwd_changed(&mut self, _: &Terminal<'_>) {
+        self.reported.pwd_changed = true;
+    }
+}
+
+impl effect::OnBell for SessionEffects {
+    fn on_bell(&mut self, _: &Terminal<'_>) {
+        self.reported.alerted = true;
+    }
+}
+
+impl effect::OnDesktopNotification for SessionEffects {
+    fn on_desktop_notification<'t>(
+        &mut self,
+        _: &'t Terminal<'_>,
+        notification: DesktopNotification<'t>,
+    ) {
+        self.reported.alerted = true;
+        self.reported.notice = Some((
+            String::from_utf8_lossy(notification.title()).into_owned(),
+            String::from_utf8_lossy(notification.body()).into_owned(),
+        ));
+    }
+}
+
+impl effect::OnProgramStatus for SessionEffects {
+    fn on_program_status<'t>(&mut self, _: &'t Terminal<'_>, report: ProgramStatus<'t>) {
+        if !matches!(report.state(), Ok(ProgramStatusState::Blocked)) {
+            return;
+        }
+        self.reported.alerted = true;
+        let body = match report.kind() {
+            Ok(ProgramStatusKind::Permission) => "Needs permission",
+            Ok(ProgramStatusKind::Question) => "Has a question",
+            Ok(ProgramStatusKind::Auth) => "Needs authentication",
+            _ => "Needs input",
+        };
+        // A program's own OSC 9 or 777 text for the same prompt is more specific.
+        self.reported
+            .notice
+            .get_or_insert_with(|| (String::new(), body.to_owned()));
+    }
+}
+
+impl effect::OnProgressReport for SessionEffects {
+    fn on_progress_report<'t>(&mut self, _: &'t Terminal<'_>, report: ProgressReport<'t>) {
+        let Ok(state) = report.state() else { return };
+        let percent = report.progress().unwrap_or(0).min(100);
+        let kind = match state {
+            ProgressState::Remove => None,
+            ProgressState::Set => Some(ProgressKind::Normal),
+            ProgressState::Error => Some(ProgressKind::Error),
+            ProgressState::Indeterminate => Some(ProgressKind::Indeterminate),
+            ProgressState::Pause => Some(ProgressKind::Paused),
+            _ => return,
+        };
+        self.reported.progress = Some(kind.map(|kind| Progress { kind, percent }));
+    }
+}
+
+impl effect::OnSemanticPrompt for SessionEffects {
+    fn on_semantic_prompt<'t>(&mut self, _: &'t Terminal<'_>, prompt: SemanticPrompt<'t>) {
+        match prompt.kind() {
+            Ok(SemanticPromptKind::OutputStart) => self.commands.start(Instant::now()),
+            Ok(SemanticPromptKind::CommandEnd) => {
+                if let Some(command) = self.commands.finish(
+                    Instant::now(),
+                    prompt.exit_code(),
+                    self.command_finish_after,
+                ) {
+                    self.reported.finished.push(command);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+impl effect::OnClipboardWrite for SessionEffects {
+    fn on_clipboard_write<'t>(
+        &mut self,
+        _: &'t Terminal<'_>,
+        request: ClipboardWrite<'t>,
+    ) -> Replied {
+        let mut contents = request.contents().peekable();
+        let text = if contents.peek().is_none() {
+            Some(String::new())
+        } else {
+            contents
+                .find(|content| content.mime == b"text/plain")
+                .map(|content| String::from_utf8_lossy(content.data).into_owned())
+        };
+        match (self.clipboard_write, text) {
+            (ClipboardAccess::Deny, _) => request.reply(Err(ClipboardWriteError::Denied)).finish(),
+            (_, None) => request
+                .reply(Err(ClipboardWriteError::Unsupported))
+                .finish(),
+            (access, Some(text)) => {
+                self.reported.clipboard.push(Event::ClipboardWrite {
+                    text,
+                    ask: access == ClipboardAccess::Ask,
+                });
+                request.reply(Ok(())).finish()
+            }
+        }
+    }
+}
+
+impl effect::OnClipboardRead for SessionEffects {
+    /// libghostty answers a read only from inside this callback, which must not wait for the UI.
+    /// So a permitted read is answered as busy with the reply muted, and `Msg::ClipboardReply`
+    /// writes the real one later.
+    fn on_clipboard_read<'t>(
+        &mut self,
+        _: &'t Terminal<'_>,
+        request: ClipboardRead<'t>,
+    ) -> Replied {
+        let text_only = request.mimes().eq([&b"text/plain"[..]]) && !request.list();
+        let error = match self.clipboard_read {
+            _ if !text_only => ClipboardReadError::Unsupported,
+            ClipboardAccess::Deny => ClipboardReadError::Denied,
+            access => {
+                self.reported.clipboard.push(Event::ClipboardRead {
+                    location: request.location(),
+                    ask: access == ClipboardAccess::Ask,
+                });
+                self.reply_muted = true;
+                ClipboardReadError::Busy
+            }
+        };
+        // The reply re-enters `on_pty_write` with this handler, so nothing may touch `self` after it.
+        request.reply(Err(error)).finish()
+    }
+}
+
+impl effect::OnDeviceAttributes for SessionEffects {
+    fn on_device_attributes(&mut self, _: &Terminal<'_>) -> Option<DeviceAttributes> {
+        Some(DeviceAttributes {
+            primary: PrimaryDeviceAttributes::new(ConformanceLevel::LEVEL_2, &self.features),
+            secondary: SecondaryDeviceAttributes {
+                device_type: DeviceType::VT220,
+                firmware_version: 10,
+                rom_cartridge: 0,
+            },
+            tertiary: TertiaryDeviceAttributes::default(),
+        })
+    }
+}
+
+impl effect::OnXtversion for SessionEffects {
+    fn on_xtversion<'t>(&mut self, _: &'t Terminal<'_>) -> Option<&'t [u8]> {
+        Some(concat!("benches ", env!("CARGO_PKG_VERSION")).as_bytes())
+    }
+}
+
+impl effect::OnColorScheme for SessionEffects {
+    fn on_color_scheme(&mut self, _: &Terminal<'_>) -> Option<ColorScheme> {
+        Some(self.scheme)
+    }
+}
+
+impl effect::OnSize for SessionEffects {
+    fn on_size(&mut self, terminal: &Terminal<'_>) -> Option<SizeReportSize> {
+        let (cols, rows) = (terminal.cols().ok()?, terminal.rows().ok()?);
+        Some(SizeReportSize {
+            rows,
+            columns: cols,
+            cell_width: terminal.width_px().ok()?.checked_div(u32::from(cols))?,
+            cell_height: terminal.height_px().ok()?.checked_div(u32::from(rows))?,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::Theme;
+    use crate::grid::new_terminal;
+
+    fn settings(theme: Theme, read: ClipboardAccess, write: ClipboardAccess) -> TerminalSettings {
+        TerminalSettings {
+            theme,
+            command_finish_after: None,
+            clipboard_read: read,
+            clipboard_write: write,
+            progress_timeout: Duration::ZERO,
+        }
+    }
+
+    /// A terminal with the session's effects, and what it writes back to the program.
+    fn session(
+        settings: &TerminalSettings,
+    ) -> (Terminal<'static>, crossbeam_channel::Receiver<Vec<u8>>) {
+        let mut terminal = new_terminal(80, 24).unwrap();
+        let (pty, replies) = crossbeam_channel::unbounded();
+        SessionEffects::new(pty, settings)
+            .install(&mut terminal)
+            .unwrap();
+        (terminal, replies)
+    }
+
+    fn reply_with(settings: &TerminalSettings, query: &[u8]) -> Vec<u8> {
+        let (mut terminal, replies) = session(settings);
+        terminal.resize(80, 24, 9, 18).unwrap();
+        replies.try_iter().for_each(drop);
+        terminal.vt_write(query);
+        replies.try_iter().flatten().collect()
+    }
+
+    fn reply_to(theme: Theme, query: &[u8]) -> Vec<u8> {
+        let allow = ClipboardAccess::Allow;
+        reply_with(&settings(theme, allow, allow), query)
+    }
+
+    #[test]
+    fn device_attributes_quack_as_a_level_two_terminal_with_ghosttys_features() {
+        assert_eq!(reply_to(Theme::default(), b"\x1b[c"), b"\x1b[?62;22;52c");
+        assert_eq!(reply_to(Theme::default(), b"\x1b[>c"), b"\x1b[>1;10;0c");
+        assert_eq!(
+            reply_to(Theme::default(), b"\x1b[=c"),
+            b"\x1bP!|00000000\x1b\\"
+        );
+    }
+
+    #[test]
+    fn device_attributes_omit_clipboard_when_writes_are_denied() {
+        let reply = |write| {
+            reply_with(
+                &settings(Theme::default(), ClipboardAccess::Allow, write),
+                b"\x1b[c",
+            )
+        };
+        assert_eq!(reply(ClipboardAccess::Deny), b"\x1b[?62;22c");
+        assert_eq!(reply(ClipboardAccess::Ask), b"\x1b[?62;22;52c");
+    }
+
+    #[test]
+    fn xtversion_names_benches_and_its_version() {
+        let expected = format!("\x1bP>|benches {}\x1b\\", env!("CARGO_PKG_VERSION"));
+        assert_eq!(reply_to(Theme::default(), b"\x1b[>q"), expected.as_bytes());
+    }
+
+    #[test]
+    fn enquiry_gets_no_answer() {
+        assert_eq!(reply_to(Theme::default(), b"\x05"), b"");
+    }
+
+    #[test]
+    fn size_queries_report_cells_and_pixels() {
+        assert_eq!(reply_to(Theme::default(), b"\x1b[14t"), b"\x1b[4;432;720t");
+        assert_eq!(reply_to(Theme::default(), b"\x1b[16t"), b"\x1b[6;18;9t");
+        assert_eq!(reply_to(Theme::default(), b"\x1b[18t"), b"\x1b[8;24;80t");
+        assert_eq!(
+            reply_to(Theme::default(), b"\x1b[?2048h"),
+            b"\x1b[48;24;80;432;720t"
+        );
+    }
+
+    #[test]
+    fn a_resize_is_reported_in_band_once_mode_2048_is_set() {
+        let allow = ClipboardAccess::Allow;
+        let (mut terminal, replies) = session(&settings(Theme::default(), allow, allow));
+        terminal.vt_write(b"\x1b[?2048h");
+        replies.try_iter().for_each(drop);
+        terminal.resize(100, 30, 10, 20).unwrap();
+        assert_eq!(
+            replies.try_iter().flatten().collect::<Vec<_>>(),
+            b"\x1b[48;30;100;600;1000t"
+        );
+    }
+
+    #[test]
+    fn the_colour_scheme_follows_the_background_luminance() {
+        let light = Theme {
+            background: Rgb {
+                r: 0xfa,
+                g: 0xfa,
+                b: 0xfa,
+            },
+            ..Theme::default()
+        };
+        assert_eq!(reply_to(Theme::default(), b"\x1b[?996n"), b"\x1b[?997;1n");
+        assert_eq!(reply_to(light, b"\x1b[?996n"), b"\x1b[?997;2n");
+    }
+
+    #[test]
+    fn a_reloaded_config_changes_the_answers() {
+        let allow = ClipboardAccess::Allow;
+        let (mut terminal, replies) = session(&settings(Theme::default(), allow, allow));
+        SessionEffects::of(&mut terminal)
+            .unwrap()
+            .configure(&settings(Theme::default(), allow, ClipboardAccess::Deny));
+        terminal.vt_write(b"\x1b[c");
+        assert_eq!(
+            replies.try_iter().flatten().collect::<Vec<_>>(),
+            b"\x1b[?62;22c"
+        );
+    }
+
+    const DUPLICATED_COMMAND: &[u8] =
+        b"\x1b]133;A\x07\x1b]133;A\x07$ \x1b]133;B\x07ls\r\n\x1b]133;C\x07\x1b]133;C\x07out\r\n\
+          \x1b]133;D;2\x07\x1b]133;D;2\x07";
+
+    fn finished_by(bytes: &[u8], threshold: Option<Duration>) -> Vec<(bool, bool)> {
+        let allow = ClipboardAccess::Allow;
+        let settings = TerminalSettings {
+            command_finish_after: threshold,
+            ..settings(Theme::default(), allow, allow)
+        };
+        let (mut terminal, _) = session(&settings);
+        terminal.vt_write(bytes);
+        let effects = SessionEffects::of(&mut terminal).unwrap();
+        std::mem::take(&mut effects.reported.finished)
+            .iter()
+            .map(|command| (command.failed, command.long))
+            .collect()
+    }
+
+    #[test]
+    fn duplicate_marks_finish_a_command_once() {
+        assert_eq!(
+            finished_by(DUPLICATED_COMMAND, Some(Duration::ZERO)),
+            [(true, true)]
+        );
+    }
+
+    #[test]
+    fn only_a_command_past_the_threshold_is_long() {
+        let hour = Some(Duration::from_secs(3600));
+        assert_eq!(finished_by(DUPLICATED_COMMAND, hour), [(true, false)]);
+        assert_eq!(finished_by(DUPLICATED_COMMAND, None), [(true, false)]);
+    }
+
+    #[test]
+    fn a_finish_without_a_start_or_an_exit_code_is_not_a_failure() {
+        assert!(finished_by(b"\x1b]133;D;0\x07", Some(Duration::ZERO)).is_empty());
+        assert_eq!(
+            finished_by(b"\x1b]133;C\x07\x1b]133;D\x07", Some(Duration::ZERO)),
+            [(false, true)]
+        );
+    }
+
+    #[test]
+    fn the_first_start_times_the_command() {
+        let now = Instant::now();
+        let mut timer = CommandTimer::default();
+        timer.start(now);
+        timer.start(now + Duration::from_secs(9));
+        let threshold = Some(Duration::from_secs(5));
+        let finished = timer
+            .finish(now + Duration::from_secs(10), Some(0), threshold)
+            .unwrap();
+        assert!(finished.long);
+        assert!(
+            timer
+                .finish(now + Duration::from_secs(11), Some(0), threshold)
+                .is_none()
+        );
+    }
+
+    /// What the UI and the program would receive after `input` is written to a terminal with the given access.
+    fn clipboard_session(
+        read: ClipboardAccess,
+        write: ClipboardAccess,
+        input: &[u8],
+    ) -> (Vec<Event>, Vec<u8>) {
+        let (mut terminal, replies) = session(&settings(Theme::default(), read, write));
+        terminal.vt_write(input);
+        let effects = SessionEffects::of(&mut terminal).unwrap();
+        (
+            std::mem::take(&mut effects.reported.clipboard),
+            replies.try_iter().flatten().collect(),
+        )
+    }
+
+    const WRITE_HI: &[u8] = b"\x1b]52;c;aGk=\x07";
+    const READ: &[u8] = b"\x1b]52;c;?\x07";
+
+    #[test]
+    fn an_osc_52_write_reaches_the_ui_when_allowed() {
+        let (events, replies) =
+            clipboard_session(ClipboardAccess::Ask, ClipboardAccess::Allow, WRITE_HI);
+        assert!(
+            matches!(&events[..], [Event::ClipboardWrite { text, ask: false }] if text == "hi")
+        );
+        assert!(replies.is_empty());
+    }
+
+    #[test]
+    fn an_osc_52_write_waits_for_the_user_when_asking() {
+        let (events, _) = clipboard_session(ClipboardAccess::Ask, ClipboardAccess::Ask, WRITE_HI);
+        assert!(matches!(&events[..], [Event::ClipboardWrite { text, ask: true }] if text == "hi"));
+    }
+
+    #[test]
+    fn a_denied_osc_52_write_goes_nowhere() {
+        let (events, _) = clipboard_session(ClipboardAccess::Ask, ClipboardAccess::Deny, WRITE_HI);
+        assert!(events.is_empty());
+    }
+
+    #[test]
+    fn an_osc_52_read_is_held_for_the_ui_with_no_reply_yet() {
+        let (events, replies) =
+            clipboard_session(ClipboardAccess::Ask, ClipboardAccess::Allow, READ);
+        assert!(matches!(
+            &events[..],
+            [Event::ClipboardRead {
+                location: ClipboardLocation::Standard,
+                ask: true
+            }]
+        ));
+        assert!(replies.is_empty());
+    }
+
+    #[test]
+    fn an_osc_52_read_goes_ahead_without_asking_when_allowed() {
+        let (events, _) = clipboard_session(ClipboardAccess::Allow, ClipboardAccess::Allow, READ);
+        assert!(matches!(
+            &events[..],
+            [Event::ClipboardRead { ask: false, .. }]
+        ));
+    }
+
+    #[test]
+    fn a_denied_osc_52_read_gets_an_empty_clipboard() {
+        let (events, replies) =
+            clipboard_session(ClipboardAccess::Deny, ClipboardAccess::Allow, READ);
+        assert!(events.is_empty());
+        assert_eq!(replies, b"\x1b]52;c;\x07");
+    }
+
+    #[test]
+    fn the_muted_reply_does_not_swallow_later_replies() {
+        let (_, replies) = clipboard_session(
+            ClipboardAccess::Ask,
+            ClipboardAccess::Allow,
+            b"\x1b]52;c;?\x07\x1b[c",
+        );
+        assert!(replies.starts_with(b"\x1b[?"), "{replies:?}");
+    }
+
+    #[test]
+    fn a_clipboard_reply_is_an_osc_52_with_the_text_in_base64() {
+        assert_eq!(
+            osc52_reply(ClipboardLocation::Standard, "hi"),
+            b"\x1b]52;c;aGk=\x1b\\"
+        );
+        assert_eq!(
+            osc52_reply(ClipboardLocation::Primary, ""),
+            b"\x1b]52;p;\x1b\\"
+        );
+    }
+}
