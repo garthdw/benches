@@ -137,7 +137,8 @@ impl SessionEffects {
             .with_on_device_attributes()?
             .with_on_xtversion()?
             .with_on_color_scheme()?
-            .with_on_size()?;
+            .with_on_size()?
+            .with_on_reset()?;
         Ok(())
     }
 
@@ -253,6 +254,16 @@ impl effect::OnSemanticPrompt for SessionEffects {
             }
             _ => {}
         }
+    }
+}
+
+impl effect::OnReset for SessionEffects {
+    /// A full reset clears the title and directory without their own effects, and ends whatever
+    /// command was running.
+    fn on_reset(&mut self, _: &Terminal<'_>) {
+        self.reported.title_changed = true;
+        self.reported.pwd_changed = true;
+        self.commands = CommandTimer::default();
     }
 }
 
@@ -517,6 +528,26 @@ mod tests {
         assert_eq!(
             finished_by(b"\x1b]133;C\x07\x1b]133;D\x07", Some(Duration::ZERO)),
             [(false, true)]
+        );
+    }
+
+    #[test]
+    fn a_full_reset_reports_the_cleared_title_and_directory() {
+        let allow = ClipboardAccess::Allow;
+        let (mut terminal, _) = session(&settings(Theme::default(), allow, allow));
+        terminal.vt_write(b"\x1b]2;vim\x07\x1b]7;file:///tmp\x07");
+        let effects = SessionEffects::of(&mut terminal).unwrap();
+        std::mem::take(&mut effects.reported);
+        terminal.vt_write(b"\x1bc");
+        let reported = &SessionEffects::of(&mut terminal).unwrap().reported;
+        assert!(reported.title_changed && reported.pwd_changed);
+        assert_eq!(terminal.title().unwrap(), b"");
+    }
+
+    #[test]
+    fn a_full_reset_abandons_the_running_command() {
+        assert!(
+            finished_by(b"\x1b]133;C\x07\x1bc\x1b]133;D;1\x07", Some(Duration::ZERO)).is_empty()
         );
     }
 
