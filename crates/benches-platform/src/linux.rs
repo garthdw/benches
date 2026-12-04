@@ -121,6 +121,11 @@ pub fn foreground_process_group(pid: i32) -> Option<i32> {
     tpgid(&std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?)
 }
 
+pub fn process_name(pid: i32) -> Option<String> {
+    let name = std::fs::read_to_string(format!("/proc/{pid}/comm")).ok()?;
+    Some(name.trim_end().to_owned())
+}
+
 /// Field 8 of `/proc/<pid>/stat`, or `None` without a terminal. The command name in field 2
 /// can hold spaces and parentheses, so fields are counted from its last `)`.
 fn tpgid(stat: &str) -> Option<i32> {
@@ -518,6 +523,11 @@ mod tests {
         assert_eq!(process_cwd(pid), std::env::current_dir().ok());
         assert_eq!(process_cwd(-1), None);
         assert_eq!(foreground_process_group(-1), None);
+        let name = process_name(pid).unwrap();
+        let program = std::env::current_exe().unwrap();
+        let program = program.file_name().unwrap().to_string_lossy();
+        assert!(!name.is_empty() && program.starts_with(&name), "{name}");
+        assert_eq!(process_name(-1), None);
     }
 
     #[test]

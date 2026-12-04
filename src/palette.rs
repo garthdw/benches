@@ -14,6 +14,7 @@ use crate::app::{State, open_project, open_tab, open_tray, run_command, tray_act
 use crate::jump;
 use crate::keymap::{COMMANDS, Command, chord_hint, field_shortcut};
 use crate::plugins::{self, PluginCall};
+use crate::view::{danger, keycap, pill_spans};
 use crate::workspace::{Status, Workspace};
 use benches_core::LogErr;
 use benches_core::config::Config;
@@ -332,6 +333,21 @@ impl Action {
     /// Whether ⌘↵ does something on this row, where `palette_rows` was asked for tray rows.
     fn takes_command_enter(&self) -> bool {
         matches!(self, Action::Tray(_) | Action::Jump(_))
+    }
+
+    /// The characters of this row's `label` that `text` matched, for highlighting.
+    pub(crate) fn matched(&self, label: &str, text: &str) -> Vec<usize> {
+        match (self, Query::of(text)) {
+            // These repeat the query, so a match says nothing.
+            (
+                Action::Run(_) | Action::Tray(_) | Action::Plugin(PluginCall { arg: Some(_), .. }),
+                _,
+            )
+            | (_, Query::Shell(_)) => Vec::new(),
+            (_, Query::Search(query)) => {
+                fuzzy_match(label, query).map_or_else(Vec::new, |found| found.positions)
+            }
+        }
     }
 
     /// A plugin's row action on this row's subject.
@@ -858,10 +874,16 @@ pub(crate) fn poll_jump(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     })
 }
 
-/// Emboldens the matched characters of `shown` and dims what follows its label. `positions`
+/// Accents the matched characters of `shown` and dims what follows its label. `positions`
 /// count the lowercased text's characters, so text whose lowercase has another length goes
 /// without emphasis.
-fn highlight(theme: &tok::Theme, shown: &str, label_len: usize, positions: &[usize]) -> Vec<Span> {
+fn highlight(
+    theme: &tok::Theme,
+    accent: Color,
+    shown: &str,
+    label_len: usize,
+    positions: &[usize],
+) -> Vec<Span> {
     let same_length = shown.to_lowercase().chars().count() == shown.chars().count();
     shown
         .char_indices()
@@ -871,11 +893,10 @@ fn highlight(theme: &tok::Theme, shown: &str, label_len: usize, positions: &[usi
             let detail = byte >= label_len;
             (matched || detail).then(|| {
                 let span = Span::new(byte, byte + char.len_utf8());
-                let span = if matched { span.bold() } else { span };
-                if detail {
-                    span.color(theme.text_secondary)
+                if matched {
+                    span.bold().color(accent)
                 } else {
-                    span
+                    span.color(theme.text_secondary)
                 }
             })
         })
@@ -883,7 +904,7 @@ fn highlight(theme: &tok::Theme, shown: &str, label_len: usize, positions: &[usi
 }
 
 fn enter_hint(theme: &tok::Theme, hint: Option<&str>) -> Option<El> {
-    hint.map(|hint| text(hint).key("palette-enter").color(theme.text_secondary))
+    hint.map(|hint| keycap(theme, hint).key("palette-enter"))
 }
 
 /// Selects on moving, not on entering, so rows that arrive under a still pointer don't take it.
@@ -891,26 +912,25 @@ fn select_on_pointer_move(index: usize) -> impl Fn(&mut State, PointerPress) {
     move |state, _| state.palette.selected = index
 }
 
-pub(crate) fn view(state: &State, theme: &tok::Theme) -> Option<El> {
-    let pill =
-        |key, label: &str, active, marker| crate::view::pill(theme, key, label, active, marker);
+pub(crate) fn view(state: &State, theme: &tok::Theme, accent: Color) -> Option<El> {
+    let row_label = |key, label: &str, spans| pill_spans(theme, key, label, false, None, spans);
     state.palette.open.then(|| {
         let rows = state.palette_rows(state.command_held);
         let plugins = state.fleet.plugins();
         let (return_key, command_return) = (chord_hint("enter"), chord_hint("mod+enter"));
         let elements: Vec<El> = if let Some(busy) = &state.palette.busy {
-            vec![pill("palette-0".to_owned(), &busy.label, false, None).w_full()]
+            vec![row_label("palette-0".to_owned(), &busy.label, Vec::new()).w_full()]
         } else if let Some(page) = &state.palette.page {
             let visible = state.visible_rows();
             let selected = state.palette.selected.min(visible.len().saturating_sub(1));
             let placeholder = page
                 .pending
                 .is_some()
-                .then(|| pill("palette-0".to_owned(), &page.loading, false, None).w_full());
+                .then(|| row_label("palette-0".to_owned(), &page.loading, Vec::new()).w_full());
             let page_rows = visible.iter().enumerate().map(|(index, visible)| {
                 let label_len = visible.row.label.len();
-                let spans = highlight(theme, &visible.shown, label_len, &visible.positions);
-                crate::view::pill_spans(
+                let spans = highlight(theme, accent, &visible.shown, label_len, &visible.positions);
+                pill_spans(
                     theme,
                     format!("palette-{index}"),
                     &visible.shown,
@@ -960,13 +980,11 @@ pub(crate) fn view(state: &State, theme: &tok::Theme) -> Option<El> {
                     };
                     let shortcuts = row()
                         .gap(8.0)
-                        .children(hint.map(|hint| {
-                            text(hint)
-                                .key("palette-shortcut")
-                                .color(theme.text_secondary)
-                        }))
+                        .children(hint.map(|hint| keycap(theme, hint).key("palette-shortcut")))
                         .children(enter_hint(theme, enter));
                     let label = action.label(&state.config.working_directory);
+                    let positions = action.matched(&label, &state.palette.edit.text);
+                    let spans = highlight(theme, accent, &label, label.len(), &positions);
                     col()
                         .key(format!("palette-{index}"))
                         .w_full()
@@ -977,7 +995,7 @@ pub(crate) fn view(state: &State, theme: &tok::Theme) -> Option<El> {
                             Color::TRANSPARENT
                         })
                         .child(
-                            pill(format!("palette-{index}-label"), &label, false, None)
+                            row_label(format!("palette-{index}-label"), &label, spans)
                                 .child(shortcuts)
                                 .justify_between()
                                 .w_full(),
@@ -1012,6 +1030,7 @@ pub(crate) fn view(state: &State, theme: &tok::Theme) -> Option<El> {
                     .radius(10.0)
                     .fill(theme.card)
                     .border(1.0, theme.card_border)
+                    .shadow(12.0, 40.0, theme.shadow)
                     // Keeps clicks between rows from reaching the layer, which closes it.
                     .on_press(|_: &mut State| {})
                     .child(
@@ -1048,7 +1067,7 @@ pub(crate) fn view(state: &State, theme: &tok::Theme) -> Option<El> {
                     .children(state.palette.error.as_deref().map(|error| {
                         text(error)
                             .key("palette-error")
-                            .color(rune::color::oklch(0.66, 0.2, 25.0))
+                            .color(danger())
                             .px(10.0)
                             .py(4.0)
                     }))

@@ -1,6 +1,8 @@
 use std::path::PathBuf;
 
+use libghostty_vt::color::Rgb;
 use libghostty_vt::mouse;
+use rune::color::srgb_decode;
 use rune::tok;
 use rune::{
     Color, Cursor, Cx, Drag, El, Icon, ImePurpose, Phase, PointerButton, PointerEvent, PopupItem,
@@ -9,12 +11,12 @@ use rune::{
 };
 
 use crate::app::{
-    Confirm, State, answer_full_disk_access, open_project, pick_new_tab, request_close_project,
-    resolve_confirm, tray_action,
+    Confirm, State, answer_full_disk_access, open_project, request_close_project, resolve_confirm,
+    run_command, tray_action,
 };
 use crate::find;
 use crate::input::{self, focus_on_press, pointer_phase, send_pointer};
-use crate::keymap::Command;
+use crate::keymap::{Command, chord_hint};
 use crate::palette::{self, open_palette};
 use crate::render;
 use crate::reorder::List;
@@ -38,6 +40,7 @@ pub(crate) const SIDEBAR_WIDTH: f32 = 200.0;
 /// The sidebar's top padding too, so the traffic lights clear the first project.
 const TAB_STRIP_HEIGHT: f32 = 36.0;
 const TAB_MAX_WIDTH: f32 = 220.0;
+const CONFIRM_MAX_WIDTH: f32 = 360.0;
 /// The collapsed sidebar: narrower than the traffic lights, which sit above its tabs.
 pub(crate) const RAIL_WIDTH: f32 = 44.0;
 const RAIL_TAB: f32 = 32.0;
@@ -52,6 +55,35 @@ static LOCK_ICON: Icon = Icon {
     view: 24.0,
     body: r#"<rect x="5" y="11" width="14" height="9.5" rx="2" fill="currentColor"/><path d="M8 11V8a4 4 0 0 1 8 0v3" fill="none" stroke="currentColor" stroke-width="1.8"/>"#,
 };
+
+/// Rune's colours with the surfaces in the terminal background's hue, so the window reads as one.
+fn chrome_theme(background: Rgb) -> tok::Theme {
+    let [r, g, b] = [background.r, background.g, background.b]
+        .map(|channel| srgb_decode(f32::from(channel) / 255.0));
+    let bg = Color { r, g, b, a: 1.0 };
+    let [lightness, green_red, blue_yellow, _] = bg.to_oklab();
+    let dark = lightness < 0.6;
+    let base = tok::theme(dark);
+    let surface = |lightness| Color::from_oklab([lightness, green_red, blue_yellow, 1.0]);
+    let (card, indicator) = if dark {
+        // The floor keeps surfaces visible on black, where a step in lightness barely shows.
+        ((lightness + 0.045).max(0.2), lightness + 0.2)
+    } else {
+        (lightness - 0.03, lightness - 0.08)
+    };
+    tok::Theme {
+        bg,
+        card: surface(card),
+        indicator: surface(indicator),
+        card_border: base.card_border.alpha(0.1),
+        ..base
+    }
+}
+
+/// Marks failures, and controls that end a program.
+pub(crate) fn danger() -> Color {
+    rune::color::oklch(0.66, 0.2, 25.0)
+}
 
 fn dot(color: Color) -> El {
     el().size(DOT, DOT).radius(DOT / 2.0).fill(color)
@@ -179,6 +211,11 @@ fn button(theme: &tok::Theme, key: String, label: &str, active: bool) -> El {
         })
 }
 
+/// Lightens a control under the pointer. Overlays, so an active control keeps its fill.
+fn reactive(theme: &tok::Theme, control: El) -> El {
+    control.hover(theme.control_track).press(theme.control_off)
+}
+
 pub(crate) fn pill(
     theme: &tok::Theme,
     key: String,
@@ -186,7 +223,9 @@ pub(crate) fn pill(
     active: bool,
     marker: Option<El>,
 ) -> El {
-    pill_spans(theme, key, label, active, marker, Vec::new())
+    let medium = active.then(|| Span::new(0, label.len()).weight(500.0));
+    let spans = medium.into_iter().collect();
+    reactive(theme, pill_spans(theme, key, label, active, marker, spans))
 }
 
 /// A pill whose label is styled by `spans`.
@@ -224,10 +263,7 @@ fn progress_bar(theme: &tok::Theme, accent: Color, progress: Option<Progress>) -
     let progress = progress?;
     let (color, width) = match progress.kind {
         ProgressKind::Normal => (accent, f32::from(progress.percent)),
-        ProgressKind::Error => (
-            rune::color::oklch(0.66, 0.2, 25.0),
-            f32::from(progress.percent),
-        ),
+        ProgressKind::Error => (danger(), f32::from(progress.percent)),
         ProgressKind::Paused => (
             rune::color::oklch(0.8, 0.15, 85.0),
             f32::from(progress.percent),
@@ -247,9 +283,9 @@ fn progress_bar(theme: &tok::Theme, accent: Color, progress: Option<Progress>) -
 
 fn status_dot(theme: &tok::Theme, tab: &Tab) -> El {
     dot(match &tab.status {
-        Status::Running if tab.command_failed => rune::color::oklch(0.66, 0.2, 25.0),
+        Status::Running if tab.command_failed => danger(),
         Status::Running => rune::color::oklch(0.74, 0.17, 150.0),
-        Status::Failed(_) => rune::color::oklch(0.66, 0.2, 25.0),
+        Status::Failed(_) => danger(),
         Status::Stopped | Status::Exited => theme.text_secondary,
     })
 }
@@ -288,7 +324,7 @@ fn sidebar(state: &State, cx: &Cx<State>, theme: &tok::Theme, accent: Color) -> 
                     .collect();
                 let marker = attention_dot(accent, project.attention())
                     .map(|marker| marker.absolute(RAIL_TAB - DOT - 3.0, 3.0));
-                button(theme, key, &project.name, active)
+                reactive(theme, button(theme, key, &project.name, active))
                     .size(RAIL_TAB, RAIL_TAB)
                     .center()
                     .radius(8.0)
@@ -305,7 +341,8 @@ fn sidebar(state: &State, cx: &Cx<State>, theme: &tok::Theme, accent: Color) -> 
                 .w_full()
                 .children(shows_close.then(|| el().grow(1.0)))
                 .children(shows_close.then(|| {
-                    el().key(format!("project-close-{index}"))
+                    reactive(theme, el())
+                        .key(format!("project-close-{index}"))
                         .role("button")
                         .label("Close project")
                         .px(4.0)
@@ -407,7 +444,7 @@ fn tab_strip(state: &State, cx: &Cx<State>, theme: &tok::Theme, accent: Color) -
             })
             .collect()
     });
-    let sidebar_toggle = el()
+    let sidebar_toggle = reactive(theme, el())
         .key("sidebar-toggle")
         .role("button")
         .label("Toggle sidebar")
@@ -416,17 +453,8 @@ fn tab_strip(state: &State, cx: &Cx<State>, theme: &tok::Theme, accent: Color) -
         .child(icon(&SIDEBAR_ICON, 16.0).color(theme.text_secondary))
         .on_press(|state: &mut State| state.sidebar_hidden = !state.sidebar_hidden);
     let new_tab = state.workspace.project().map(|_| {
-        pill(theme, "new-tab".to_owned(), "+", false, None).on_press_tx(
-            |state: &mut State, tx: &mut Tx| {
-                let git = state.config.git_command().is_some();
-                let menu = PopupMenu::new()
-                    .item(PopupItem::new("shell", "Shell"))
-                    .items(git.then(|| PopupItem::new("git", "Git")))
-                    .item(PopupItem::new("tray", "Background command…"))
-                    .item(PopupItem::new("palette", "Command centre…"));
-                tx.popup_menu(menu, "new-tab", pick_new_tab);
-            },
-        )
+        pill(theme, "new-tab".to_owned(), "+", false, None)
+            .on_press_tx(|state: &mut State, tx: &mut Tx| run_command(state, Command::NewShell, tx))
     });
     row()
         .key("tab-strip")
@@ -451,47 +479,141 @@ fn tab_strip(state: &State, cx: &Cx<State>, theme: &tok::Theme, accent: Color) -
         }))
 }
 
-const CONFIRM_BAR_PITCH: f32 = 40.0;
-
-fn confirm_bar(
-    theme: &tok::Theme,
-    key: &'static str,
-    message: String,
-    action: &'static str,
-    y: f32,
-    resolve: impl Fn(&mut State, &mut Tx, bool) + Clone + 'static,
-) -> El {
-    row()
-        .key(key)
-        .absolute(12.0, y)
-        .gap(8.0)
-        .items_center()
-        .px(10.0)
-        .py(6.0)
-        .radius(6.0)
-        .fill(theme.card)
-        .child(text(message).color(theme.text))
+pub(crate) fn keycap(theme: &tok::Theme, hint: impl Into<String>) -> El {
+    el().px(5.0)
+        .py(0.5)
+        .radius(4.0)
+        .fill(theme.control_track)
         .child(
-            bar_button(theme, format!("{key}-yes"), action).on_press_tx({
-                let resolve = resolve.clone();
-                move |state: &mut State, tx: &mut Tx| resolve(state, tx, true)
-            }),
-        )
-        .child(
-            bar_button(theme, format!("{key}-no"), "Cancel")
-                .on_press_tx(move |state: &mut State, tx: &mut Tx| resolve(state, tx, false)),
+            text(hint)
+                .font(tok::type_::LABEL)
+                .color(theme.text_secondary),
         )
 }
 
+/// Asks the newest of the pending confirms, which Enter and Escape answer.
+fn confirm_card(state: &State, theme: &tok::Theme) -> Option<El> {
+    let index = state.confirms.len().checked_sub(1)?;
+    let running =
+        |program: Option<&str>| format!("{} is still running.", program.unwrap_or("A program"));
+    let (key, title, detail, action) = match state.confirms.get(index)? {
+        Confirm::Paste { .. } => (
+            "paste-confirm",
+            "Paste this text?".to_owned(),
+            "It could run commands.".to_owned(),
+            bar_button(theme, "paste-confirm-yes", "Paste"),
+        ),
+        Confirm::ClipboardWrite { .. } => (
+            "clipboard-write-confirm",
+            "Replace your clipboard?".to_owned(),
+            "A program wants to write to it.".to_owned(),
+            bar_button(theme, "clipboard-write-confirm-yes", "Allow"),
+        ),
+        Confirm::ClipboardRead { .. } => (
+            "clipboard-read-confirm",
+            "Share your clipboard?".to_owned(),
+            "A program wants to read it.".to_owned(),
+            bar_button(theme, "clipboard-read-confirm-yes", "Allow"),
+        ),
+        Confirm::Close { program, .. } => {
+            let name = (state.workspace.focused_tab()).map_or("this", |(_, tab)| tab.label());
+            (
+                "close-confirm",
+                format!("Close {name}?"),
+                running(program.as_deref()),
+                danger_button(theme, "close-confirm-yes", "Close"),
+            )
+        }
+        Confirm::Quit => (
+            "quit-confirm",
+            "Quit Benches?".to_owned(),
+            running(None),
+            danger_button(theme, "quit-confirm-yes", "Quit"),
+        ),
+        Confirm::CloseProject { root } => {
+            let name = state
+                .workspace
+                .project_index(root)
+                .and_then(|index| state.workspace.projects.get(index))
+                .map_or("this project", |project| &project.name);
+            (
+                "close-confirm",
+                format!("Close {name}?"),
+                running(None),
+                danger_button(theme, "close-confirm-yes", "Close"),
+            )
+        }
+    };
+    let answer = |button: El, hint: String, confirmed: bool| {
+        button
+            .child(keycap(theme, hint))
+            .on_press_tx(move |state: &mut State, tx: &mut Tx| {
+                resolve_confirm(state, index, confirmed, tx);
+            })
+    };
+    let cancel = bar_button(theme, format!("{key}-no"), "Cancel");
+    let card = col()
+        .key(key)
+        .max_w(CONFIRM_MAX_WIDTH)
+        .gap(4.0)
+        .padding(14.0)
+        .radius(10.0)
+        .fill(theme.card)
+        .border(1.0, theme.card_border)
+        .shadow(12.0, 40.0, theme.shadow)
+        // Keeps clicks between the buttons from reaching the terminal.
+        .on_press(|_: &mut State| {})
+        .child(
+            text(title)
+                .font(tok::type_::TITLE)
+                .color(theme.text)
+                .truncate(),
+        )
+        .child(text(detail).color(theme.text_secondary))
+        .child(
+            row()
+                .pt(8.0)
+                .gap(8.0)
+                .justify_end()
+                .child(answer(cancel, "esc".to_owned(), false))
+                .child(answer(action, chord_hint("enter"), true)),
+        );
+    Some(
+        col()
+            .key("confirm-layer")
+            .pin(Some(12.0), Some(12.0), Some(12.0), None)
+            .items_center()
+            .child(card),
+    )
+}
+
 fn bar_button(theme: &tok::Theme, key: impl Into<String>, label: &'static str) -> El {
-    el().key(key.into())
+    filled_button(theme, key, label, theme.bg, theme.text)
+}
+
+/// A button that ends a program.
+fn danger_button(theme: &tok::Theme, key: impl Into<String>, label: &'static str) -> El {
+    filled_button(theme, key, label, danger().alpha(0.15), danger())
+}
+
+fn filled_button(
+    theme: &tok::Theme,
+    key: impl Into<String>,
+    label: &'static str,
+    fill: Color,
+    color: Color,
+) -> El {
+    reactive(theme, row())
+        .key(key.into())
         .role("button")
         .label(label)
+        .items_center()
+        .gap(6.0)
         .px(10.0)
         .py(4.0)
         .radius(6.0)
-        .fill(theme.bg)
-        .child(text(label).color(theme.text))
+        .fill(fill)
+        .child(text(label).color(color))
 }
 
 /// A notice along the top of the window. Only its buttons answer it, so nothing typed can.
@@ -599,62 +721,6 @@ fn focus_overlays(state: &State, theme: &tok::Theme) -> Vec<El> {
             );
         }
     }
-    // Enter and Escape answer the newest, drawn last, so it carries the key hint.
-    for (index, confirm) in state.confirms.iter().enumerate() {
-        let (key, message, action) = match confirm {
-            Confirm::Paste { .. } => (
-                "paste-confirm",
-                "This paste could run commands".to_owned(),
-                "Paste",
-            ),
-            Confirm::ClipboardWrite { .. } => (
-                "clipboard-write-confirm",
-                "Replace your clipboard?".to_owned(),
-                "Allow",
-            ),
-            Confirm::ClipboardRead { .. } => (
-                "clipboard-read-confirm",
-                "Share your clipboard?".to_owned(),
-                "Allow",
-            ),
-            Confirm::Close { .. } => (
-                "close-confirm",
-                "A program is still running here".to_owned(),
-                "Close",
-            ),
-            Confirm::Quit => (
-                "quit-confirm",
-                "A program is still running".to_owned(),
-                "Quit",
-            ),
-            Confirm::CloseProject { root } => {
-                let name = state
-                    .workspace
-                    .project_index(root)
-                    .and_then(|index| state.workspace.projects.get(index))
-                    .map_or("here", |project| &project.name);
-                (
-                    "close-confirm",
-                    format!("A program is still running in {name}"),
-                    "Close",
-                )
-            }
-        };
-        let message = if index + 1 == state.confirms.len() {
-            format!("{message} · Enter / Esc")
-        } else {
-            message
-        };
-        let y = 12.0 + index as f32 * CONFIRM_BAR_PITCH;
-        overlays.push(confirm_bar(
-            theme,
-            key,
-            message,
-            action,
-            y,
-            move |state, tx, confirmed| resolve_confirm(state, index, confirmed, tx),
-        ));
-    }
     overlays.extend(find::view(state, theme));
     if let Some((_, tab)) = state.workspace.focused_tab()
         && tab.status != Status::Running
@@ -673,6 +739,7 @@ fn focus_overlays(state: &State, theme: &tok::Theme) -> Vec<El> {
                 ),
         );
     }
+    overlays.extend(confirm_card(state, theme));
     overlays
 }
 
@@ -730,10 +797,13 @@ fn drawer(
     let open = project.drawer_tab().is_some();
     let header = project.tray.get(project.drawer).map(|tab| {
         let index = project.drawer;
-        let action = |key: &str, label: &str, picked: &'static str| {
-            pill(theme, key.to_owned(), label, false, None).on_press(move |state: &mut State| {
-                tray_action(state, index, Some(picked));
-            })
+        let action = |button: El, picked: &'static str| {
+            button.on_press(move |state: &mut State| tray_action(state, index, Some(picked)))
+        };
+        let stop = if tab.status == Status::Running {
+            danger_button
+        } else {
+            bar_button
         };
         row()
             .w_full()
@@ -745,10 +815,13 @@ fn drawer(
             .child(text(tab.label().to_owned()).color(theme.text).truncate())
             .child(text(status_text(&tab.status).to_owned()).color(theme.text_secondary))
             .child(el().grow(1.0))
-            .child(action("drawer-restart", "Restart", "restart"))
-            .child(action("drawer-stop", "Stop", "stop"))
+            .child(action(
+                bar_button(theme, "drawer-restart", "Restart"),
+                "restart",
+            ))
+            .child(action(stop(theme, "drawer-stop", "Stop"), "stop"))
             .child(
-                pill(theme, "drawer-close".to_owned(), "Close", false, None)
+                bar_button(theme, "drawer-close", "Close")
                     .on_press(move |state: &mut State| state.workspace.toggle_drawer(index)),
             )
     });
@@ -823,7 +896,7 @@ fn overlay_layer(state: &State, theme: &tok::Theme, overlays: Vec<El>) -> El {
 }
 
 pub(crate) fn view(state: &State, cx: &mut Cx<State>) -> El {
-    let theme = tok::theme(true);
+    let theme = chrome_theme(state.config.theme.background);
     let accent = cx.accent();
     let mut overlays = Vec::new();
     if state.workspace.projects.is_empty() {
@@ -910,7 +983,7 @@ pub(crate) fn view(state: &State, cx: &mut Cx<State>) -> El {
         .children(tray_bar)
         .children(drawer)
         .children(overlay);
-    let palette = palette::view(state, &theme);
+    let palette = palette::view(state, &theme, accent);
     // Each surface fills itself, so a translucent root would stack its alpha under theirs.
     let root = row().w_full().h_full().fill(if opacity < 1.0 {
         Color::TRANSPARENT
@@ -952,6 +1025,28 @@ pub(crate) fn window_title(workspace: &Workspace) -> String {
 mod tests {
     use super::*;
     use crate::test_support::workspace_state;
+
+    fn gray(value: u8) -> tok::Theme {
+        chrome_theme(Rgb {
+            r: value,
+            g: value,
+            b: value,
+        })
+    }
+
+    #[test]
+    fn the_chrome_is_light_around_a_light_terminal() {
+        let lightness = |color: Color| color.to_oklab()[0];
+        assert!(lightness(gray(0x10).text) > 0.9);
+        assert!(lightness(gray(0xfa).text) < 0.3);
+    }
+
+    #[test]
+    fn the_sidebar_stands_out_from_a_black_terminal() {
+        let theme = gray(0);
+        assert_eq!(theme.bg, Color::BLACK);
+        assert!(theme.card.to_oklab()[0] > 0.19);
+    }
 
     #[test]
     fn the_window_title_names_the_active_project() {

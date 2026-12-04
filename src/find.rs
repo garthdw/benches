@@ -6,6 +6,7 @@ use rune::{El, Key, KeyEvent, TextEdit, Tx, row, text, text_input};
 use crate::app::State;
 use crate::keymap::field_shortcut;
 use crate::session::Session;
+use crate::view::pill;
 
 const FIND_WIDTH: f32 = 180.0;
 
@@ -68,15 +69,17 @@ pub(crate) fn poll_find(state: &mut State, active: Option<u64>) -> bool {
     send_query(state)
 }
 
+fn step(state: &mut State, older: bool) {
+    send_query(state);
+    if let Some(session) = state.find_session() {
+        session.search_step(older);
+    }
+}
+
 fn find_key(state: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     match event.key {
         Key::Escape => close_find(state),
-        Key::Enter => {
-            send_query(state);
-            if let Some(session) = state.find_session() {
-                session.search_step(!event.mods.shift);
-            }
-        }
+        Key::Enter => step(state, !event.mods.shift),
         _ if field_shortcut(state, event, tx) => {}
         _ => {
             // A poll after the edit lands sends the query.
@@ -97,6 +100,13 @@ pub(crate) fn view(state: &State, theme: &tok::Theme) -> Option<El> {
             found.total
         ),
         None => String::new(),
+    };
+    let button = |key: &str, label: &str, glyph: &str| {
+        pill(theme, key.to_owned(), glyph, false, None)
+            .label(label)
+            .px(6.0)
+            .py(2.0)
+            .preserve_focus_on_press(true)
     };
     Some(
         row()
@@ -119,7 +129,19 @@ pub(crate) fn view(state: &State, theme: &tok::Theme) -> Option<El> {
                     .on_edit(|state: &mut State| &mut state.find.edit)
                     .on_input_key(find_key),
             )
-            .child(text(count).key("find-count").color(theme.text_secondary)),
+            .child(text(count).key("find-count").color(theme.text_secondary))
+            .child(
+                row()
+                    .child(
+                        button("find-older", "Older match", "↑")
+                            .on_press(|state: &mut State| step(state, true)),
+                    )
+                    .child(
+                        button("find-newer", "Newer match", "↓")
+                            .on_press(|state: &mut State| step(state, false)),
+                    )
+                    .child(button("find-close", "Close find", "×").on_press(close_find)),
+            ),
     )
 }
 
@@ -138,6 +160,19 @@ mod tests {
         press(&mut runtime, Key::Escape, Mods::default());
         runtime.frame(3.0 / 60.0);
         assert!(runtime.find("find").is_none());
+        assert!(!runtime.state.find.open);
+    }
+
+    #[test]
+    fn the_find_buttons_keep_the_field_focused_until_closed() {
+        let mut runtime = workspace_runtime();
+        press_command(&mut runtime, Command::Find);
+        runtime.frame(2.0 / 60.0);
+        click(&mut runtime, "find-older");
+        click(&mut runtime, "find-newer");
+        press(&mut runtime, Key::Text("ab".into()), Mods::default());
+        assert_eq!(runtime.state.find.edit.text, "ab");
+        click(&mut runtime, "find-close");
         assert!(!runtime.state.find.open);
     }
 

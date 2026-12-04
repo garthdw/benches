@@ -688,6 +688,16 @@ esac"#;
     }
 
     #[test]
+    fn a_row_repeating_the_query_highlights_nothing() {
+        let query = "wt moon-phase";
+        let call = worktrunk_call(query, &one_project()).unwrap();
+        let label = call.label.clone();
+        assert!(Action::Plugin(call).matched(&label, query).is_empty());
+        let zoom = Action::Command(Command::ZoomIn);
+        assert_eq!(zoom.matched("Zoom in", "zoom"), [0, 1, 2, 3]);
+    }
+
+    #[test]
     fn wt_and_a_branch_offers_creating_that_worktree_first() {
         let workspace = one_project();
         let call = worktrunk_call("wt feature-x", &workspace).unwrap();

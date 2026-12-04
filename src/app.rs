@@ -13,8 +13,7 @@ use crate::find::{Find, open_find, poll_find};
 use crate::input::caret_rect;
 use crate::keymap::{COPY, Command, PASTE, pressed, shortcut};
 use crate::palette::{
-    Action, Palette, open_palette, poll_busy, poll_history, poll_jump, poll_page, poll_selection,
-    run_action,
+    Palette, open_palette, poll_busy, poll_history, poll_jump, poll_page, poll_selection,
 };
 use crate::plugins::poll_plugins;
 use crate::render::TerminalSource;
@@ -416,8 +415,11 @@ pub(crate) enum Confirm {
         session: u64,
         location: ClipboardLocation,
     },
-    /// The session whose close waits.
-    Close { session: u64 },
+    /// The session whose close waits, and the program it would end, where known.
+    Close {
+        session: u64,
+        program: Option<String>,
+    },
     /// A project's close, held whichever tab or project is focused until it is answered.
     CloseProject { root: PathBuf },
     /// Quitting the app, which ends every window's programs.
@@ -430,7 +432,7 @@ impl Confirm {
             Self::Paste { session, .. }
             | Self::ClipboardWrite { session, .. }
             | Self::ClipboardRead { session, .. }
-            | Self::Close { session } => Some(*session),
+            | Self::Close { session, .. } => Some(*session),
             Self::CloseProject { .. } | Self::Quit => None,
         }
     }
@@ -452,7 +454,8 @@ fn request_close(state: &mut State) {
     };
     if tab.runs_program() {
         let session = tab.session.id();
-        push_confirm(&mut state.confirms, Confirm::Close { session });
+        let program = tab.session.program_name();
+        push_confirm(&mut state.confirms, Confirm::Close { session, program });
     } else {
         close_focused(state);
     }
@@ -620,15 +623,6 @@ fn pick_folder(tx: &mut Tx, directory: Option<PathBuf>, replace_active: bool) {
         Ok(None) => {}
         Err(error) => eprintln!("benches: open folder: {error}"),
     });
-}
-
-pub(crate) fn pick_new_tab(state: &mut State, picked: Option<&str>, tx: &mut Tx) {
-    match picked {
-        Some("shell") => run_action(state, &Action::Command(Command::NewShell), tx),
-        Some("git") => run_action(state, &Action::Command(Command::ToggleGit), tx),
-        Some("palette" | "tray") => open_palette(state, tx),
-        _ => {}
-    }
 }
 
 pub(crate) fn run_command(state: &mut State, command: Command, tx: &mut Tx) {
@@ -1497,6 +1491,16 @@ mod tests {
     }
 
     #[test]
+    fn the_plus_button_opens_a_shell_tab() {
+        let mut runtime = workspace_runtime();
+        click(&mut runtime, "new-tab");
+        assert_eq!(
+            tab_titles(&runtime),
+            ["claude", "shell", "lazygit", "shell"]
+        );
+    }
+
+    #[test]
     fn command_w_on_a_running_command_asks_and_escape_keeps_it() {
         let mut runtime = command_tab_runtime();
         press_command(&mut runtime, Command::CloseTab);
@@ -1541,6 +1545,21 @@ mod tests {
         ));
         press(&mut runtime, Key::Escape, Mods::default());
         assert_eq!(tab_titles(&runtime), ["claude", "shell", "lazygit"]);
+    }
+
+    #[test]
+    fn only_the_newest_confirmation_shows() {
+        let mut runtime = command_tab_runtime();
+        press_command(&mut runtime, Command::CloseTab);
+        reject_paste(&mut runtime);
+        runtime.invalidate();
+        settle(&mut runtime);
+        assert!(runtime.find("paste-confirm").is_some());
+        assert!(runtime.find("close-confirm").is_none());
+        click(&mut runtime, "paste-confirm-no");
+        settle(&mut runtime);
+        assert!(runtime.find("paste-confirm").is_none());
+        assert!(runtime.find("close-confirm").is_some());
     }
 
     #[test]

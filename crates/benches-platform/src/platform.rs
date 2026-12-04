@@ -54,6 +54,11 @@ pub fn foreground_process_group(pid: i32) -> Option<i32> {
     os::foreground_process_group(pid)
 }
 
+/// The name of a process's program, which the system may shorten.
+pub fn process_name(pid: i32) -> Option<String> {
+    os::process_name(pid)
+}
+
 /// Both ends of a pseudo-terminal: the primary end the terminal reads and writes, and the
 /// replica end the shell gets as its controlling terminal.
 #[derive(Debug)]
