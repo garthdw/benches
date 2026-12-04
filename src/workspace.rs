@@ -246,6 +246,10 @@ impl Workspace {
             .chain(self.overlay_sessions())
     }
 
+    pub fn session_by_id(&self, id: u64) -> Option<&Session> {
+        self.sessions().find(|session| session.id() == id)
+    }
+
     pub fn tab_sessions(&self) -> impl Iterator<Item = &Session> {
         self.projects
             .iter()

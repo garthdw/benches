@@ -523,11 +523,7 @@ fn answer_clipboard_read(
     location: ClipboardLocation,
     text: Option<String>,
 ) {
-    if let Some(session) = state
-        .workspace
-        .sessions()
-        .find(|other| other.id() == session)
-    {
+    if let Some(session) = state.workspace.session_by_id(session) {
         session.clipboard_reply(location, text);
     }
 }
