@@ -23,7 +23,8 @@ use nix::unistd::Pid;
 use crate::config::TerminalSettings;
 use crate::effects::{SessionEffects, osc52_reply};
 use crate::grid::{
-    FRAME, Grid, GridBuilder, Presentation, ScrollbarFade, Surface, apply_theme, new_terminal,
+    ECHO_WAIT, FRAME, Grid, GridBuilder, Presentation, ScrollbarFade, Surface, apply_theme,
+    new_terminal,
 };
 use crate::link::reported_directory;
 use crate::protocol::{Event, Msg, Visibility};
@@ -203,6 +204,7 @@ impl Actor {
             .unwrap_or_default();
         let mut title_changed = false;
         let mut progress_due: Option<Instant> = None;
+        let mut echo_due: Option<Instant> = None;
         let mut notified = false;
 
         let mut input = TerminalInput::new()?;
@@ -233,6 +235,7 @@ impl Actor {
                 animation_due.filter(|_| visibility == Visibility::Shown),
                 titles.due(visibility).filter(|_| title_changed),
                 progress_due,
+                echo_due,
                 (visibility == Visibility::Shown).then_some(next_password_check),
             ]
             .into_iter()
@@ -307,7 +310,8 @@ impl Actor {
                         {
                             self.input.send(encoded).log_err("queue key input");
                             publisher.borrow_mut().restart_blink(Instant::now());
-                            dirty = true;
+                            // Publishing before the echo would make the echo wait for the next frame.
+                            echo_due = Some(Instant::now() + ECHO_WAIT);
                         }
                     }
                     Ok(Msg::Pointer(pointer)) => {
@@ -445,6 +449,10 @@ impl Actor {
                 },
                 default(wait) => {}
             }
+            if echo_due.is_some_and(|due| Instant::now() >= due) {
+                echo_due = None;
+                dirty = true;
+            }
             if progress_due.is_some_and(|due| Instant::now() >= due) {
                 progress_due = None;
                 self.emit(Event::Progress(None));
@@ -535,6 +543,7 @@ impl Actor {
                 }
                 // A failed publish stays dirty so the next frame retries, rather than ending the tab.
                 dirty = !publisher.publish_logged(&terminal);
+                echo_due = None;
             }
         }
     }

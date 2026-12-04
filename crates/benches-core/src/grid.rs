@@ -16,6 +16,8 @@ use crate::config::Theme;
 use crate::images::{ImageReader, Placement};
 
 pub const FRAME: Duration = Duration::from_millis(8);
+/// How long a key waits for its echo, so that both show in one frame.
+pub const ECHO_WAIT: Duration = Duration::from_millis(2);
 
 const SCROLLBAR_HOLD: Duration = Duration::from_secs(1);
 const SCROLLBAR_FADE: Duration = Duration::from_millis(200);
