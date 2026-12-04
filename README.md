@@ -8,6 +8,8 @@ Benches is built on [Rune](https://github.com/anomalyco/rune) for the UI and
 [libghostty-vt](https://github.com/ghostty-org/ghostty) for terminal emulation, and reads your
 Ghostty config for its font and theme.
 
+![Projects in the sidebar, with a shell above a dev server in the drawer](docs/images/projects.png)
+
 ## Features
 
 - Projects in a sidebar, each with tabs and a drawer (`⌘J`) for a side process such as a dev server.
@@ -23,6 +25,14 @@ Ghostty config for its font and theme.
 - On macOS, secure keyboard entry turns on by itself while a program reads a password.
 - Tear a project off into its own window and merge it back.
 - Kitty graphics, OSC 52 clipboard, hyperlinks, and Nerd Font icons sized like Ghostty sizes them.
+
+| | |
+| --- | --- |
+| ![The command centre listing commands](docs/images/command-palette.png)<br>Command centre (`⌘P`) | ![Opening a folder found by the jump command](docs/images/jump.png)<br>Jump to a folder with `zoxide` |
+| ![A project's worktrees](docs/images/worktrees.png)<br>Open a worktree (`wts`) | ![Creating a worktree](docs/images/worktree-create.png)<br>Create a worktree (`wt <branch>`) |
+| ![lazygit over the terminal](docs/images/git.png)<br>Git overlay (`⌘G`) | ![Matches highlighted in scrollback](docs/images/find.png)<br>Find in scrollback (`⌘F`) |
+
+![A project torn off into its own window](docs/images/windows.png)
 
 ## Install
 
