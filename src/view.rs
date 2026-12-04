@@ -702,10 +702,11 @@ fn restart_notice(state: &State, theme: &tok::Theme) -> Option<El> {
 /// The caret, composition and confirmations belong to whichever terminal takes keys.
 fn focus_overlays(state: &State, theme: &tok::Theme) -> Vec<El> {
     let mut overlays = Vec::new();
-    if let Some([x, y, width, height]) = state.caret {
+    if let Some([width, height]) = state.caret_size {
         overlays.push(
             el().key("caret")
-                .absolute(x, y)
+                .absolute(0.0, 0.0)
+                .live_offset(&state.caret)
                 .size(width, height)
                 .ime_cursor()
                 // Lets Wayland virtual keyboards drop accent popups that would block key repeat.
@@ -715,7 +716,8 @@ fn focus_overlays(state: &State, theme: &tok::Theme) -> Vec<El> {
         if !state.preedit.is_empty() {
             overlays.push(
                 el().key("preedit")
-                    .absolute(x, y)
+                    .absolute(0.0, 0.0)
+                    .live_offset(&state.caret)
                     .fill(theme.bg)
                     .child(text(state.preedit.clone()).color(theme.text)),
             );

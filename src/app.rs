@@ -86,7 +86,9 @@ pub(crate) struct State {
     pub(crate) hovered_project: Option<usize>,
     pub(crate) dragged: Option<Dragged>,
     pub(crate) preedit: String,
-    pub(crate) caret: Option<[f32; 4]>,
+    /// Where the caret is, kept out of the view so that a moving cursor doesn't rebuild it.
+    pub(crate) caret: Live<[f32; 2]>,
+    pub(crate) caret_size: Option<[f32; 2]>,
     pub(crate) palette: Palette,
     pub(crate) find: Find,
     pub(crate) sidebar_hidden: bool,
@@ -126,7 +128,8 @@ impl Default for State {
             hovered_project: Default::default(),
             dragged: Default::default(),
             preedit: Default::default(),
-            caret: Default::default(),
+            caret: Live::new([0.0; 2]),
+            caret_size: Default::default(),
             palette: Default::default(),
             find: Default::default(),
             sidebar_hidden: Default::default(),
@@ -802,11 +805,10 @@ pub(crate) fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     }
     // Kept while programs hide the cursor, as dropping the caret cancels a composition.
     let grid = state.session().map_or_else(Arc::default, Session::grid);
-    if let Some(caret) = caret_rect(&grid)
-        && state.caret != Some(caret)
-    {
-        state.caret = Some(caret);
-        changed = true;
+    if let Some([x, y, width, height]) = caret_rect(&grid) {
+        state.caret.set([x, y]);
+        let size = [width, height];
+        changed |= state.caret_size.replace(size) != Some(size);
     }
     let drawn = |session: Option<&Session>| {
         session.map_or((0, false), |session| {
@@ -843,8 +845,8 @@ pub(crate) fn on_window_focus(state: &mut State, focused: bool, _: &mut Tx) {
     state.sync_secure_input();
 }
 
-pub(crate) fn modifiers_changed(state: &mut State, mods: Mods) {
-    state.command_held = mods.cmd;
+/// Whether the view needs rebuilding.
+pub(crate) fn modifiers_changed(state: &mut State, mods: Mods) -> bool {
     let shown = state
         .workspace
         .sessions()
@@ -852,6 +854,7 @@ pub(crate) fn modifiers_changed(state: &mut State, mods: Mods) {
     for session in shown {
         session.modifiers(crate::input::vt_mods(mods));
     }
+    std::mem::replace(&mut state.command_held, mods.cmd) != mods.cmd
 }
 
 pub(crate) fn on_key(state: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
@@ -901,6 +904,7 @@ pub(crate) fn on_key(state: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
             key.mods |= crate::input::lock_mods(tx.key_modifier_state());
             session.key(key);
             tx.hold_frame(ECHO_WAIT);
+            tx.live_only();
             true
         }
         _ => false,
@@ -999,7 +1003,11 @@ pub(crate) fn window_app(
         // A panic would end every shell. Debug builds still crash, so that tests and snapshots fail.
         .recover_panics(!cfg!(debug_assertions))
         .on_ime(on_ime)
-        .on_modifiers(|state, mods, _| modifiers_changed(state, mods))
+        .on_modifiers(|state, mods, tx| {
+            if !modifiers_changed(state, mods) {
+                tx.live_only();
+            }
+        })
         .menu_item(reload_menu_item())
         .on_quit_request_with_reason(on_quit_request)
         .on_quit(on_quit)
@@ -1087,6 +1095,49 @@ mod tests {
         runtime.frame(3.0 / 60.0);
         assert!(runtime.stats.commits > commits);
         assert!(runtime.find("terminal-scrollbar").is_some());
+    }
+
+    #[test]
+    fn typing_and_a_moving_cursor_keep_the_view() {
+        let metrics = Metrics {
+            cell_width: 10,
+            cell_height: 20,
+            scale: 2.0,
+            ..Metrics::default()
+        };
+        let prompt = Grid {
+            metrics,
+            ..output(b"$ ", 1)
+        };
+        let mut state = State::default();
+        show_tab(&mut state, Tab::new("shell", Session::fixture(prompt)));
+        let mut runtime = runtime_with(state);
+        runtime.check_live_only(false);
+        runtime.frame(1.0 / 60.0);
+        let (commits, caret) = (runtime.stats.commits, runtime.find("caret").unwrap());
+        press(&mut runtime, Key::Text("l".into()), Mods::default());
+        assert_eq!(runtime.stats.commits, commits);
+        let session = runtime.state.workspace.active_session().unwrap();
+        session.publish_fixture(Grid {
+            metrics,
+            ..output(b"$ l", 2)
+        });
+        runtime.frame(3.0 / 60.0);
+        assert_eq!(runtime.stats.commits, commits);
+        assert_eq!(runtime.find("caret").unwrap(), (caret.0 + 5.0, caret.1));
+    }
+
+    #[test]
+    fn only_command_changes_the_view_when_modifiers_do() {
+        let mut state = State::default();
+        let shift = Mods {
+            shift: true,
+            ..Mods::default()
+        };
+        assert!(!modifiers_changed(&mut state, shift));
+        assert!(modifiers_changed(&mut state, command()));
+        assert!(!modifiers_changed(&mut state, command()));
+        assert!(modifiers_changed(&mut state, Mods::default()));
     }
 
     #[test]
@@ -2329,7 +2380,9 @@ mod tests {
         let paths = || config::Paths::under(directory.path());
         let mut runtime = workspace_runtime();
         runtime.state.paths = Some(paths());
-        runtime.state.full_disk_access = Some(Link::Url("x-apple.systempreferences:".to_owned()));
+        runtime.update(|state, _| {
+            state.full_disk_access = Some(Link::Url("x-apple.systempreferences:".to_owned()));
+        });
         runtime.frame(1.0 / 60.0);
         press(&mut runtime, Key::Enter, Mods::default());
         press(&mut runtime, Key::Escape, Mods::default());

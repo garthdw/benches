@@ -1240,11 +1240,11 @@ mod tests {
     fn holding_command_alone_swaps_the_run_row_for_the_tray() {
         let mut runtime = palette_runtime();
         press(&mut runtime, Key::Text("x".into()), Mods::default());
-        runtime.update(|state, _| crate::app::modifiers_changed(state, command()));
+        runtime.update_if(|state, _| crate::app::modifiers_changed(state, command()));
         runtime.frame(3.0 / 60.0);
         assert!(runtime.state.command_held);
         assert!(runtime.find("palette-alternative").is_none());
-        runtime.update(|state, _| crate::app::modifiers_changed(state, Mods::default()));
+        runtime.update_if(|state, _| crate::app::modifiers_changed(state, Mods::default()));
         runtime.frame(4.0 / 60.0);
         assert!(!runtime.state.command_held);
         assert!(runtime.find("palette-alternative").is_some());
