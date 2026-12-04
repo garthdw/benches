@@ -483,7 +483,7 @@ fn tab_strip(state: &State, cx: &Cx<State>, theme: &tok::Theme, accent: Color) -
 
 pub(crate) fn keycap(theme: &tok::Theme, hint: impl Into<String>) -> El {
     el().px(5.0)
-        .py(1.0)
+        .py(0.5)
         .radius(4.0)
         .fill(theme.control_track)
         .child(
@@ -978,7 +978,7 @@ pub(crate) fn view(state: &State, cx: &mut Cx<State>) -> El {
         .children(tray_bar)
         .children(drawer)
         .children(overlay);
-    let palette = palette::view(state, &theme);
+    let palette = palette::view(state, &theme, accent);
     // Each surface fills itself, so a translucent root would stack its alpha under theirs.
     let root = row().w_full().h_full().fill(if opacity < 1.0 {
         Color::TRANSPARENT
