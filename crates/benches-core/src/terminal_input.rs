@@ -414,6 +414,13 @@ impl TerminalInput {
         Ok(Self::link_at(terminal, surface, position)?.map(|(_, uri)| uri))
     }
 
+    /// Whether this is a middle click that the program doesn't take.
+    pub(crate) fn pastes_primary(terminal: &Terminal<'_>, input: PointerInput) -> Result<bool> {
+        Ok(input.phase == PointerPhase::Press
+            && input.button == Some(mouse::Button::Middle)
+            && !reports_presses(terminal, input.mods)?)
+    }
+
     /// An OSC 8 hyperlink, or else a URL in the text, which may wrap across rows, with the
     /// viewport cells it covers, `start..end` counted row by row.
     fn link_at(
@@ -678,6 +685,32 @@ mod tests {
             mods: LINK_MODS,
             ..pointer_at(PointerPhase::Press, column, row)
         }
+    }
+
+    #[test]
+    fn a_middle_click_pastes_unless_the_program_takes_it() {
+        let mut terminal = new_terminal(20, 5).unwrap();
+        let middle = |phase, mods| PointerInput {
+            button: Some(mouse::Button::Middle),
+            mods,
+            ..pointer_at(phase, 1, 1)
+        };
+        let press = middle(PointerPhase::Press, key::Mods::empty());
+        let pastes = |terminal: &Terminal<'_>, input| {
+            TerminalInput::pastes_primary(terminal, input).unwrap()
+        };
+        assert!(pastes(&terminal, press));
+        assert!(!pastes(
+            &terminal,
+            middle(PointerPhase::Release, key::Mods::empty())
+        ));
+        assert!(!pastes(&terminal, pointer_at(PointerPhase::Press, 1, 1)));
+        terminal.vt_write(b"\x1b[?1000h");
+        assert!(!pastes(&terminal, press));
+        assert!(pastes(
+            &terminal,
+            middle(PointerPhase::Press, key::Mods::SHIFT)
+        ));
     }
 
     #[test]

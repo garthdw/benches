@@ -28,7 +28,7 @@ use crate::grid::{
 use crate::link::reported_directory;
 use crate::protocol::{Event, Msg, Visibility};
 use crate::search::Searcher;
-use crate::terminal_input::{TerminalInput, open_link, selection_text};
+use crate::terminal_input::{PointerPhase, TerminalInput, open_link, selection_text};
 use crate::{LogErr, Waker};
 
 /// How long the size must hold before the program sees it, as each SIGWINCH makes inline TUIs reprint.
@@ -311,6 +311,7 @@ impl Actor {
                         }
                     }
                     Ok(Msg::Pointer(pointer)) => {
+                        let selected = input.selecting && pointer.phase == PointerPhase::Release;
                         if let Some(Some(url)) =
                             input.link_under(&terminal, pointer).log_err("find link")
                         {
@@ -319,6 +320,16 @@ impl Actor {
                             && !bytes.is_empty()
                         {
                             self.input.send(bytes).log_err("queue mouse report");
+                        }
+                        if selected
+                            && cfg!(target_os = "linux")
+                            && let Some(Some(text)) = selection_text(&terminal).log_err("read selection")
+                            && !text.is_empty()
+                        {
+                            self.emit(Event::Selected(text));
+                        }
+                        if TerminalInput::pastes_primary(&terminal, pointer).log_err("handle middle click") == Some(true) {
+                            self.emit(Event::PastePrimary);
                         }
                         mods = pointer.mods;
                         self.update_hover(&mut input, &terminal, mods, publisher.borrow().visible());

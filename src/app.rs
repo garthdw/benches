@@ -713,6 +713,17 @@ pub(crate) fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
         while let Some(event) = tab.session.next_event() {
             match event {
                 Event::Copied(text) => tx.copy(text),
+                Event::Selected(text) => tx.offer_primary_selection(move |_: &State| text.clone()),
+                Event::PastePrimary => {
+                    let session = tab.session.id();
+                    tx.read_primary_selection(move |state: &mut State, text, _| {
+                        if let Some(text) = text
+                            && let Some(session) = state.workspace.session_by_id(session)
+                        {
+                            session.paste(text, false);
+                        }
+                    });
+                }
                 Event::PasteRejected(text) if Some(tab.session.id()) == active => {
                     let session = tab.session.id();
                     push_confirm(&mut state.confirms, Confirm::Paste { session, text });
@@ -1035,7 +1046,7 @@ mod tests {
     use benches_core::grid::Metrics;
     use benches_core::protocol::{Progress, ProgressKind};
     use benches_core::terminal_input::Hover;
-    use rune::{Cursor, KeyModifierState, Runtime};
+    use rune::{Cursor, KeyModifierState, PointerButton, Runtime};
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::time::Duration;
 
@@ -1265,6 +1276,34 @@ mod tests {
         );
         press(&mut runtime, Key::Up, Mods::default());
         wait_for(&runtime, "^[[1;193A");
+    }
+
+    #[test]
+    fn a_middle_click_pastes_the_primary_selection() {
+        let mut state = State::default();
+        state
+            .workspace
+            .add_project(Project::new("/tmp".into(), vec![]));
+        open_tab(&mut state, "shell", Some("cat"), None);
+        let mut runtime = runtime_with(state);
+        let clipboard = rune::clipboard::memory();
+        clipboard.set_primary_text("picked");
+        runtime.use_clipboard(&clipboard);
+        let (x, y) = runtime.find("terminal").unwrap();
+        runtime.button_down(x, y, PointerButton::Middle);
+        runtime.button_up(x, y, PointerButton::Middle);
+        wait_until(
+            Duration::from_secs(5),
+            || "the selection never reached the program".to_owned(),
+            || {
+                runtime.frame(1.0 / 60.0);
+                let lines = runtime.state.session()?.grid().lines();
+                lines
+                    .iter()
+                    .any(|line| line.trim_end() == "picked")
+                    .then_some(())
+            },
+        );
     }
 
     #[test]

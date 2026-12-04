@@ -836,6 +836,27 @@ mod tests {
         session
     }
 
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn selected_text_is_offered_once_the_pointer_lets_go() {
+        let session = spawn_shell();
+        session.resize(TEST_SURFACE);
+        type_line(&session, "clear; echo picked; cat");
+        wait_for_line(&session, "picked");
+        session.pointer(pointer_at(PointerPhase::Press, 0, 0));
+        session.pointer(pointer_at(PointerPhase::Drag, 5, 0));
+        session.pointer(pointer_at(PointerPhase::Release, 5, 0));
+        let selected = wait_until(
+            Duration::from_secs(5),
+            || "nothing was selected".to_owned(),
+            || match session.next_event() {
+                Some(Event::Selected(text)) => Some(text),
+                _ => None,
+            },
+        );
+        assert_eq!(selected, "picke");
+    }
+
     #[test]
     fn mouse_tracking_output_changes_the_hover_under_a_still_pointer() {
         let session = spawn_shell();
