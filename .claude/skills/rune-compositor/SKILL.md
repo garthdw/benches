@@ -5,7 +5,7 @@ description: Rune's custom GPU drawing contract as used by Benches - Compositor,
 
 # Rune compositor and effect slots
 
-Verified against Rune rev `e3e98b7` (wgpu `~30.0.1`; Benches locks wgpu 30.0.2 over Rune's patched wgpu-hal and naga 30.0.1). If the pin has moved, check anything you rely on.
+Verified against Rune rev `52502c2` (wgpu `~30.0.1`; Benches locks wgpu 30.0.2 over Rune's patched wgpu-hal and naga 30.0.1). If the pin has moved, check anything you rely on.
 
 ## Pattern
 
@@ -51,7 +51,7 @@ Register with `App::new(spec).compositor(..)`. It runs in the window and in head
 | Topic | Path |
 |---|---|
 | Trait, `Frame`, `GpuHandle`, `EffectSlot`, worked example in docs | `rune/src/compose.rs` |
-| `EffectSite`, `EffectHook`, `draw_with`, scissor | `rune/src/render.rs` (`draw_with_effects` at line 595, scissor set at 624) |
+| `EffectSite`, `EffectHook`, `draw_with`, scissor | `rune/src/render.rs`; `draw_with_effects` and the scissor in `rune/src/render/draw.rs` |
 | `Renderer::effect_sites` | `rune/src/render/pass.rs` |
 | `prewarm_gpu_with` | `rune/src/render/warmup.rs`, `rune/src/render/prewarm.rs` |
 | `Renderer::prepare`, `prepare_ui`, `prepare_lists` | `rune/src/render/upload.rs` |

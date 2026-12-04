@@ -6,7 +6,8 @@
 - `release_gpu(&mut self)`, default no-op. Called right after Rune drops its device and before it makes a replacement: drop everything made on the old device.
 - `features() -> wgpu::Features`, optional device features. Default empty; keep it so on macOS (see [metal-backend.md](metal-backend.md)).
 - `animating() -> bool`, default false. True keeps the display link running. Leave it false for a terminal: frames come from `poll` and wakes. To redraw once GPU work finishes, wait on a worker with a `GpuHandle` and wake the window, rather than holding this true.
-- `draws_own() -> bool`, default true. False tells the window the last frame drew nothing beyond `Frame::draw_ui`, so a due timer whose frame would build the same instances draws nothing. Leave it true while the terminal slot is drawn. While it's true every window frame draws whole; only false lets Rune's retained partial-damage redraw (macOS, Linux, Windows) redraw just the changed rectangles.
+- `draws_own() -> bool`, default true. False tells the window the last frame drew nothing beyond `Frame::draw_ui`, so a due timer whose frame would build the same instances draws nothing. Leave it true while the terminal slot is drawn. While it's true every window frame draws whole, unless the compositor opts in to `partial_frames`.
+- `partial_frames() -> bool`, default false. True lets a frame redraw only its changed regions, if `render` calls `f.effects_unchanged()` before drawing whenever every slot paints what it did last frame. The draw hook then runs only for slots a changed region reaches, so per-frame bookkeeping in it (such as Benches' image sweep) would misfire. Hooks must keep inside `site.scissor`. Benches leaves it false.
 - `summary(&mut self, &Device) -> Option<String>`, printed after a headless run.
 
 ## Frame
@@ -19,6 +20,7 @@
 - `f.gpu_handle() -> Option<GpuHandle>`: the device and queue for worker threads, `None` for a standalone `Renderer`. See below.
 - `f.effect_slot(mark)`, `f.effect_slots()` (also on `f.rt`, which borrows only `rt`): the frame's `El::effect` slots in painter order, readable before `prepare`, as `compose::EffectSlot { index, instance, mark, data, rect, scale, opacity, bleed, backdrop }`, for sizing offscreen work from the slot before the pass. `f.ui.effect_sites()`, after `prepare`, adds each slot's resolved `format`, `origin`, `size` and `in_layer` (with `backdrop: None`), skipping slots `draw_with` won't visit.
 - `f.instance()`, `f.adapter()`: the wgpu instance and adapter behind the device, `None` for a standalone `Renderer`. `f.restore_device_callbacks()` reinstalls Rune's device-lost and error callbacks after a compositor replaced them.
+- `f.request_redraw()`: one follow-up frame, without holding `animating` true.
 - `f.fade_stops()`: the frame's packed `ScrollFade::stops`, `[0.0, 0.0]` when no scroller uses them. Only `draw_ui` hands them to the renderer; see the scroll-fade rule in `SKILL.md`.
 - `f.write_buffer(buffer, offset, data)`: `queue.write_buffer` via reused staging. Offset and length must be multiples of 4. It needs the `Frame`, so it isn't usable from inside the `draw_with` closure, where Benches uses `queue.write_buffer`.
 - `f.draw_ui()`: the default frame with no slots handled. It sets the fade stops and uploads with the crate-private `prepare_ui`, which on an 8-bit sRGB-blended target rounds flat translucent fills and greyscale glyph ink to bytes before blending, as the CPU boot painter does. `f.ui.prepare` (Benches' path) leaves that off, so Rune's own chrome in a compositor frame can differ by 1 LSB at the CPU-to-GPU hand-over; nothing a compositor can switch.
@@ -35,6 +37,7 @@
 | `format` | Format of this pass; build a pipeline per format |
 | `origin` | Top-left of this pass in window px. Subtract from window coordinates. Non-zero in isolated layers |
 | `size` | Pass target size in device px |
+| `scissor` | `[x, y, w, h]` Rune set for the slot, in this pass's target px |
 | `in_layer` | Drawing into an isolated layer |
 | `srgb_blend` | How to encode colours |
 | `index` | Position in the painter stream |

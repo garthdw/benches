@@ -5,8 +5,8 @@ description: Rune app structure as used by Benches - AppSpec, App hooks, the vie
 
 # Rune app structure
 
-Verified against Rune rev `e3e98b7` (the pin in `Cargo.toml`). If the pin has moved, check anything you rely on.
-Source, when this isn't enough: `~/.cargo/git/checkouts/rune-c9b805e9ed8a3730/e3e98b7/crates/rune`. Use the file map at the end.
+Verified against Rune rev `52502c2` (the pin in `Cargo.toml`). If the pin has moved, check anything you rely on.
+Source, when this isn't enough: `~/.cargo/git/checkouts/rune-c9b805e9ed8a3730/52502c2/crates/rune`. Use the file map at the end.
 
 ## The loop
 

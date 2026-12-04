@@ -1,6 +1,6 @@
 # Headless CLI
 
-Rune intercepts these flags on the app binary and renders with no window. The compositor still runs, on the same native Metal backend as the window; `RUNE_GPU_BACKEND=wgpu` forces wgpu-hal. At `4918969` the `fixture`, `unicode` and `tray` scenes snap byte-identical on both, and all 26 `SCENES` snap byte-identical between `4918969` and `e3e98b7` on macOS. A release build parses these flags only with `--features tooling`; without it every argument goes to the app.
+Rune intercepts these flags on the app binary and renders with no window. The compositor still runs, on the same native Metal backend as the window; `RUNE_GPU_BACKEND=wgpu` forces wgpu-hal. At `4918969` the `fixture`, `unicode` and `tray` scenes snap byte-identical on both, and all 27 `SCENES` snap byte-identical between `e3e98b7` and `52502c2` on macOS. A release build parses these flags only with `--features tooling`; without it every argument goes to the app.
 
 Unlike a test `Runtime::new`, a headless run builds the runtime from the `App`, so `poll`, `on_key`, `setup` and the `App` hooks (`on_focus`, `on_modifiers`, `on_ime`, `on_visibility`, `modifier_keys`) all apply; a script's `{"focus": false}` reaches `on_window_focus`.
 
@@ -13,7 +13,7 @@ cargo run -- --snap "$SCRATCH/out.png" --scene fixture --size 960x640 --scale 2
 | `--snap out.png` | Render offscreen at `--at SECONDS`, or `--at mark:NAME` (`mark:NAME+0.5`) for a script mark's time |
 | `--scene NAME`, `--list-scenes` | Start from an `AppSpec::scenes` entry |
 | `--chrome` | Paint the macOS traffic lights and their 4 pt clearance box onto the frame, and print each element overlapping them (Benches' sidebar and tab strip sit under them) |
-| `--crop KEY\|x,y,w,h` | Crop `--snap` to an element's key or path, or a rect in points |
+| `--crop KEY\|x,y,w,h` | Crop `--snap`, `--video`, `--out` or `--strip` to an element's key or path, or a rect in points |
 | `--size WxH`, `--scale N`, `--theme dark\|light` | Viewport in points, device scale (default 2), appearance |
 | `--script FILE.json` | Replay timestamped input |
 | `--tree out.json` | Element tree with animated values. `rune::tooling::set_tree_hook(f)`, `f: Fn(&mut serde_json::Value)`, edits each tree before it's written, to attach app state |

@@ -5,26 +5,27 @@ description: Rune input behaviour as used by Benches - key routing, physical key
 
 # Rune input
 
-Verified against Rune rev `e3e98b7` and winit 0.30.13 (Rune's vendored copy, which Benches patches in at the same rev; the macOS IME and swipe fixes below live in that patch). If the pin has moved, check anything you rely on.
+Verified against Rune rev `52502c2` and winit 0.30.13 (Rune's vendored copy, which Benches patches in at the same rev; the macOS IME and swipe fixes below live in that patch). If the pin has moved, check anything you rely on.
 
 ## Key routing (first taker wins)
 
 Global shortcuts and native menu key equivalents are handled before the window sees the key.
 
 1. Return and Escape while a field or `App::on_ime` composes go to the composition.
-2. `App::on_key_capture` (an `App` builder hook, not an `AppSpec` field), whatever has focus, modals included, unless an input method is composing. `tx.text_focused()` (only meaningful here) says an editable text field has focus, so a keymap can leave it its typing and editing keys. Benches doesn't use it: its keymap runs from step 6, so a focused palette field sees keys first.
-3. `El::on_key_preview` on the focused element and its ancestors, outermost first.
-4. `El::on_key` and `El::on_key_any` on the focused element and its ancestors, innermost first (not while a text field has focus).
-5. Unmodified Return presses the window's (or open modal's) `default_button()`, unless the focused element takes Return.
-6. **Nothing focused: `AppSpec::on_key`**, with `tx.focused() == None`. Benches lives here.
+2. `App::on_key_capture` (an `App` builder hook, not an `AppSpec` field), whatever has focus, modals included, unless an input method is composing. `tx.text_focused()` says an editable text field has focus, so a keymap can leave it its typing and editing keys. Benches doesn't use it: its keymap runs from step 8, so a focused palette field sees keys first.
+3. The topmost open `El::key_layer` (a popup's keys while another element keeps focus). Benches has none.
+4. `El::on_key_preview` on the focused element and its ancestors, outermost first.
+5. `El::on_key` and `El::on_key_any` on the focused element and its ancestors, innermost first (not while a text field has focus).
+6. Unmodified Return presses the window's (or open modal's) `default_button()`, unless the focused element takes Return.
 7. Focused field's `on_input_key`. Then an unmodified Escape closes the topmost open surface with `El::on_escape`, unless it is behind an open modal.
-8. Focus navigation (Escape, Tab, arrows and so on). Space presses the focused control; Return presses it only if it opts in with `press_on_return()`. Option-Tab moves focus on macOS only with `Cx::option_tab()` (off by default).
-9. Focused text field's editor.
-10. `on_key` again, with `tx.focused()` set.
-11. Selected text's Cmd+A and Cmd+C.
-12. Page Up, Page Down, Home and End scroll the nearest scroll view. A scroll view that itself has focus also scrolls on Up and Down (40 points) and Space or Shift+Space (a page).
+8. **Nothing focused: `AppSpec::on_key`**, with `tx.focused() == None`. Benches lives here.
+9. Focus navigation (Escape, Tab, arrows and so on). Space presses the focused control; Return presses it only if it opts in with `press_on_return()`. Option-Tab moves focus on macOS only with `Cx::option_tab()` (off by default).
+10. Focused text field's editor.
+11. `on_key` again, with `tx.focused()` set.
+12. Selected text's Cmd+A and Cmd+C.
+13. Page Up, Page Down, Home and End scroll the nearest scroll view. A scroll view that itself has focus also scrolls on Up and Down (40 points) and Space or Shift+Space (a page).
 
-Making the terminal `.focusable(true)` moves it out of step 6 and exposes Tab and Escape to step 8. Don't do that casually: clicks must not leave Rune focus holding keys.
+Making the terminal `.focusable(true)` moves it out of step 8 and exposes Tab and Escape to step 9. Don't do that casually: clicks must not leave Rune focus holding keys.
 
 ## Dispatch timing
 
