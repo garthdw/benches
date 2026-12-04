@@ -23,7 +23,8 @@ use nix::unistd::Pid;
 use crate::config::TerminalSettings;
 use crate::effects::{SessionEffects, osc52_reply};
 use crate::grid::{
-    FRAME, Grid, GridBuilder, Presentation, ScrollbarFade, Surface, apply_theme, new_terminal,
+    ECHO_WAIT, FRAME, Grid, GridBuilder, Presentation, ScrollbarFade, Surface, apply_theme,
+    new_terminal,
 };
 use crate::link::reported_directory;
 use crate::protocol::{Event, Msg, Visibility};
@@ -203,6 +204,7 @@ impl Actor {
             .unwrap_or_default();
         let mut title_changed = false;
         let mut progress_due: Option<Instant> = None;
+        let mut echo_due: Option<Instant> = None;
         let mut notified = false;
 
         let mut input = TerminalInput::new()?;
@@ -233,6 +235,7 @@ impl Actor {
                 animation_due.filter(|_| visibility == Visibility::Shown),
                 titles.due(visibility).filter(|_| title_changed),
                 progress_due,
+                echo_due,
                 (visibility == Visibility::Shown).then_some(next_password_check),
             ]
             .into_iter()
@@ -307,7 +310,8 @@ impl Actor {
                         {
                             self.input.send(encoded).log_err("queue key input");
                             publisher.borrow_mut().restart_blink(Instant::now());
-                            dirty = true;
+                            // Publishing before the echo would make the echo wait for the next frame.
+                            echo_due = Some(Instant::now() + ECHO_WAIT);
                         }
                     }
                     Ok(Msg::Pointer(pointer)) => {
@@ -445,6 +449,10 @@ impl Actor {
                 },
                 default(wait) => {}
             }
+            if echo_due.is_some_and(|due| Instant::now() >= due) {
+                echo_due = None;
+                dirty = true;
+            }
             if progress_due.is_some_and(|due| Instant::now() >= due) {
                 progress_due = None;
                 self.emit(Event::Progress(None));
@@ -535,6 +543,7 @@ impl Actor {
                 }
                 // A failed publish stays dirty so the next frame retries, rather than ending the tab.
                 dirty = !publisher.publish_logged(&terminal);
+                echo_due = None;
             }
         }
     }
@@ -612,7 +621,10 @@ impl Publisher {
     /// A publish that keeps failing is retried every frame, so only the first failure of a streak is logged.
     fn publish_logged(&mut self, terminal: &Terminal<'_>) -> bool {
         match self.publish(terminal) {
-            Ok(()) => self.note_publish(false),
+            Ok(()) => {
+                self.note_publish(false);
+                true
+            }
             Err(error) => {
                 if self.note_publish(true) {
                     eprintln!("benches: publish: {error:#}");
@@ -632,20 +644,22 @@ impl Publisher {
     fn publish(&mut self, terminal: &Terminal<'_>) -> Result<()> {
         let now = Instant::now();
         self.next_frame = now + FRAME;
-        if let Some(grid) = self
+        let Some(grid) = self
             .builder
             .build(terminal, self.generation + 1, self.presentation)?
-        {
-            if grid.cursor_blinking && self.presentation.focused {
-                self.next_blink.get_or_insert(now + BLINK);
-            } else {
-                self.next_blink = None;
-                self.presentation.cursor_on = true;
-            }
-            self.generation = grid.generation;
-            store(&self.slot, grid);
-            (self.waker)();
+        else {
+            self.next_frame = now;
+            return Ok(());
+        };
+        if grid.cursor_blinking && self.presentation.focused {
+            self.next_blink.get_or_insert(now + BLINK);
+        } else {
+            self.next_blink = None;
+            self.presentation.cursor_on = true;
         }
+        self.generation = grid.generation;
+        store(&self.slot, grid);
+        (self.waker)();
         Ok(())
     }
 }
@@ -890,6 +904,24 @@ mod tests {
             .map(|failed| publisher.note_publish(failed))
             .collect();
         assert_eq!(logged, [true, false, false, true, false]);
+    }
+    #[test]
+    fn a_publish_succeeds_even_with_nothing_new_to_show() {
+        let mut publisher = idle_publisher(Instant::now());
+        let terminal = new_terminal(10, 2).unwrap();
+        assert!(publisher.publish_logged(&terminal));
+        assert!(publisher.publish_logged(&terminal));
+        assert_eq!(publisher.generation, 1);
+    }
+    #[test]
+    fn only_a_published_grid_delays_the_next() {
+        let mut publisher = idle_publisher(Instant::now());
+        let terminal = new_terminal(10, 2).unwrap();
+        let started = Instant::now();
+        publisher.publish(&terminal).unwrap();
+        assert!(publisher.next_frame >= started + FRAME);
+        publisher.publish(&terminal).unwrap();
+        assert!(publisher.next_frame <= Instant::now());
     }
     #[test]
     fn a_held_frame_sleeps_until_the_hold_deadline() {

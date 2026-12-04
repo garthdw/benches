@@ -30,7 +30,7 @@ use crate::workspace::{Project, SavedWorkspace, Slot, Status, Tab, Workspace};
 use anyhow::Context;
 use benches_core::LogErr;
 use benches_core::config;
-use benches_core::grid::{Grid, Surface};
+use benches_core::grid::{ECHO_WAIT, Grid, Surface};
 use benches_core::protocol::{Event, Visibility};
 use benches_platform::Link;
 use benches_platform::notify::{self, Notification};
@@ -900,13 +900,14 @@ pub(crate) fn on_key(state: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
         (Some(session), Some(mut key)) => {
             key.mods |= crate::input::lock_mods(tx.key_modifier_state());
             session.key(key);
+            tx.hold_frame(ECHO_WAIT);
             true
         }
         _ => false,
     }
 }
 
-pub(crate) fn on_ime(state: &mut State, ime: &Ime, _: &mut Tx) -> bool {
+pub(crate) fn on_ime(state: &mut State, ime: &Ime, tx: &mut Tx) -> bool {
     match ime {
         Ime::Preedit(preedit, ..) => {
             state.preedit.clone_from(preedit);
@@ -926,6 +927,7 @@ pub(crate) fn on_ime(state: &mut State, ime: &Ime, _: &mut Tx) -> bool {
                     None,
                     None,
                 ));
+                tx.hold_frame(ECHO_WAIT);
             }
             true
         }
