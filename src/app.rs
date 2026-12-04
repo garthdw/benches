@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use libghostty_vt::effect::ClipboardLocation;
 use rune::{
-    App, AppSpec, Chrome, ClipboardContent, FileDialogOptions, Ime, Key, KeyEvent,
+    App, AppSpec, Chrome, ClipboardContent, ColorScheme, FileDialogOptions, Ime, Key, KeyEvent,
     KeyboardDispatch, Live, MenuItem, Mods, PointerDispatch, Tx, Waker, WindowOptions,
 };
 
@@ -982,6 +982,8 @@ pub(crate) fn window_app(
             transparent,
             ..WindowOptions::default()
         })
+        // The UI is always dark, so native menus shouldn't follow a light system.
+        .color_scheme(ColorScheme::Dark)
         // Otherwise macOS moves the window when a tab is dragged.
         .chrome(Chrome {
             drag_regions: true,
