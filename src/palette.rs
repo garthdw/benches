@@ -335,6 +335,21 @@ impl Action {
         matches!(self, Action::Tray(_) | Action::Jump(_))
     }
 
+    /// The characters of this row's `label` that `text` matched, for highlighting.
+    pub(crate) fn matched(&self, label: &str, text: &str) -> Vec<usize> {
+        match (self, Query::of(text)) {
+            // These repeat the query, so a match says nothing.
+            (
+                Action::Run(_) | Action::Tray(_) | Action::Plugin(PluginCall { arg: Some(_), .. }),
+                _,
+            )
+            | (_, Query::Shell(_)) => Vec::new(),
+            (_, Query::Search(query)) => {
+                fuzzy_match(label, query).map_or_else(Vec::new, |found| found.positions)
+            }
+        }
+    }
+
     /// A plugin's row action on this row's subject.
     fn row_action(&self, plugins: &[Plugin]) -> Option<RowAction> {
         let Action::Jump(root) = self else {
@@ -968,14 +983,8 @@ pub(crate) fn view(state: &State, theme: &tok::Theme, accent: Color) -> Option<E
                         .children(hint.map(|hint| keycap(theme, hint).key("palette-shortcut")))
                         .children(enter_hint(theme, enter));
                     let label = action.label(&state.config.working_directory);
-                    let matched = match (action, Query::of(&state.palette.edit.text)) {
-                        // These repeat the query, so a match says nothing.
-                        (Action::Run(_) | Action::Tray(_), _) | (_, Query::Shell(_)) => None,
-                        (_, Query::Search(query)) => fuzzy_match(&label, query),
-                    };
-                    let spans = matched.map_or_else(Vec::new, |found| {
-                        highlight(theme, accent, &label, label.len(), &found.positions)
-                    });
+                    let positions = action.matched(&label, &state.palette.edit.text);
+                    let spans = highlight(theme, accent, &label, label.len(), &positions);
                     col()
                         .key(format!("palette-{index}"))
                         .w_full()
