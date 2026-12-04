@@ -13,8 +13,7 @@ use crate::find::{Find, open_find, poll_find};
 use crate::input::caret_rect;
 use crate::keymap::{COPY, Command, PASTE, pressed, shortcut};
 use crate::palette::{
-    Action, Palette, open_palette, poll_busy, poll_history, poll_jump, poll_page, poll_selection,
-    run_action,
+    Palette, open_palette, poll_busy, poll_history, poll_jump, poll_page, poll_selection,
 };
 use crate::plugins::poll_plugins;
 use crate::render::TerminalSource;
@@ -624,15 +623,6 @@ fn pick_folder(tx: &mut Tx, directory: Option<PathBuf>, replace_active: bool) {
         Ok(None) => {}
         Err(error) => eprintln!("benches: open folder: {error}"),
     });
-}
-
-pub(crate) fn pick_new_tab(state: &mut State, picked: Option<&str>, tx: &mut Tx) {
-    match picked {
-        Some("shell") => run_action(state, &Action::Command(Command::NewShell), tx),
-        Some("git") => run_action(state, &Action::Command(Command::ToggleGit), tx),
-        Some("palette" | "tray") => open_palette(state, tx),
-        _ => {}
-    }
 }
 
 pub(crate) fn run_command(state: &mut State, command: Command, tx: &mut Tx) {
@@ -1498,6 +1488,16 @@ mod tests {
     fn tab_titles(runtime: &Runtime<State>) -> Vec<&str> {
         let tabs = &runtime.state.workspace.projects[0].tabs;
         tabs.iter().map(|tab| tab.title.as_str()).collect()
+    }
+
+    #[test]
+    fn the_plus_button_opens_a_shell_tab() {
+        let mut runtime = workspace_runtime();
+        click(&mut runtime, "new-tab");
+        assert_eq!(
+            tab_titles(&runtime),
+            ["claude", "shell", "lazygit", "shell"]
+        );
     }
 
     #[test]

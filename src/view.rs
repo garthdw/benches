@@ -11,8 +11,8 @@ use rune::{
 };
 
 use crate::app::{
-    Confirm, State, answer_full_disk_access, open_project, pick_new_tab, request_close_project,
-    resolve_confirm, tray_action,
+    Confirm, State, answer_full_disk_access, open_project, request_close_project, resolve_confirm,
+    run_command, tray_action,
 };
 use crate::find;
 use crate::input::{self, focus_on_press, pointer_phase, send_pointer};
@@ -453,17 +453,8 @@ fn tab_strip(state: &State, cx: &Cx<State>, theme: &tok::Theme, accent: Color) -
         .child(icon(&SIDEBAR_ICON, 16.0).color(theme.text_secondary))
         .on_press(|state: &mut State| state.sidebar_hidden = !state.sidebar_hidden);
     let new_tab = state.workspace.project().map(|_| {
-        pill(theme, "new-tab".to_owned(), "+", false, None).on_press_tx(
-            |state: &mut State, tx: &mut Tx| {
-                let git = state.config.git_command().is_some();
-                let menu = PopupMenu::new()
-                    .item(PopupItem::new("shell", "Shell"))
-                    .items(git.then(|| PopupItem::new("git", "Git")))
-                    .item(PopupItem::new("tray", "Background command…"))
-                    .item(PopupItem::new("palette", "Command centre…"));
-                tx.popup_menu(menu, "new-tab", pick_new_tab);
-            },
-        )
+        pill(theme, "new-tab".to_owned(), "+", false, None)
+            .on_press_tx(|state: &mut State, tx: &mut Tx| run_command(state, Command::NewShell, tx))
     });
     row()
         .key("tab-strip")
