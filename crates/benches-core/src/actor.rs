@@ -612,7 +612,10 @@ impl Publisher {
     /// A publish that keeps failing is retried every frame, so only the first failure of a streak is logged.
     fn publish_logged(&mut self, terminal: &Terminal<'_>) -> bool {
         match self.publish(terminal) {
-            Ok(()) => self.note_publish(false),
+            Ok(()) => {
+                self.note_publish(false);
+                true
+            }
             Err(error) => {
                 if self.note_publish(true) {
                     eprintln!("benches: publish: {error:#}");
@@ -632,20 +635,22 @@ impl Publisher {
     fn publish(&mut self, terminal: &Terminal<'_>) -> Result<()> {
         let now = Instant::now();
         self.next_frame = now + FRAME;
-        if let Some(grid) = self
+        let Some(grid) = self
             .builder
             .build(terminal, self.generation + 1, self.presentation)?
-        {
-            if grid.cursor_blinking && self.presentation.focused {
-                self.next_blink.get_or_insert(now + BLINK);
-            } else {
-                self.next_blink = None;
-                self.presentation.cursor_on = true;
-            }
-            self.generation = grid.generation;
-            store(&self.slot, grid);
-            (self.waker)();
+        else {
+            self.next_frame = now;
+            return Ok(());
+        };
+        if grid.cursor_blinking && self.presentation.focused {
+            self.next_blink.get_or_insert(now + BLINK);
+        } else {
+            self.next_blink = None;
+            self.presentation.cursor_on = true;
         }
+        self.generation = grid.generation;
+        store(&self.slot, grid);
+        (self.waker)();
         Ok(())
     }
 }
@@ -890,6 +895,24 @@ mod tests {
             .map(|failed| publisher.note_publish(failed))
             .collect();
         assert_eq!(logged, [true, false, false, true, false]);
+    }
+    #[test]
+    fn a_publish_succeeds_even_with_nothing_new_to_show() {
+        let mut publisher = idle_publisher(Instant::now());
+        let terminal = new_terminal(10, 2).unwrap();
+        assert!(publisher.publish_logged(&terminal));
+        assert!(publisher.publish_logged(&terminal));
+        assert_eq!(publisher.generation, 1);
+    }
+    #[test]
+    fn only_a_published_grid_delays_the_next() {
+        let mut publisher = idle_publisher(Instant::now());
+        let terminal = new_terminal(10, 2).unwrap();
+        let started = Instant::now();
+        publisher.publish(&terminal).unwrap();
+        assert!(publisher.next_frame >= started + FRAME);
+        publisher.publish(&terminal).unwrap();
+        assert!(publisher.next_frame <= Instant::now());
     }
     #[test]
     fn a_held_frame_sleeps_until_the_hold_deadline() {
