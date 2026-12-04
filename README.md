@@ -21,7 +21,7 @@ Ghostty config for its font and theme.
 - Find in scrollback (`⌘F`), jump between prompts (`⌘↑`/`⌘↓`), and select the last command's output.
 - A notification when a long command finishes in a tab you aren't looking at.
 - On macOS, secure keyboard entry turns on by itself while a program reads a password.
-- Tear a project off into its own window and merge it back.
+- Drag tabs and projects to reorder them, or tear a project off into its own window and merge it back.
 - Kitty graphics, OSC 52 clipboard, hyperlinks, and Nerd Font icons sized like Ghostty sizes them.
 
 ## Install

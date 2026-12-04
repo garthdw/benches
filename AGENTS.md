@@ -50,7 +50,7 @@ The repository is a Cargo workspace:
 - `crates/benches-core` (`core.rs`, which also holds `LogErr`): `actor`, `effects`, `protocol`, `grid`, `terminal_input`, `link`, `search`, `images`, `config`, `history`, `process` and `plugins` (discovery, manifest checks, `requires` probing and the oneshot runner).
 - `crates/benches-plugin` (`plugin.rs`): the palette plugins' `plugin.toml` manifest and protocol v1, serde types, plus `strip_escapes` and `abbreviate_home`, shared by the host and plugins written in Rust. `docs/plugins.md` has the design.
 - `plugins/worktrunk` (`benches-worktrunk`, with its `plugin.toml`): the bundled worktrunk plugin, which runs `wt list` and `wt switch --create`. It depends only on `benches-plugin`. A plugin's executable is found in its folder, else beside the Benches executable (`Contents/MacOS`, `PREFIX/bin` or `target/debug`), else by the login shell.
-- The root `benches` package: `app`, `view`, `input`, `render`, `session`, `workspace`, `windows`, `palette`, `plugins`, `keymap`, `find`, `jump`, `scenes`, `secure_input` and `main`.
+- The root `benches` package: `app`, `view`, `input`, `render`, `reorder`, `session`, `workspace`, `windows`, `palette`, `plugins`, `keymap`, `find`, `jump`, `scenes`, `secure_input` and `main`.
 
 Other platform differences stay where they're used, behind `cfg!(target_os = "macos")` or `#[cfg]` (`rg target_os` finds them), apart from `keymap.rs`'s `Keys`, which pairs each chord for macOS and Linux through Rune's `KeyPlatform`. Rune's native menu, which holds the Reload Config item, exists only on macOS.
 

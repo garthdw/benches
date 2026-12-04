@@ -18,6 +18,7 @@ use crate::palette::{
 };
 use crate::plugins::poll_plugins;
 use crate::render::TerminalSource;
+use crate::reorder::Dragged;
 use crate::secure_input::SecureInput;
 use crate::session::{Attention, Retarget, Session};
 use crate::view::{DRAWER_MARK, OVERLAY_MARK, TERMINAL_MARK, view, window_title};
@@ -84,8 +85,7 @@ pub(crate) struct State {
     /// Waiting confirmations, answered newest first; dismissed when keys move elsewhere.
     pub(crate) confirms: Vec<Confirm>,
     pub(crate) hovered_project: Option<usize>,
-    /// The sidebar project being dragged, which shows a closed hand.
-    pub(crate) dragged_project: Option<usize>,
+    pub(crate) dragged: Option<Dragged>,
     pub(crate) preedit: String,
     pub(crate) caret: Option<[f32; 4]>,
     pub(crate) palette: Palette,
@@ -125,7 +125,7 @@ impl Default for State {
             titled: Default::default(),
             confirms: Default::default(),
             hovered_project: Default::default(),
-            dragged_project: Default::default(),
+            dragged: Default::default(),
             preedit: Default::default(),
             caret: Default::default(),
             palette: Default::default(),
@@ -1464,7 +1464,7 @@ mod tests {
         runtime.pointer_up(x, y);
         runtime.frame(3.0 / 60.0);
         assert_eq!(runtime.cursor(), Cursor::Default);
-        assert_eq!(runtime.state.dragged_project, None);
+        assert!(runtime.state.dragged.is_none());
     }
 
     #[test]
@@ -2480,7 +2480,7 @@ mod tests {
         assert_eq!(main.shell_request, None);
     }
 
-    fn drag_project(runtime: &mut Runtime<State>, key: &str, to: (f32, f32)) {
+    fn drag_item(runtime: &mut Runtime<State>, key: &str, to: (f32, f32)) {
         let (x, y) = runtime.find(key).unwrap();
         runtime.pointer_down(x, y);
         runtime.pointer_move((x + to.0) / 2.0, (y + to.1) / 2.0);
@@ -2492,15 +2492,49 @@ mod tests {
     #[test]
     fn dragging_a_project_out_of_the_sidebar_tears_it_off() {
         let mut runtime = workspace_runtime();
-        drag_project(&mut runtime, "project-1", (SIDEBAR_WIDTH + 200.0, 300.0));
+        drag_item(&mut runtime, "project-1", (SIDEBAR_WIDTH + 200.0, 300.0));
         assert_eq!(runtime.state.workspace.projects.len(), 1);
         assert_eq!(runtime.state.fleet.take(1).len(), 1);
     }
 
     #[test]
+    fn dragging_a_project_down_the_sidebar_reorders_it() {
+        let mut runtime = workspace_runtime();
+        let root = runtime.state.workspace.projects[0].root.clone();
+        drag_item(&mut runtime, "project-0", (SIDEBAR_WIDTH - 20.0, 300.0));
+        let workspace = &runtime.state.workspace;
+        assert_eq!(workspace.project_index(&root), Some(1));
+        assert_eq!(workspace.active, 1, "still selected");
+    }
+
+    #[test]
+    fn dragging_a_tab_reorders_it_and_escape_puts_it_back() {
+        let mut runtime = workspace_runtime();
+        let order = |runtime: &Runtime<State>| -> Vec<u64> {
+            let tabs = &runtime.state.workspace.projects[0].tabs;
+            tabs.iter().map(|tab| tab.session.id()).collect()
+        };
+        let before = order(&runtime);
+        let (x, y) = runtime.find("tab-0").unwrap();
+        runtime.pointer_down(x, y);
+        runtime.pointer_move(x + 20.0, y);
+        runtime.pointer_move(900.0, y);
+        press(&mut runtime, Key::Escape, Mods::default());
+        runtime.pointer_up(900.0, y);
+        runtime.frame(2.0 / 60.0);
+        assert_eq!(order(&runtime), before);
+        assert!(runtime.state.dragged.is_none());
+
+        drag_item(&mut runtime, "tab-0", (900.0, y));
+        let mut after = before;
+        after.rotate_left(1);
+        assert_eq!(order(&runtime), after);
+    }
+
+    #[test]
     fn dragging_a_project_within_the_sidebar_keeps_it() {
         let mut runtime = workspace_runtime();
-        drag_project(&mut runtime, "project-1", (SIDEBAR_WIDTH - 20.0, 300.0));
+        drag_item(&mut runtime, "project-1", (SIDEBAR_WIDTH - 20.0, 300.0));
         assert_eq!(runtime.state.workspace.projects.len(), 2);
         assert!(runtime.state.fleet.take(1).is_empty());
     }

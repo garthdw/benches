@@ -17,6 +17,7 @@ use crate::input::{self, focus_on_press, pointer_phase, send_pointer};
 use crate::keymap::Command;
 use crate::palette::{self, open_palette};
 use crate::render;
+use crate::reorder::List;
 use crate::session::{Attention, Session};
 use crate::windows::{move_to_main_window, move_to_new_window, torn_off};
 use crate::workspace::{Project, Status, Tab, Workspace};
@@ -263,8 +264,9 @@ fn sidebar_metrics(state: &State) -> (bool, f32, f32) {
     }
 }
 
-fn sidebar(state: &State, theme: &tok::Theme, accent: Color) -> El {
+fn sidebar(state: &State, cx: &Cx<State>, theme: &tok::Theme, accent: Color) -> El {
     let (rail, sidebar_width, sidebar_padding) = sidebar_metrics(state);
+    let spans = List::Projects.spans(cx, state.workspace.projects.len());
     let projects = state
         .workspace
         .projects
@@ -272,7 +274,7 @@ fn sidebar(state: &State, theme: &tok::Theme, accent: Color) -> El {
         .enumerate()
         .filter(|_| sidebar_width > 0.0)
         .map(|(index, project)| {
-            let key = format!("project-{index}");
+            let key = List::Projects.key(index);
             let menu_key = key.clone();
             let active = index == state.workspace.active;
             let shows_close = active || state.hovered_project == Some(index);
@@ -312,12 +314,9 @@ fn sidebar(state: &State, theme: &tok::Theme, accent: Color) -> El {
                         .on_press(move |state: &mut State| request_close_project(state, index))
                 }))
             };
-            project_tab
-                .cursor(if state.dragged_project == Some(index) {
-                    Cursor::Grabbing
-                } else {
-                    Cursor::Default
-                })
+            let spans = spans.clone();
+            List::Projects
+                .place(project_tab, state, theme, index, &spans)
                 .on_hover_change(move |state: &mut State, hovered, _: &mut Tx| {
                     if hovered {
                         state.hovered_project = Some(index);
@@ -326,12 +325,11 @@ fn sidebar(state: &State, theme: &tok::Theme, accent: Color) -> El {
                     }
                 })
                 .on_press(move |state: &mut State| state.workspace.select_project(index))
-                .on_drag(move |state: &mut State, drag: &mut Drag, _: &mut Tx| {
-                    state.dragged_project = (drag.phase == Phase::Move).then_some(index);
-                    if drag.phase == Phase::Up
-                        && !drag.cancelled()
-                        && torn_off(drag.window_point(), sidebar_width)
-                    {
+                .on_drag(move |state: &mut State, drag: &mut Drag, tx: &mut Tx| {
+                    let torn_off = torn_off(drag.window_point(), sidebar_width);
+                    let travel = if torn_off { 0.0 } else { drag.dy };
+                    List::Projects.drag(state, index, travel, &spans, drag, tx);
+                    if drag.phase == Phase::Up && !drag.cancelled() && torn_off {
                         move_to_new_window(state, index, drag.screen_point());
                     }
                 })
@@ -381,24 +379,31 @@ fn sidebar(state: &State, theme: &tok::Theme, accent: Color) -> El {
         .children(projects)
 }
 
-fn tab_strip(state: &State, theme: &tok::Theme, accent: Color, titlebar_inset: f32) -> El {
+fn tab_strip(state: &State, cx: &Cx<State>, theme: &tok::Theme, accent: Color) -> El {
     let (_, sidebar_width, _) = sidebar_metrics(state);
     let tabs = state.workspace.project().map_or_else(Vec::new, |project| {
+        let spans = List::Tabs.spans(cx, project.tabs.len());
         project
             .tabs
             .iter()
             .enumerate()
             .map(|(index, tab)| {
-                pill(
+                let spans = spans.clone();
+                let tab = pill(
                     theme,
-                    format!("tab-{index}"),
+                    List::Tabs.key(index),
                     tab.label(),
                     index == project.active_tab,
                     attention_dot(accent, tab.session.attention()),
                 )
                 .children(progress_bar(theme, accent, tab.progress))
-                .max_w(TAB_MAX_WIDTH)
-                .on_press(move |state: &mut State| state.workspace.select_tab(index))
+                .max_w(TAB_MAX_WIDTH);
+                List::Tabs
+                    .place(tab, state, theme, index, &spans)
+                    .on_press(move |state: &mut State| state.workspace.select_tab(index))
+                    .on_drag(move |state: &mut State, drag: &mut Drag, tx: &mut Tx| {
+                        List::Tabs.drag(state, index, drag.dx, &spans, drag, tx);
+                    })
             })
             .collect()
     });
@@ -431,7 +436,7 @@ fn tab_strip(state: &State, theme: &tok::Theme, accent: Color, titlebar_inset: f
         .fill(theme.bg.alpha(state.background_opacity()))
         .gap(4.0)
         // Clears the traffic lights once the sidebar is narrower than them.
-        .pl((titlebar_inset + 8.0 - sidebar_width).max(8.0))
+        .pl((cx.titlebar_inset() + 8.0 - sidebar_width).max(8.0))
         .pr(8.0)
         .items_center()
         .child(sidebar_toggle)
@@ -889,7 +894,7 @@ pub(crate) fn view(state: &State, cx: &mut Cx<State>) -> El {
         .h_full()
         .grow(1.0)
         .min_w(0.0)
-        .child(tab_strip(state, &theme, accent, cx.titlebar_inset()))
+        .child(tab_strip(state, cx, &theme, accent))
         .child(
             terminal_surface(
                 TERMINAL_MARK,
@@ -931,7 +936,7 @@ pub(crate) fn view(state: &State, cx: &mut Cx<State>) -> El {
             open_project(state, path.clone());
         }
     })
-    .child(sidebar(state, &theme, accent))
+    .child(sidebar(state, cx, &theme, accent))
     .child(terminal)
     .children(palette)
 }
