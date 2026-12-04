@@ -4,9 +4,11 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, mpsc};
 
-use rune::{Tx, Waker, WindowSpec};
+use rune::{CloseResponse, QuitReason, QuitResponse, Tx, Waker, WindowSpec};
 
-use crate::app::{State, default_config, dismiss_confirms, save_layout, window_app};
+use crate::app::{
+    Confirm, State, default_config, dismiss_confirms, push_confirm, save_layout, window_app,
+};
 use crate::plugins::load_plugins;
 use crate::workspace::{Project, SavedWorkspace};
 use benches_core::LogErr;
@@ -72,6 +74,7 @@ struct Plugins {
 #[derive(Default)]
 struct Entry {
     reveal: Option<Rc<dyn Fn(u64)>>,
+    ask_to_quit: Option<Rc<dyn Fn()>>,
     inbox: Vec<Project>,
     /// A config reloaded in another window, for this one to take on its next poll.
     config: Option<Config>,
@@ -110,6 +113,28 @@ impl Fleet {
         for reveal in reveals {
             reveal(session);
         }
+    }
+
+    /// `ask` quits the app, unless a program in `window` or a later one waits for an answer.
+    pub fn on_ask_to_quit(&self, window: WindowId, ask: impl Fn() + 'static) {
+        self.0
+            .borrow_mut()
+            .entries
+            .entry(window)
+            .or_default()
+            .ask_to_quit = Some(Rc::new(ask));
+    }
+
+    /// Leaves a quit to the next window after `window`. Answers whether there is one.
+    fn ask_next_to_quit(&self, window: WindowId) -> bool {
+        let next = (self.0.borrow().entries.iter())
+            .filter(|(id, _)| **id > window)
+            .filter_map(|(id, entry)| Some((*id, entry.ask_to_quit.clone()?)))
+            .min_by_key(|(id, _)| *id);
+        if let Some((_, ask)) = &next {
+            ask();
+        }
+        next.is_some()
     }
 
     pub fn unregister(&self, window: WindowId) {
@@ -246,6 +271,41 @@ impl Fleet {
 const TEAR_OFF_DISTANCE: f32 = 48.0;
 /// Longer than `terminate`'s grace before it kills, so stubborn processes are killed too.
 const QUIT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// Asks before quitting if a program runs in this window, bringing it forward to show the question.
+fn confirm_quit(state: &mut State) -> bool {
+    let asks = state.workspace.runs_program();
+    if asks {
+        push_confirm(&mut state.confirms, Confirm::Quit);
+        if let Some(session) = state.session() {
+            state.fleet.reveal(session.id());
+        }
+    }
+    asks
+}
+
+/// Whether a quit waits for an answer here, or for the later windows to be asked in turn.
+pub(crate) fn quit_waits(state: &mut State) -> bool {
+    confirm_quit(state) || state.fleet.ask_next_to_quit(state.window)
+}
+
+/// Only closing the main window ends programs, every window's, as it quits.
+pub(crate) fn on_close_request(state: &mut State, _: &mut Tx) -> CloseResponse {
+    if !state.is_torn_off() && quit_waits(state) {
+        CloseResponse::Defer
+    } else {
+        CloseResponse::Close
+    }
+}
+
+/// Rune asks each window in turn. A logout or shutdown isn't held up, as deferring cancels it.
+pub(crate) fn on_quit_request(state: &mut State, reason: QuitReason, _: &mut Tx) -> QuitResponse {
+    if !reason.is_session_end() && confirm_quit(state) {
+        QuitResponse::Defer
+    } else {
+        QuitResponse::Quit
+    }
+}
 
 /// Closing the main window quits, as it did when it was the only one. Closing another gives its
 /// projects, still running, back to the main window.
@@ -404,7 +464,7 @@ pub(crate) fn adopt_projects(state: &mut State) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::app::{Confirm, open_tab};
+    use crate::app::open_tab;
     use crate::keymap::Command;
     use crate::scenes::fixture_tab;
     use crate::session::Session;
@@ -412,7 +472,7 @@ mod tests {
     use crate::view::SIDEBAR_WIDTH;
     use benches_core::protocol::Visibility;
     use libghostty_vt::effect::ClipboardLocation;
-    use rune::Runtime;
+    use rune::{Key, Mods, Runtime};
     use std::cell::Cell;
     use std::path::Path;
     use std::sync::atomic::Ordering;
@@ -664,6 +724,76 @@ mod tests {
         merge_into_main(&mut second);
         assert!(second.confirms.is_empty());
         assert_read_refused(&second.fleet, MAIN_WINDOW);
+    }
+
+    fn run_program(state: &mut State) {
+        state.workspace.projects[1].tabs[0].command = Some("claude".to_owned());
+    }
+
+    #[test]
+    fn closing_the_main_window_asks_while_a_program_runs() {
+        let mut runtime = workspace_runtime();
+        let close = |runtime: &mut Runtime<State>| {
+            let mut response = None;
+            runtime.update(|state, tx| response = Some(on_close_request(state, tx)));
+            runtime.frame(1.0);
+            response.unwrap()
+        };
+        assert_eq!(close(&mut runtime), CloseResponse::Close);
+        run_program(&mut runtime.state);
+        assert_eq!(close(&mut runtime), CloseResponse::Defer);
+        assert!(runtime.find("quit-confirm").is_some());
+        press(&mut runtime, Key::Escape, Mods::default());
+        assert!(runtime.find("quit-confirm").is_none());
+        assert_eq!(runtime.shell_request, None);
+
+        assert_eq!(close(&mut runtime), CloseResponse::Defer);
+        press(&mut runtime, Key::Enter, Mods::default());
+        assert_eq!(runtime.shell_request, Some(rune::Shell::Quit));
+    }
+
+    #[test]
+    fn closing_a_torn_off_window_never_asks() {
+        let mut state = workspace_state();
+        state.window = 1;
+        run_program(&mut state);
+        assert_eq!(
+            on_close_request(&mut state, &mut Tx::default()),
+            CloseResponse::Close
+        );
+        assert!(state.confirms.is_empty());
+    }
+
+    #[test]
+    fn closing_the_main_window_leaves_the_answer_to_the_next_window() {
+        let mut main = workspace_state();
+        let asked = Rc::new(RefCell::new(Vec::new()));
+        for window in [2, MAIN_WINDOW, 1] {
+            let asked = asked.clone();
+            main.fleet
+                .on_ask_to_quit(window, move || asked.borrow_mut().push(window));
+        }
+        assert_eq!(
+            on_close_request(&mut main, &mut Tx::default()),
+            CloseResponse::Defer
+        );
+        assert_eq!(*asked.borrow(), [1]);
+        let mut last = State {
+            fleet: main.fleet.clone(),
+            window: 2,
+            ..State::default()
+        };
+        assert!(!quit_waits(&mut last));
+    }
+
+    #[test]
+    fn a_quit_asks_while_a_program_runs_but_a_logout_does_not() {
+        let mut state = workspace_state();
+        run_program(&mut state);
+        let mut quit = |reason| on_quit_request(&mut state, reason, &mut Tx::default());
+        assert_eq!(quit(QuitReason::SessionEnd), QuitResponse::Quit);
+        assert_eq!(quit(QuitReason::User), QuitResponse::Defer);
+        assert!(matches!(state.confirms[..], [Confirm::Quit]));
     }
 
     /// A torn-off window holding `roots`, each with a shell tab, and what the main window was

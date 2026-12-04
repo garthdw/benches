@@ -23,7 +23,8 @@ use crate::session::{Attention, Retarget, Session};
 use crate::view::{DRAWER_MARK, OVERLAY_MARK, TERMINAL_MARK, view, window_title};
 use crate::windows::{
     Fleet, MAIN_WINDOW, WindowId, adopt_config, adopt_projects, move_to_main_window,
-    move_to_new_window, on_close, on_quit, reload_config,
+    move_to_new_window, on_close, on_close_request, on_quit, on_quit_request, quit_waits,
+    reload_config,
 };
 use crate::workspace::{Project, SavedWorkspace, Slot, Status, Tab, Workspace};
 use anyhow::Context;
@@ -419,6 +420,8 @@ pub(crate) enum Confirm {
     Close { session: u64 },
     /// A project's close, held whichever tab or project is focused until it is answered.
     CloseProject { root: PathBuf },
+    /// Quitting the app, which ends every window's programs.
+    Quit,
 }
 
 impl Confirm {
@@ -428,13 +431,13 @@ impl Confirm {
             | Self::ClipboardWrite { session, .. }
             | Self::ClipboardRead { session, .. }
             | Self::Close { session } => Some(*session),
-            Self::CloseProject { .. } => None,
+            Self::CloseProject { .. } | Self::Quit => None,
         }
     }
 }
 
 /// A repeated request replaces the pending one of its kind and becomes the newest.
-fn push_confirm(confirms: &mut Vec<Confirm>, confirm: Confirm) {
+pub(crate) fn push_confirm(confirms: &mut Vec<Confirm>, confirm: Confirm) {
     confirms.retain(|pending| {
         pending.session() != confirm.session()
             || std::mem::discriminant(pending) != std::mem::discriminant(&confirm)
@@ -534,34 +537,30 @@ pub(crate) fn resolve_confirm(state: &mut State, index: usize, confirmed: bool, 
         return;
     }
     let confirm = state.confirms.remove(index);
-    if let Confirm::CloseProject { root } = &confirm {
-        if confirmed && let Some(index) = state.workspace.project_index(root) {
-            state.workspace.close_project(index);
-        }
-        return;
-    }
     let active = confirm.session() == state.session().map(Session::id);
-    if let Confirm::ClipboardRead { session, location } = confirm {
-        if confirmed && active {
-            read_clipboard_for(tx, session, location);
-        } else {
-            answer_clipboard_read(state, session, location, None);
-        }
-        return;
-    }
-    if !confirmed || !active {
-        return;
-    }
     match confirm {
+        Confirm::ClipboardRead { session, location } => {
+            if confirmed && active {
+                read_clipboard_for(tx, session, location);
+            } else {
+                answer_clipboard_read(state, session, location, None);
+            }
+        }
+        _ if !confirmed => {}
+        Confirm::Quit => tx.quit(),
+        Confirm::CloseProject { root } => {
+            if let Some(index) = state.workspace.project_index(&root) {
+                state.workspace.close_project(index);
+            }
+        }
+        _ if !active => {}
         Confirm::ClipboardWrite { text, .. } => tx.copy(text),
-        Confirm::ClipboardRead { .. } => {}
         Confirm::Paste { text, .. } => {
             if let Some(session) = state.session() {
                 session.paste(text, true);
             }
         }
         Confirm::Close { .. } => close_focused(state),
-        Confirm::CloseProject { .. } => {}
     }
 }
 
@@ -708,6 +707,7 @@ pub(crate) fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     changed |= poll_plugins(state);
     changed |= dismiss_confirms(state, |workspace, confirm| match confirm {
         Confirm::CloseProject { root } => workspace.project_index(root).is_some(),
+        Confirm::Quit => true,
         _ => confirm.session() == active,
     });
     let mut restarts = Vec::new();
@@ -988,10 +988,22 @@ pub(crate) fn window_app(
         .on_ime(on_ime)
         .on_modifiers(|state, mods, _| modifiers_changed(state, mods))
         .menu_item(reload_menu_item())
+        .on_quit_request_with_reason(on_quit_request)
         .on_quit(on_quit)
+        .on_close_request(on_close_request)
         .on_close(on_close)
         .on_focus(on_window_focus);
     let handle = app.handle();
+    fleet.on_ask_to_quit(window, {
+        let handle = handle.clone();
+        move || {
+            handle.update(|state, tx| {
+                if !quit_waits(state) {
+                    tx.quit();
+                }
+            });
+        }
+    });
     fleet.on_reveal(window, move |session| {
         let opener = handle.clone();
         handle.update(move |state, _| {
