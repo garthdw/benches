@@ -1365,6 +1365,18 @@ mod tests {
     }
 
     #[test]
+    fn repeated_progress_is_sent_once() {
+        let session = spawn_shell();
+        let report = "printf '\\033]9;4;1;50\\a'";
+        type_line(&session, &format!("{report}; echo one"));
+        wait_for_line(&session, "one");
+        assert_eq!(progress_events(&session).len(), 1);
+        type_line(&session, &format!("{report}; echo two"));
+        wait_for_line(&session, "two");
+        assert_eq!(progress_events(&session), []);
+    }
+
+    #[test]
     fn stale_progress_is_dropped() {
         let session = spawn_shell();
         type_line(&session, "printf '\\033]9;4;1;50\\a'");

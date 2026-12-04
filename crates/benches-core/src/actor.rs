@@ -203,6 +203,7 @@ impl Actor {
             .map(|name| name.to_string_lossy().into_owned())
             .unwrap_or_default();
         let mut title_changed = false;
+        let mut progress = None;
         let mut progress_due: Option<Instant> = None;
         let mut echo_due: Option<Instant> = None;
         let mut notified = false;
@@ -280,9 +281,12 @@ impl Actor {
                             let (title, body) = reported.notice.unwrap_or_default();
                             self.emit(Event::Notify { title, body });
                         }
-                        if let Some(progress) = reported.progress {
-                            progress_due = progress.map(|_| Instant::now() + self.settings.progress_timeout);
-                            self.emit(Event::Progress(progress));
+                        if let Some(reported) = reported.progress {
+                            progress_due = reported.map(|_| Instant::now() + self.settings.progress_timeout);
+                            // Programs repeat their progress to keep it from going stale.
+                            if std::mem::replace(&mut progress, reported) != reported {
+                                self.emit(Event::Progress(reported));
+                            }
                         }
                         for command in reported.finished {
                             self.emit(Event::CommandFinished {
@@ -455,6 +459,7 @@ impl Actor {
             }
             if progress_due.is_some_and(|due| Instant::now() >= due) {
                 progress_due = None;
+                progress = None;
                 self.emit(Event::Progress(None));
             }
             // libghostty only exposes a new title once the write that set it returns.
