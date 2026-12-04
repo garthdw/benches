@@ -534,34 +534,29 @@ pub(crate) fn resolve_confirm(state: &mut State, index: usize, confirmed: bool, 
         return;
     }
     let confirm = state.confirms.remove(index);
-    if let Confirm::CloseProject { root } = &confirm {
-        if confirmed && let Some(index) = state.workspace.project_index(root) {
-            state.workspace.close_project(index);
-        }
-        return;
-    }
     let active = confirm.session() == state.session().map(Session::id);
-    if let Confirm::ClipboardRead { session, location } = confirm {
-        if confirmed && active {
-            read_clipboard_for(tx, session, location);
-        } else {
-            answer_clipboard_read(state, session, location, None);
-        }
-        return;
-    }
-    if !confirmed || !active {
-        return;
-    }
     match confirm {
+        Confirm::ClipboardRead { session, location } => {
+            if confirmed && active {
+                read_clipboard_for(tx, session, location);
+            } else {
+                answer_clipboard_read(state, session, location, None);
+            }
+        }
+        _ if !confirmed => {}
+        Confirm::CloseProject { root } => {
+            if let Some(index) = state.workspace.project_index(&root) {
+                state.workspace.close_project(index);
+            }
+        }
+        _ if !active => {}
         Confirm::ClipboardWrite { text, .. } => tx.copy(text),
-        Confirm::ClipboardRead { .. } => {}
         Confirm::Paste { text, .. } => {
             if let Some(session) = state.session() {
                 session.paste(text, true);
             }
         }
         Confirm::Close { .. } => close_focused(state),
-        Confirm::CloseProject { .. } => {}
     }
 }
 
