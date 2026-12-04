@@ -179,14 +179,14 @@ fn button(theme: &tok::Theme, key: String, label: &str, active: bool) -> El {
         })
 }
 
-pub(crate) fn pill(
-    theme: &tok::Theme,
-    key: String,
-    label: &str,
-    active: bool,
-    marker: Option<El>,
-) -> El {
-    pill_spans(theme, key, label, active, marker, Vec::new())
+/// Lightens a control under the pointer. Overlays, so an active control keeps its fill.
+fn reactive(theme: &tok::Theme, control: El) -> El {
+    control.hover(theme.control_track).press(theme.control_off)
+}
+
+fn pill(theme: &tok::Theme, key: String, label: &str, active: bool, marker: Option<El>) -> El {
+    let pill = pill_spans(theme, key, label, active, marker, Vec::new());
+    reactive(theme, pill)
 }
 
 /// A pill whose label is styled by `spans`.
@@ -288,7 +288,7 @@ fn sidebar(state: &State, cx: &Cx<State>, theme: &tok::Theme, accent: Color) -> 
                     .collect();
                 let marker = attention_dot(accent, project.attention())
                     .map(|marker| marker.absolute(RAIL_TAB - DOT - 3.0, 3.0));
-                button(theme, key, &project.name, active)
+                reactive(theme, button(theme, key, &project.name, active))
                     .size(RAIL_TAB, RAIL_TAB)
                     .center()
                     .radius(8.0)
@@ -305,7 +305,8 @@ fn sidebar(state: &State, cx: &Cx<State>, theme: &tok::Theme, accent: Color) -> 
                 .w_full()
                 .children(shows_close.then(|| el().grow(1.0)))
                 .children(shows_close.then(|| {
-                    el().key(format!("project-close-{index}"))
+                    reactive(theme, el())
+                        .key(format!("project-close-{index}"))
                         .role("button")
                         .label("Close project")
                         .px(4.0)
@@ -407,7 +408,7 @@ fn tab_strip(state: &State, cx: &Cx<State>, theme: &tok::Theme, accent: Color) -
             })
             .collect()
     });
-    let sidebar_toggle = el()
+    let sidebar_toggle = reactive(theme, el())
         .key("sidebar-toggle")
         .role("button")
         .label("Toggle sidebar")
@@ -484,7 +485,8 @@ fn confirm_bar(
 }
 
 fn bar_button(theme: &tok::Theme, key: impl Into<String>, label: &'static str) -> El {
-    el().key(key.into())
+    reactive(theme, el())
+        .key(key.into())
         .role("button")
         .label(label)
         .px(10.0)
