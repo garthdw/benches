@@ -5,8 +5,8 @@ use std::time::Duration;
 
 use libghostty_vt::effect::ClipboardLocation;
 use rune::{
-    App, AppSpec, ClipboardContent, FileDialogOptions, Ime, Key, KeyEvent, KeyboardDispatch, Live,
-    MenuItem, Mods, PointerDispatch, Tx, Waker, WindowOptions,
+    App, AppSpec, Chrome, ClipboardContent, FileDialogOptions, Ime, Key, KeyEvent,
+    KeyboardDispatch, Live, MenuItem, Mods, PointerDispatch, Tx, Waker, WindowOptions,
 };
 
 use crate::find::{Find, open_find, poll_find};
@@ -980,6 +980,11 @@ pub(crate) fn window_app(
         .window_options(WindowOptions {
             transparent,
             ..WindowOptions::default()
+        })
+        // Otherwise macOS moves the window when a tab is dragged.
+        .chrome(Chrome {
+            drag_regions: true,
+            ..Chrome::DEFAULT
         })
         .compositor(crate::render::TerminalCompositor::default())
         // Keys and clicks reach the PTY on receipt rather than at the next vblank.

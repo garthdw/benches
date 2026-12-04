@@ -372,6 +372,12 @@ fn sidebar(state: &State, theme: &tok::Theme, accent: Color) -> El {
         .px(sidebar_padding)
         .clip_rounded(0.0)
         .fill(theme.card.alpha(state.background_opacity()))
+        .child(
+            el().key("sidebar-titlebar")
+                .absolute(0.0, 0.0)
+                .size(sidebar_width, TAB_STRIP_HEIGHT)
+                .window_drag(),
+        )
         .children(projects)
 }
 
@@ -419,6 +425,7 @@ fn tab_strip(state: &State, theme: &tok::Theme, accent: Color, titlebar_inset: f
     });
     row()
         .key("tab-strip")
+        .window_drag()
         .w_full()
         .h(TAB_STRIP_HEIGHT)
         .fill(theme.bg.alpha(state.background_opacity()))
