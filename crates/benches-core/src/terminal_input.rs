@@ -108,6 +108,11 @@ pub(crate) fn paste_text(
     }
 }
 
+/// Whether a press goes to the program; Shift keeps it for the terminal.
+fn reports_presses(terminal: &Terminal<'_>, mods: key::Mods) -> Result<bool> {
+    Ok(terminal.is_mouse_tracking()? && !mods.contains(key::Mods::SHIFT))
+}
+
 pub(crate) fn selection_text(terminal: &Terminal<'_>) -> Result<Option<String>> {
     let Some(selection) = terminal.selection()? else {
         return Ok(None);
@@ -377,7 +382,7 @@ impl TerminalInput {
         };
         let hover = if self.link.is_some() {
             Hover::Link
-        } else if terminal.is_mouse_tracking()? && !mods.contains(key::Mods::SHIFT) {
+        } else if reports_presses(terminal, mods)? {
             Hover::Report
         } else {
             Hover::Text
@@ -496,8 +501,7 @@ impl TerminalInput {
         let grid_ref_point = Point::Viewport(Self::viewport_point(surface, self.position));
         let to_report = match input.phase {
             PointerPhase::Press => {
-                let reporting =
-                    terminal.is_mouse_tracking()? && !input.mods.contains(key::Mods::SHIFT);
+                let reporting = reports_presses(terminal, input.mods)?;
                 self.selecting = !reporting && input.button == Some(mouse::Button::Left);
                 if self.selecting {
                     let grid_ref = terminal.grid_ref(grid_ref_point)?;
