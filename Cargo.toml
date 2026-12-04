@@ -13,7 +13,7 @@ benches-font.workspace = true
 benches-platform.workspace = true
 benches-plugin.workspace = true
 # Rune's defaults without `hunspell`, as nothing spell-checks.
-rune = { git = "https://github.com/anomalyco/rune", rev = "e3e98b7d72e963ada34c47f5640b8115ba0d5866", default-features = false, features = [
+rune = { git = "https://github.com/anomalyco/rune", rev = "52502c214c7dc274505d5425aaf8cee0338e417b", default-features = false, features = [
   "accessibility",
   "dbus",
   "embedded-fonts",
@@ -21,6 +21,7 @@ rune = { git = "https://github.com/anomalyco/rune", rev = "e3e98b7d72e963ada34c4
   "native-file-dialog",
   "ogg-audio",
   "svg",
+  "x11",
 ] }
 libghostty-vt.workspace = true
 wgpu = { version = "~30.0.2", default-features = false }
@@ -59,7 +60,7 @@ benches-core = { path = "crates/benches-core" }
 benches-font = { path = "crates/benches-font" }
 benches-plugin = { path = "crates/benches-plugin" }
 benches-platform = { path = "crates/benches-platform" }
-libghostty-vt = { git = "https://github.com/Uzaaft/libghostty-rs", rev = "d3a306c539b9049df22b2bb38bd5449fb4406ab1", features = [
+libghostty-vt = { git = "https://github.com/Uzaaft/libghostty-rs", rev = "2c9c7bc36e55c5bedec91e90fa3e3f3b615f846b", features = [
   "png",
 ] }
 anyhow = "1.0.105"
@@ -67,7 +68,8 @@ crossbeam-channel = "0.5"
 libc = "0.2"
 nix = { version = "0.32", features = ["term", "fs", "signal", "poll", "hostname", "user"] }
 objc2-core-foundation = "0.3"
-# The swash font backend, matching Rune's text stack so no new crates enter the lockfile.
+# The swash font backend. All but `swash` match Rune's text stack, so no second copies enter the
+# lockfile.
 fontique = { version = "0.12", default-features = false, features = [
   "std",
   "system",
@@ -90,14 +92,14 @@ tempfile = "3.27.0"
 # accesskit_atspi_common advertises a TableCell interface that only its accesskit_unix serves.
 # accesskit_windows is Windows-only.
 [patch.crates-io]
-accesskit_macos = { git = "https://github.com/anomalyco/rune", rev = "e3e98b7d72e963ada34c47f5640b8115ba0d5866" }
-winit = { git = "https://github.com/anomalyco/rune", rev = "e3e98b7d72e963ada34c47f5640b8115ba0d5866" }
-sctk-adwaita = { git = "https://github.com/anomalyco/rune", rev = "e3e98b7d72e963ada34c47f5640b8115ba0d5866" }
-parley_engine = { git = "https://github.com/anomalyco/rune", rev = "e3e98b7d72e963ada34c47f5640b8115ba0d5866" }
-wgpu-hal = { git = "https://github.com/anomalyco/rune", rev = "e3e98b7d72e963ada34c47f5640b8115ba0d5866" }
-naga = { git = "https://github.com/anomalyco/rune", rev = "e3e98b7d72e963ada34c47f5640b8115ba0d5866" }
-accesskit_atspi_common = { git = "https://github.com/anomalyco/rune", rev = "e3e98b7d72e963ada34c47f5640b8115ba0d5866" }
-accesskit_unix = { git = "https://github.com/anomalyco/rune", rev = "e3e98b7d72e963ada34c47f5640b8115ba0d5866" }
+accesskit_macos = { git = "https://github.com/anomalyco/rune", rev = "52502c214c7dc274505d5425aaf8cee0338e417b" }
+winit = { git = "https://github.com/anomalyco/rune", rev = "52502c214c7dc274505d5425aaf8cee0338e417b" }
+sctk-adwaita = { git = "https://github.com/anomalyco/rune", rev = "52502c214c7dc274505d5425aaf8cee0338e417b" }
+parley_engine = { git = "https://github.com/anomalyco/rune", rev = "52502c214c7dc274505d5425aaf8cee0338e417b" }
+wgpu-hal = { git = "https://github.com/anomalyco/rune", rev = "52502c214c7dc274505d5425aaf8cee0338e417b" }
+naga = { git = "https://github.com/anomalyco/rune", rev = "52502c214c7dc274505d5425aaf8cee0338e417b" }
+accesskit_atspi_common = { git = "https://github.com/anomalyco/rune", rev = "52502c214c7dc274505d5425aaf8cee0338e417b" }
+accesskit_unix = { git = "https://github.com/anomalyco/rune", rev = "52502c214c7dc274505d5425aaf8cee0338e417b" }
 
 [profile.release]
 lto = "thin"

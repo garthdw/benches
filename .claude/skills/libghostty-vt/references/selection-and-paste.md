@@ -9,7 +9,7 @@ A `selection::gesture::Gesture` per terminal interprets pointer streams. Reusabl
 - Release: `apply(gesture, terminal, Option<GridRef>)`, returns nothing.
 - Autoscroll: poll `gesture.autoscroll(&terminal)? -> Autoscroll::{None, Up, Down}` and drive `AutoscrollTickEvent::apply(gesture, terminal, viewport: point::Coordinate, geometry)` on a timer.
 - Install results with `terminal.set_selection(selection.as_ref())?`, which takes `&self`.
-- Selections and `GridRef`s are only valid until the next mutating terminal call. Use `track_grid_ref` to outlive that.
+- Selections and `GridRef`s are only valid until the next mutating terminal call. Use `track_grid_ref` to outlive that; its `TrackedGridRef<'alloc>` carries the terminal's allocator lifetime (`'static` for Benches' terminals).
 - Dropping a `Gesture` leaks tracked refs until the terminal drops; `gesture.reset(&terminal)` reclaims them.
 - Also: `select_all`, `select_line`, `select_word`, `select_output`.
 

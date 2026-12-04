@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use libghostty_vt::effect::ClipboardLocation;
 use rune::{
-    App, AppSpec, Chrome, ClipboardContent, FileDialogOptions, Ime, Key, KeyEvent,
+    App, AppSpec, Chrome, ClipboardContent, ColorScheme, FileDialogOptions, Ime, Key, KeyEvent,
     KeyboardDispatch, Live, MenuItem, Mods, PointerDispatch, Tx, Waker, WindowOptions,
 };
 
@@ -526,11 +526,7 @@ fn answer_clipboard_read(
     location: ClipboardLocation,
     text: Option<String>,
 ) {
-    if let Some(session) = state
-        .workspace
-        .sessions()
-        .find(|other| other.id() == session)
-    {
+    if let Some(session) = state.workspace.session_by_id(session) {
         session.clipboard_reply(location, text);
     }
 }
@@ -711,6 +707,17 @@ pub(crate) fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
         while let Some(event) = tab.session.next_event() {
             match event {
                 Event::Copied(text) => tx.copy(text),
+                Event::Selected(text) => tx.offer_primary_selection(move |_: &State| text.clone()),
+                Event::PastePrimary => {
+                    let session = tab.session.id();
+                    tx.read_primary_selection(move |state: &mut State, text, _| {
+                        if let Some(text) = text
+                            && let Some(session) = state.workspace.session_by_id(session)
+                        {
+                            session.paste(text, false);
+                        }
+                    });
+                }
                 Event::PasteRejected(text) if Some(tab.session.id()) == active => {
                     let session = tab.session.id();
                     push_confirm(&mut state.confirms, Confirm::Paste { session, text });
@@ -890,7 +897,8 @@ pub(crate) fn on_key(state: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
         state.session(),
         crate::input::map_key(event, tx.physical_key(), tx.key_base()),
     ) {
-        (Some(session), Some(key)) => {
+        (Some(session), Some(mut key)) => {
+            key.mods |= crate::input::lock_mods(tx.key_modifier_state());
             session.key(key);
             true
         }
@@ -975,6 +983,8 @@ pub(crate) fn window_app(
             transparent,
             ..WindowOptions::default()
         })
+        // The UI is always dark, so native menus shouldn't follow a light system.
+        .color_scheme(ColorScheme::Dark)
         // Otherwise macOS moves the window when a tab is dragged.
         .chrome(Chrome {
             drag_regions: true,
@@ -984,6 +994,8 @@ pub(crate) fn window_app(
         // Keys and clicks reach the PTY on receipt rather than at the next vblank.
         .keyboard_dispatch(KeyboardDispatch::Immediate)
         .pointer_dispatch(PointerDispatch::Immediate)
+        // A panic would end every shell. Debug builds still crash, so that tests and snapshots fail.
+        .recover_panics(!cfg!(debug_assertions))
         .on_ime(on_ime)
         .on_modifiers(|state, mods, _| modifiers_changed(state, mods))
         .menu_item(reload_menu_item())
@@ -1028,7 +1040,7 @@ mod tests {
     use benches_core::grid::Metrics;
     use benches_core::protocol::{Progress, ProgressKind};
     use benches_core::terminal_input::Hover;
-    use rune::{Cursor, Runtime};
+    use rune::{Cursor, KeyModifierState, PointerButton, Runtime};
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::time::Duration;
 
@@ -1225,6 +1237,64 @@ mod tests {
                 lines
                     .iter()
                     .any(|line| line.trim_end() == "ok")
+                    .then_some(())
+            },
+        );
+    }
+
+    #[test]
+    fn lock_keys_reach_a_program_using_the_kitty_keyboard_protocol() {
+        let mut state = State::default();
+        state
+            .workspace
+            .add_project(Project::new("/tmp".into(), vec![]));
+        let program = r#"sh -c 'printf "\033[>1uready\n"; cat'"#;
+        open_tab(&mut state, "shell", Some(program), None);
+        let mut runtime = runtime_with(state);
+        let wait_for = |runtime: &Runtime<State>, want: &str| {
+            let session = runtime.state.session().unwrap();
+            wait_until(
+                Duration::from_secs(15),
+                || format!("no {want}: {:#?}", session.grid().lines()),
+                || {
+                    let lines = session.grid().lines();
+                    lines.iter().any(|line| line.contains(want)).then_some(())
+                },
+            );
+        };
+        wait_for(&runtime, "ready");
+        runtime.set_key_modifier_state(
+            KeyModifierState::default()
+                .with_caps_lock(true)
+                .with_num_lock(true),
+        );
+        press(&mut runtime, Key::Up, Mods::default());
+        wait_for(&runtime, "^[[1;193A");
+    }
+
+    #[test]
+    fn a_middle_click_pastes_the_primary_selection() {
+        let mut state = State::default();
+        state
+            .workspace
+            .add_project(Project::new("/tmp".into(), vec![]));
+        open_tab(&mut state, "shell", Some("cat"), None);
+        let mut runtime = runtime_with(state);
+        let clipboard = rune::clipboard::memory();
+        clipboard.set_primary_text("picked");
+        runtime.use_clipboard(&clipboard);
+        let (x, y) = runtime.find("terminal").unwrap();
+        runtime.button_down(x, y, PointerButton::Middle);
+        runtime.button_up(x, y, PointerButton::Middle);
+        wait_until(
+            Duration::from_secs(5),
+            || "the selection never reached the program".to_owned(),
+            || {
+                runtime.frame(1.0 / 60.0);
+                let lines = runtime.state.session()?.grid().lines();
+                lines
+                    .iter()
+                    .any(|line| line.trim_end() == "picked")
                     .then_some(())
             },
         );

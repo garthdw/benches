@@ -60,6 +60,10 @@ pub struct Progress {
 /// Sent from the actor for the UI to pick up in `poll`.
 pub enum Event {
     Copied(String),
+    /// The pointer finished selecting this text, for Linux's primary selection.
+    Selected(String),
+    /// A middle click asked for the primary selection.
+    PastePrimary,
     /// A program set the clipboard (OSC 52); `ask` is whether the user must agree first.
     ClipboardWrite {
         text: String,
