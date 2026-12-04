@@ -23,7 +23,9 @@ use benches_core::actor::{Actor, store, terminate};
 use benches_core::config::Config;
 use benches_core::grid::{Grid, Surface, bundled_terminfo, terminfo_name};
 use benches_core::protocol::{Event, Msg, Visibility};
-use benches_core::terminal_input::{Hover, KeyInput, PointerInput, PointerPhase, WheelInput};
+use benches_core::terminal_input::{
+    Hover, KeyInput, LINK_MODS, PointerInput, PointerPhase, WheelInput,
+};
 use benches_platform::{
     FALLBACK_LOCALE, foreground_process_group, open_pty, process_cwd, process_name, system_locale,
 };
@@ -146,6 +148,8 @@ pub struct Session {
     reported_cwd: Arc<Mutex<Option<PathBuf>>>,
     events: Receiver<Event>,
     sent_surface: std::cell::Cell<Option<Surface>>,
+    /// Modifiers waiting for `place_pointer`.
+    unplaced_mods: std::cell::Cell<Option<key::Mods>>,
     visibility: std::cell::Cell<Visibility>,
     /// Starts as the actor does.
     focused: std::cell::Cell<bool>,
@@ -269,6 +273,7 @@ impl Session {
             reported_cwd,
             events,
             sent_surface: std::cell::Cell::new(None),
+            unplaced_mods: std::cell::Cell::new(None),
             visibility: std::cell::Cell::new(Visibility::Shown),
             focused: std::cell::Cell::new(true),
             finished,
@@ -287,6 +292,7 @@ impl Session {
             reported_cwd: Arc::default(),
             events: unbounded().1,
             sent_surface: std::cell::Cell::new(None),
+            unplaced_mods: std::cell::Cell::new(None),
             visibility: std::cell::Cell::new(Visibility::Shown),
             focused: std::cell::Cell::new(true),
             finished: bounded(0).1,
@@ -361,7 +367,21 @@ impl Session {
     }
 
     pub fn pointer(&self, input: PointerInput) {
+        self.unplaced_mods.set(None);
         self.send(Msg::Pointer(input));
+    }
+
+    /// Finds the link under a still pointer, once, after `modifiers` held the link modifier back.
+    pub fn place_pointer(&self, x: f32, y: f32) {
+        if let Some(mods) = self.unplaced_mods.take() {
+            self.pointer(PointerInput {
+                phase: PointerPhase::Move,
+                button: None,
+                x,
+                y,
+                mods,
+            });
+        }
     }
 
     pub fn wheel(&self, input: WheelInput) {
@@ -383,7 +403,14 @@ impl Session {
     }
 
     pub fn modifiers(&self, mods: key::Mods) {
-        self.send(Msg::Modifiers(mods));
+        // Pointer moves over plain text go unsent, so the actor's position may be out of date.
+        let unplaced = self.hover() == Hover::Text && mods.contains(LINK_MODS);
+        self.unplaced_mods.set(unplaced.then_some(mods));
+        self.send(Msg::Modifiers(if unplaced {
+            mods.difference(LINK_MODS)
+        } else {
+            mods
+        }));
     }
 
     pub fn hover_scrollbar(&self, hovered: bool) {
@@ -523,7 +550,7 @@ mod tests {
     use benches_core::config::Theme;
     use benches_core::grid::{FRAME, GridBuilder, Presentation, Scrollbar, new_terminal};
     use benches_core::protocol::{Progress, ProgressKind};
-    use benches_core::terminal_input::{LINK_MODS, TerminalInput};
+    use benches_core::terminal_input::TerminalInput;
     use benches_core::test_support::{TEST_SURFACE, pointer_at, wheel_by};
     use libghostty_vt::color::Rgb;
     use libghostty_vt::style::Underline;
@@ -915,6 +942,28 @@ mod tests {
             Duration::from_secs(15),
             || "the underline never cleared".to_owned(),
             || (!underlined(&session)).then_some(()),
+        );
+    }
+
+    #[test]
+    fn command_finds_the_link_under_a_pointer_whose_moves_went_unsent() {
+        let session = spawn_shell();
+        session.resize(TEST_SURFACE);
+        type_line(&session, "clear; echo https://a.te/x");
+        wait_for_line(&session, "https://a.te/x");
+        let row = session
+            .grid()
+            .lines()
+            .iter()
+            .position(|line| line.trim_end() == "https://a.te/x")
+            .unwrap();
+        session.modifiers(LINK_MODS);
+        let at = pointer_at(PointerPhase::Move, 3, u16::try_from(row).unwrap());
+        session.place_pointer(at.x, at.y);
+        wait_until(
+            Duration::from_secs(15),
+            || "the link was never found".to_owned(),
+            || (session.hover() == Hover::Link).then_some(()),
         );
     }
 
@@ -1362,6 +1411,18 @@ mod tests {
             let want = want.map(|(kind, percent)| Progress { kind, percent });
             assert_eq!(progress_events(&session), [want]);
         }
+    }
+
+    #[test]
+    fn repeated_progress_is_sent_once() {
+        let session = spawn_shell();
+        let report = "printf '\\033]9;4;1;50\\a'";
+        type_line(&session, &format!("{report}; echo one"));
+        wait_for_line(&session, "one");
+        assert_eq!(progress_events(&session).len(), 1);
+        type_line(&session, &format!("{report}; echo two"));
+        wait_for_line(&session, "two");
+        assert_eq!(progress_events(&session), []);
     }
 
     #[test]

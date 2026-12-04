@@ -119,20 +119,22 @@ fn scrollbar_strip(
 fn terminal_surface(
     mark: u32,
     key: &str,
-    workspace: &Workspace,
+    state: &State,
     pick: fn(&Workspace) -> Option<&Session>,
 ) -> El {
     let drawer = match mark {
         OVERLAY_MARK => None,
         _ => Some(mark == DRAWER_MARK),
     };
-    let scrollable = pick(workspace).is_some_and(|session| session.grid().scrollbar.is_some());
-    let cursor = match pick(workspace).map(Session::hover) {
-        Some(Hover::Link) => Cursor::Pointer,
-        Some(Hover::Report) => Cursor::Default,
-        Some(Hover::Text) | None => Cursor::Text,
+    let session = pick(&state.workspace);
+    let scrollable = session.is_some_and(|session| session.grid().scrollbar.is_some());
+    let hover = session.map_or(Hover::Text, Session::hover);
+    let cursor = match hover {
+        Hover::Link => Cursor::Pointer,
+        Hover::Report => Cursor::Default,
+        Hover::Text => Cursor::Text,
     };
-    effect(mark)
+    let surface = effect(mark)
         .key(key)
         .cursor(cursor)
         .pointer_buttons([PointerButton::Middle])
@@ -155,18 +157,6 @@ fn terminal_surface(
                 send_pointer(session, phase, button, event.x, event.y, tx.mods());
             }
         })
-        .on_pointer_move_local(move |state: &mut State, event: PointerEvent, tx: &mut Tx| {
-            let session = pick(&state.workspace);
-            send_pointer(
-                session,
-                PointerPhase::Move,
-                None,
-                event.x,
-                event.y,
-                tx.mods(),
-            );
-            tx.live_only();
-        })
         .on_wheel(move |state: &mut State, event: WheelEvent, tx: &mut Tx| {
             if let Some(session) = pick(&state.workspace) {
                 session.wheel(WheelInput {
@@ -178,7 +168,23 @@ fn terminal_surface(
             }
             tx.live_only();
             true
-        })
+        });
+    // Rune draws a frame for each move a handler takes, and over plain text a move does nothing.
+    if hover == Hover::Text && !state.command_held {
+        return surface;
+    }
+    surface.on_pointer_move_local(move |state: &mut State, event: PointerEvent, tx: &mut Tx| {
+        let session = pick(&state.workspace);
+        send_pointer(
+            session,
+            PointerPhase::Move,
+            None,
+            event.x,
+            event.y,
+            tx.mods(),
+        );
+        tx.live_only();
+    })
 }
 
 fn status_text(status: &Status) -> &str {
@@ -702,10 +708,11 @@ fn restart_notice(state: &State, theme: &tok::Theme) -> Option<El> {
 /// The caret, composition and confirmations belong to whichever terminal takes keys.
 fn focus_overlays(state: &State, theme: &tok::Theme) -> Vec<El> {
     let mut overlays = Vec::new();
-    if let Some([x, y, width, height]) = state.caret {
+    if let Some([width, height]) = state.caret_size {
         overlays.push(
             el().key("caret")
-                .absolute(x, y)
+                .absolute(0.0, 0.0)
+                .live_offset(&state.caret)
                 .size(width, height)
                 .ime_cursor()
                 // Lets Wayland virtual keyboards drop accent popups that would block key repeat.
@@ -715,7 +722,8 @@ fn focus_overlays(state: &State, theme: &tok::Theme) -> Vec<El> {
         if !state.preedit.is_empty() {
             overlays.push(
                 el().key("preedit")
-                    .absolute(x, y)
+                    .absolute(0.0, 0.0)
+                    .live_offset(&state.caret)
                     .fill(theme.bg)
                     .child(text(state.preedit.clone()).color(theme.text)),
             );
@@ -848,7 +856,7 @@ fn drawer(
                     terminal_surface(
                         DRAWER_MARK,
                         "drawer-terminal",
-                        &state.workspace,
+                        state,
                         Workspace::drawer_session,
                     )
                     .w_full()
@@ -884,7 +892,7 @@ fn overlay_layer(state: &State, theme: &tok::Theme, overlays: Vec<El>) -> El {
                     terminal_surface(
                         OVERLAY_MARK,
                         "overlay-terminal",
-                        &state.workspace,
+                        state,
                         Workspace::overlay_session,
                     )
                     .w_full()
@@ -969,16 +977,11 @@ pub(crate) fn view(state: &State, cx: &mut Cx<State>) -> El {
         .min_w(0.0)
         .child(tab_strip(state, cx, &theme, accent))
         .child(
-            terminal_surface(
-                TERMINAL_MARK,
-                "terminal",
-                &state.workspace,
-                Workspace::active_session,
-            )
-            .w_full()
-            .grow(1.0)
-            .min_h(0.0)
-            .children(overlays),
+            terminal_surface(TERMINAL_MARK, "terminal", state, Workspace::active_session)
+                .w_full()
+                .grow(1.0)
+                .min_h(0.0)
+                .children(overlays),
         )
         .children(tray_bar)
         .children(drawer)
