@@ -896,7 +896,8 @@ pub(crate) fn on_key(state: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
         state.session(),
         crate::input::map_key(event, tx.physical_key(), tx.key_base()),
     ) {
-        (Some(session), Some(key)) => {
+        (Some(session), Some(mut key)) => {
+            key.mods |= crate::input::lock_mods(tx.key_modifier_state());
             session.key(key);
             true
         }
@@ -1034,7 +1035,7 @@ mod tests {
     use benches_core::grid::Metrics;
     use benches_core::protocol::{Progress, ProgressKind};
     use benches_core::terminal_input::Hover;
-    use rune::{Cursor, Runtime};
+    use rune::{Cursor, KeyModifierState, Runtime};
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::time::Duration;
 
@@ -1234,6 +1235,36 @@ mod tests {
                     .then_some(())
             },
         );
+    }
+
+    #[test]
+    fn lock_keys_reach_a_program_using_the_kitty_keyboard_protocol() {
+        let mut state = State::default();
+        state
+            .workspace
+            .add_project(Project::new("/tmp".into(), vec![]));
+        let program = r#"sh -c 'printf "\033[>1uready\n"; cat'"#;
+        open_tab(&mut state, "shell", Some(program), None);
+        let mut runtime = runtime_with(state);
+        let wait_for = |runtime: &Runtime<State>, want: &str| {
+            let session = runtime.state.session().unwrap();
+            wait_until(
+                Duration::from_secs(15),
+                || format!("no {want}: {:#?}", session.grid().lines()),
+                || {
+                    let lines = session.grid().lines();
+                    lines.iter().any(|line| line.contains(want)).then_some(())
+                },
+            );
+        };
+        wait_for(&runtime, "ready");
+        runtime.set_key_modifier_state(
+            KeyModifierState::default()
+                .with_caps_lock(true)
+                .with_num_lock(true),
+        );
+        press(&mut runtime, Key::Up, Mods::default());
+        wait_for(&runtime, "^[[1;193A");
     }
 
     #[test]

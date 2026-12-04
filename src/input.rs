@@ -1,6 +1,8 @@
 use libghostty_vt::key::{Key as Vt, Mods as VtMods};
 use libghostty_vt::mouse;
-use rune::{Key, KeyEvent, KeyPlatform, Mods, Phase, PhysicalKeyCode as Code, Tx};
+use rune::{
+    Key, KeyEvent, KeyModifierState, KeyPlatform, Mods, Phase, PhysicalKeyCode as Code, Tx,
+};
 
 use crate::app::State;
 use crate::session::Session;
@@ -13,6 +15,13 @@ pub fn vt_mods(mods: Mods) -> VtMods {
     out.set(VtMods::ALT, mods.alt);
     out.set(VtMods::CTRL, mods.ctrl);
     out.set(VtMods::SUPER, mods.logo);
+    out
+}
+
+pub(crate) fn lock_mods(state: KeyModifierState) -> VtMods {
+    let mut out = VtMods::empty();
+    out.set(VtMods::CAPS_LOCK, state.caps_lock());
+    out.set(VtMods::NUM_LOCK, state.num_lock());
     out
 }
 
@@ -370,6 +379,32 @@ mod tests {
         };
         if let Some(expected) = line_editing(&event, KeyPlatform::current()) {
             assert_eq!(map_key(&event, Some(Code::Backspace), None), Some(expected));
+        }
+    }
+
+    #[test]
+    fn lock_keys_leave_typing_and_line_editing_alone() {
+        let locks = VtMods::CAPS_LOCK | VtMods::NUM_LOCK;
+        let left = KeyEvent {
+            key: Key::Left,
+            mods: Mods {
+                alt: true,
+                ..Mods::default()
+            },
+        };
+        let typed = map_text("A", Mods::default(), Some(Code::KeyA), Some('a'));
+        let edited = line_editing(&left, KeyPlatform::Mac).unwrap();
+        for modes in ["", "\x1b[>1u"] {
+            let mut terminal = new_terminal(20, 5).unwrap();
+            terminal.vt_write(modes.as_bytes());
+            for (input, bytes) in [(&typed, &b"A"[..]), (&edited, b"\x1bb")] {
+                let input = KeyInput {
+                    mods: input.mods | locks,
+                    ..input.clone()
+                };
+                let sent = TerminalInput::new().unwrap().key(&mut terminal, input);
+                assert_eq!(sent.unwrap(), bytes, "{modes:?}");
+            }
         }
     }
 
