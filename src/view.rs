@@ -53,6 +53,11 @@ static LOCK_ICON: Icon = Icon {
     body: r#"<rect x="5" y="11" width="14" height="9.5" rx="2" fill="currentColor"/><path d="M8 11V8a4 4 0 0 1 8 0v3" fill="none" stroke="currentColor" stroke-width="1.8"/>"#,
 };
 
+/// Marks failures, and controls that end a program.
+pub(crate) fn danger() -> Color {
+    rune::color::oklch(0.66, 0.2, 25.0)
+}
+
 fn dot(color: Color) -> El {
     el().size(DOT, DOT).radius(DOT / 2.0).fill(color)
 }
@@ -224,10 +229,7 @@ fn progress_bar(theme: &tok::Theme, accent: Color, progress: Option<Progress>) -
     let progress = progress?;
     let (color, width) = match progress.kind {
         ProgressKind::Normal => (accent, f32::from(progress.percent)),
-        ProgressKind::Error => (
-            rune::color::oklch(0.66, 0.2, 25.0),
-            f32::from(progress.percent),
-        ),
+        ProgressKind::Error => (danger(), f32::from(progress.percent)),
         ProgressKind::Paused => (
             rune::color::oklch(0.8, 0.15, 85.0),
             f32::from(progress.percent),
@@ -247,9 +249,9 @@ fn progress_bar(theme: &tok::Theme, accent: Color, progress: Option<Progress>) -
 
 fn status_dot(theme: &tok::Theme, tab: &Tab) -> El {
     dot(match &tab.status {
-        Status::Running if tab.command_failed => rune::color::oklch(0.66, 0.2, 25.0),
+        Status::Running if tab.command_failed => danger(),
         Status::Running => rune::color::oklch(0.74, 0.17, 150.0),
-        Status::Failed(_) => rune::color::oklch(0.66, 0.2, 25.0),
+        Status::Failed(_) => danger(),
         Status::Stopped | Status::Exited => theme.text_secondary,
     })
 }

@@ -1048,7 +1048,7 @@ pub(crate) fn view(state: &State, theme: &tok::Theme) -> Option<El> {
                     .children(state.palette.error.as_deref().map(|error| {
                         text(error)
                             .key("palette-error")
-                            .color(rune::color::oklch(0.66, 0.2, 25.0))
+                            .color(crate::view::danger())
                             .px(10.0)
                             .py(4.0)
                     }))
