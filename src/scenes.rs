@@ -313,6 +313,10 @@ pub(crate) const SCENES: &[Scene] = &[
         });
         state.confirms.push(Confirm::Close { session });
     }),
+    ("quit-confirm", |state| {
+        show_workspace_scene(state);
+        state.confirms.push(Confirm::Quit);
+    }),
     ("secure-input", |state| {
         let mut grid = fixture_grid(b"[sudo] password for me: ");
         grid.password_input = true;

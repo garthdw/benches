@@ -271,6 +271,10 @@ impl Workspace {
         self.projects.iter_mut().flat_map(Project::tabs_mut)
     }
 
+    pub fn runs_program(&self) -> bool {
+        self.projects.iter().any(Project::runs_program)
+    }
+
     pub fn project_index(&self, root: &std::path::Path) -> Option<usize> {
         self.projects
             .iter()

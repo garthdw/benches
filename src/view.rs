@@ -610,6 +610,11 @@ fn focus_overlays(state: &State, theme: &tok::Theme) -> Vec<El> {
                 "A program is still running here".to_owned(),
                 "Close",
             ),
+            Confirm::Quit => (
+                "quit-confirm",
+                "A program is still running".to_owned(),
+                "Quit",
+            ),
             Confirm::CloseProject { root } => {
                 let name = state
                     .workspace
