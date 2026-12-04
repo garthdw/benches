@@ -371,6 +371,18 @@ impl Workspace {
         Some(project)
     }
 
+    /// Keeps the selected project selected.
+    pub fn move_project(&mut self, from: usize, to: usize) {
+        move_item(&mut self.projects, &mut self.active, from, to);
+    }
+
+    /// Moves a tab of the active project, keeping the selected tab selected.
+    pub fn move_tab(&mut self, from: usize, to: usize) {
+        if let Some(project) = self.project_mut() {
+            move_item(&mut project.tabs, &mut project.active_tab, from, to);
+        }
+    }
+
     pub fn add_tray(&mut self, tab: Tab) {
         if let Some(project) = self.project_mut() {
             project.tray.push(tab);
@@ -583,6 +595,22 @@ impl Workspace {
             }
         }
         self.sync_focus();
+    }
+}
+
+/// Moves item `from` to `to`, with `selected` following the item it points at.
+fn move_item<T>(items: &mut Vec<T>, selected: &mut usize, from: usize, to: usize) {
+    if from >= items.len() || to >= items.len() {
+        return;
+    }
+    let item = items.remove(from);
+    items.insert(to, item);
+    if *selected == from {
+        *selected = to;
+    } else if (from..=to).contains(selected) {
+        *selected -= 1;
+    } else if (to..=from).contains(selected) {
+        *selected += 1;
     }
 }
 
@@ -799,6 +827,21 @@ mod tests {
         workspace.add_tab(tab("lazygit"));
         assert_eq!(workspace.projects[1].tabs.len(), 2);
         assert_eq!(active_title(&workspace), Some("lazygit"));
+    }
+
+    #[test]
+    fn moving_an_item_keeps_the_same_one_selected() {
+        for from in 0..4 {
+            for to in 0..4 {
+                for selected in 0..4 {
+                    let mut items = vec![0, 1, 2, 3];
+                    let mut now_selected = selected;
+                    move_item(&mut items, &mut now_selected, from, to);
+                    assert_eq!(items[to], from);
+                    assert_eq!(items[now_selected], selected);
+                }
+            }
+        }
     }
 
     #[test]

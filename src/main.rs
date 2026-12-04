@@ -6,6 +6,7 @@ mod keymap;
 mod palette;
 mod plugins;
 mod render;
+mod reorder;
 mod scenes;
 mod secure_input;
 mod session;
