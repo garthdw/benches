@@ -13,13 +13,13 @@ pub struct Searcher {
     search: Option<Search<'static>>,
     buffer: MatchBuffer,
     /// The selected match's first cell; libghostty only reports the selection when it moves.
-    selected: Option<TrackedGridRef>,
+    selected: Option<TrackedGridRef<'static>>,
 }
 
 fn track(
-    terminal: &Terminal<'_>,
+    terminal: &Terminal<'static>,
     selected: Option<Match<'_, '_, '_>>,
-) -> Result<Option<TrackedGridRef>> {
+) -> Result<Option<TrackedGridRef<'static>>> {
     let Some(selected) = selected else {
         return Ok(None);
     };
@@ -65,7 +65,7 @@ fn rows(
 
 impl Searcher {
     /// An empty query ends the search. A new one selects the first match, scrolling to it.
-    pub fn set(&mut self, terminal: &mut Terminal<'_>, query: &str) -> Result<()> {
+    pub fn set(&mut self, terminal: &mut Terminal<'static>, query: &str) -> Result<()> {
         if query.is_empty() {
             self.search = None;
             self.selected = None;
@@ -82,7 +82,7 @@ impl Searcher {
     }
 
     /// Wraps around, and scrolls to the match.
-    pub(crate) fn step(&mut self, terminal: &mut Terminal<'_>, older: bool) -> Result<()> {
+    pub(crate) fn step(&mut self, terminal: &mut Terminal<'static>, older: bool) -> Result<()> {
         if let Some(search) = &mut self.search {
             let selected = if older {
                 search.select_next(terminal)?
