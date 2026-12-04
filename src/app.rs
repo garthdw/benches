@@ -1544,6 +1544,21 @@ mod tests {
     }
 
     #[test]
+    fn only_the_newest_confirmation_shows() {
+        let mut runtime = command_tab_runtime();
+        press_command(&mut runtime, Command::CloseTab);
+        reject_paste(&mut runtime);
+        runtime.invalidate();
+        settle(&mut runtime);
+        assert!(runtime.find("paste-confirm").is_some());
+        assert!(runtime.find("close-confirm").is_none());
+        click(&mut runtime, "paste-confirm-no");
+        settle(&mut runtime);
+        assert!(runtime.find("paste-confirm").is_none());
+        assert!(runtime.find("close-confirm").is_some());
+    }
+
+    #[test]
     fn enter_confirms_closing_a_running_command() {
         let mut runtime = command_tab_runtime();
         press_command(&mut runtime, Command::CloseTab);

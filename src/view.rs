@@ -14,7 +14,7 @@ use crate::app::{
 };
 use crate::find;
 use crate::input::{self, focus_on_press, pointer_phase, send_pointer};
-use crate::keymap::Command;
+use crate::keymap::{Command, chord_hint};
 use crate::palette::{self, open_palette};
 use crate::render;
 use crate::reorder::List;
@@ -38,6 +38,7 @@ pub(crate) const SIDEBAR_WIDTH: f32 = 200.0;
 /// The sidebar's top padding too, so the traffic lights clear the first project.
 const TAB_STRIP_HEIGHT: f32 = 36.0;
 const TAB_MAX_WIDTH: f32 = 220.0;
+const CONFIRM_MAX_WIDTH: f32 = 360.0;
 /// The collapsed sidebar: narrower than the traffic lights, which sit above its tabs.
 pub(crate) const RAIL_WIDTH: f32 = 44.0;
 const RAIL_TAB: f32 = 32.0;
@@ -454,48 +455,140 @@ fn tab_strip(state: &State, cx: &Cx<State>, theme: &tok::Theme, accent: Color) -
         }))
 }
 
-const CONFIRM_BAR_PITCH: f32 = 40.0;
-
-fn confirm_bar(
-    theme: &tok::Theme,
-    key: &'static str,
-    message: String,
-    action: &'static str,
-    y: f32,
-    resolve: impl Fn(&mut State, &mut Tx, bool) + Clone + 'static,
-) -> El {
-    row()
-        .key(key)
-        .absolute(12.0, y)
-        .gap(8.0)
-        .items_center()
-        .px(10.0)
-        .py(6.0)
-        .radius(6.0)
-        .fill(theme.card)
-        .child(text(message).color(theme.text))
+pub(crate) fn keycap(theme: &tok::Theme, hint: impl Into<String>) -> El {
+    el().px(5.0)
+        .py(1.0)
+        .radius(4.0)
+        .fill(theme.control_track)
         .child(
-            bar_button(theme, format!("{key}-yes"), action).on_press_tx({
-                let resolve = resolve.clone();
-                move |state: &mut State, tx: &mut Tx| resolve(state, tx, true)
-            }),
-        )
-        .child(
-            bar_button(theme, format!("{key}-no"), "Cancel")
-                .on_press_tx(move |state: &mut State, tx: &mut Tx| resolve(state, tx, false)),
+            text(hint)
+                .font(tok::type_::LABEL)
+                .color(theme.text_secondary),
         )
 }
 
+/// Asks the newest of the pending confirms, which Enter and Escape answer.
+fn confirm_card(state: &State, theme: &tok::Theme) -> Option<El> {
+    let index = state.confirms.len().checked_sub(1)?;
+    let running = "A program is still running.";
+    let (key, title, detail, action) = match state.confirms.get(index)? {
+        Confirm::Paste { .. } => (
+            "paste-confirm",
+            "Paste this text?".to_owned(),
+            "It could run commands.",
+            bar_button(theme, "paste-confirm-yes", "Paste"),
+        ),
+        Confirm::ClipboardWrite { .. } => (
+            "clipboard-write-confirm",
+            "Replace your clipboard?".to_owned(),
+            "A program wants to write to it.",
+            bar_button(theme, "clipboard-write-confirm-yes", "Allow"),
+        ),
+        Confirm::ClipboardRead { .. } => (
+            "clipboard-read-confirm",
+            "Share your clipboard?".to_owned(),
+            "A program wants to read it.",
+            bar_button(theme, "clipboard-read-confirm-yes", "Allow"),
+        ),
+        Confirm::Close { .. } => {
+            let name = (state.workspace.focused_tab()).map_or("this", |(_, tab)| tab.label());
+            (
+                "close-confirm",
+                format!("Close {name}?"),
+                running,
+                danger_button(theme, "close-confirm-yes", "Close"),
+            )
+        }
+        Confirm::Quit => (
+            "quit-confirm",
+            "Quit Benches?".to_owned(),
+            running,
+            danger_button(theme, "quit-confirm-yes", "Quit"),
+        ),
+        Confirm::CloseProject { root } => {
+            let name = state
+                .workspace
+                .project_index(root)
+                .and_then(|index| state.workspace.projects.get(index))
+                .map_or("this project", |project| &project.name);
+            (
+                "close-confirm",
+                format!("Close {name}?"),
+                running,
+                danger_button(theme, "close-confirm-yes", "Close"),
+            )
+        }
+    };
+    let answer = |button: El, hint: String, confirmed: bool| {
+        button
+            .child(keycap(theme, hint))
+            .on_press_tx(move |state: &mut State, tx: &mut Tx| {
+                resolve_confirm(state, index, confirmed, tx);
+            })
+    };
+    let cancel = bar_button(theme, format!("{key}-no"), "Cancel");
+    let card = col()
+        .key(key)
+        .max_w(CONFIRM_MAX_WIDTH)
+        .gap(4.0)
+        .padding(14.0)
+        .radius(10.0)
+        .fill(theme.card)
+        .border(1.0, theme.card_border)
+        .shadow(12.0, 40.0, theme.shadow)
+        // Keeps clicks between the buttons from reaching the terminal.
+        .on_press(|_: &mut State| {})
+        .child(
+            text(title)
+                .font(tok::type_::TITLE)
+                .color(theme.text)
+                .truncate(),
+        )
+        .child(text(detail).color(theme.text_secondary))
+        .child(
+            row()
+                .pt(8.0)
+                .gap(8.0)
+                .justify_end()
+                .child(answer(cancel, "esc".to_owned(), false))
+                .child(answer(action, chord_hint("enter"), true)),
+        );
+    Some(
+        col()
+            .key("confirm-layer")
+            .pin(Some(12.0), Some(12.0), Some(12.0), None)
+            .items_center()
+            .child(card),
+    )
+}
+
 fn bar_button(theme: &tok::Theme, key: impl Into<String>, label: &'static str) -> El {
-    reactive(theme, el())
+    filled_button(theme, key, label, theme.bg, theme.text)
+}
+
+/// A button that ends a program.
+fn danger_button(theme: &tok::Theme, key: impl Into<String>, label: &'static str) -> El {
+    filled_button(theme, key, label, danger().alpha(0.15), danger())
+}
+
+fn filled_button(
+    theme: &tok::Theme,
+    key: impl Into<String>,
+    label: &'static str,
+    fill: Color,
+    color: Color,
+) -> El {
+    reactive(theme, row())
         .key(key.into())
         .role("button")
         .label(label)
+        .items_center()
+        .gap(6.0)
         .px(10.0)
         .py(4.0)
         .radius(6.0)
-        .fill(theme.bg)
-        .child(text(label).color(theme.text))
+        .fill(fill)
+        .child(text(label).color(color))
 }
 
 /// A notice along the top of the window. Only its buttons answer it, so nothing typed can.
@@ -603,62 +696,6 @@ fn focus_overlays(state: &State, theme: &tok::Theme) -> Vec<El> {
             );
         }
     }
-    // Enter and Escape answer the newest, drawn last, so it carries the key hint.
-    for (index, confirm) in state.confirms.iter().enumerate() {
-        let (key, message, action) = match confirm {
-            Confirm::Paste { .. } => (
-                "paste-confirm",
-                "This paste could run commands".to_owned(),
-                "Paste",
-            ),
-            Confirm::ClipboardWrite { .. } => (
-                "clipboard-write-confirm",
-                "Replace your clipboard?".to_owned(),
-                "Allow",
-            ),
-            Confirm::ClipboardRead { .. } => (
-                "clipboard-read-confirm",
-                "Share your clipboard?".to_owned(),
-                "Allow",
-            ),
-            Confirm::Close { .. } => (
-                "close-confirm",
-                "A program is still running here".to_owned(),
-                "Close",
-            ),
-            Confirm::Quit => (
-                "quit-confirm",
-                "A program is still running".to_owned(),
-                "Quit",
-            ),
-            Confirm::CloseProject { root } => {
-                let name = state
-                    .workspace
-                    .project_index(root)
-                    .and_then(|index| state.workspace.projects.get(index))
-                    .map_or("here", |project| &project.name);
-                (
-                    "close-confirm",
-                    format!("A program is still running in {name}"),
-                    "Close",
-                )
-            }
-        };
-        let message = if index + 1 == state.confirms.len() {
-            format!("{message} · Enter / Esc")
-        } else {
-            message
-        };
-        let y = 12.0 + index as f32 * CONFIRM_BAR_PITCH;
-        overlays.push(confirm_bar(
-            theme,
-            key,
-            message,
-            action,
-            y,
-            move |state, tx, confirmed| resolve_confirm(state, index, confirmed, tx),
-        ));
-    }
     overlays.extend(find::view(state, theme));
     if let Some((_, tab)) = state.workspace.focused_tab()
         && tab.status != Status::Running
@@ -677,6 +714,7 @@ fn focus_overlays(state: &State, theme: &tok::Theme) -> Vec<El> {
                 ),
         );
     }
+    overlays.extend(confirm_card(state, theme));
     overlays
 }
 
