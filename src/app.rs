@@ -993,6 +993,8 @@ pub(crate) fn window_app(
         // Keys and clicks reach the PTY on receipt rather than at the next vblank.
         .keyboard_dispatch(KeyboardDispatch::Immediate)
         .pointer_dispatch(PointerDispatch::Immediate)
+        // A panic would end every shell. Debug builds still crash, so that tests and snapshots fail.
+        .recover_panics(!cfg!(debug_assertions))
         .on_ime(on_ime)
         .on_modifiers(|state, mods, _| modifiers_changed(state, mods))
         .menu_item(reload_menu_item())

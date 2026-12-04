@@ -30,6 +30,7 @@ Other hooks are builder methods on `App`, not spec fields. `RuntimeConfig` copie
 | `on_close`, `on_quit` | `fn(&mut S, &mut Tx)` | `on_close` runs for the close button, `Tx::close_window`, `AppHandle::close` and macOS Quit; its `tx.quit()` quits. `Tx::quit` runs every window's `on_quit` and no `on_close` |
 | `on_reopen` | `fn(&mut S, bool, &mut Tx) -> bool` | |
 | `on_open_url` | `fn(&mut S, &str, &mut Tx)` | |
+| `recover_panics`, `recover_panics_with`, `on_panic` | `bool`; a fallback view; `Fn(&mut S, &PanicReport, &mut Tx)` | Catches panics in `view`, `poll`, handlers and updates, and shows a fallback with Reload; not a `Compositor`'s or another thread's. Headless runs recover too, so Benches enables it only in release builds |
 | `on_window`, `on_ready` | `impl FnMut(&WindowHandle)` | `WindowHandle::with_raw_handle` gives the raw handle only, no winit `Window`. `WindowHandle::scale()` is the scale factor without a placement read; `display()` the `Display` it is on; `set_size_limits(min, max)` changes limits live. Headless runs skip `on_ready` unless `--realtime` |
 | `on_frame_encoded`, `on_frame_presented`, `on_frame_drawn` | `impl FnMut` | `on_frame_stage`, `on_window_key`, `on_window_focus` add read-only per-stage timing, correlated by `seq`, for latency work |
 | `settle_ready(timeout, ready)` | `Duration`, `impl FnMut(&S) -> bool` | Headless `--settle` only: keeps running zero-dt frames (polls included, waking on the `Waker`) until `ready` or `timeout`; a timeout warns and `--tree` records `"settle"` |
