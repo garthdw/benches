@@ -892,21 +892,21 @@ fn select_on_pointer_move(index: usize) -> impl Fn(&mut State, PointerPress) {
 }
 
 pub(crate) fn view(state: &State, theme: &tok::Theme) -> Option<El> {
-    let pill =
-        |key, label: &str, active, marker| crate::view::pill(theme, key, label, active, marker);
+    let row_label =
+        |key, label: &str| crate::view::pill_spans(theme, key, label, false, None, Vec::new());
     state.palette.open.then(|| {
         let rows = state.palette_rows(state.command_held);
         let plugins = state.fleet.plugins();
         let (return_key, command_return) = (chord_hint("enter"), chord_hint("mod+enter"));
         let elements: Vec<El> = if let Some(busy) = &state.palette.busy {
-            vec![pill("palette-0".to_owned(), &busy.label, false, None).w_full()]
+            vec![row_label("palette-0".to_owned(), &busy.label).w_full()]
         } else if let Some(page) = &state.palette.page {
             let visible = state.visible_rows();
             let selected = state.palette.selected.min(visible.len().saturating_sub(1));
             let placeholder = page
                 .pending
                 .is_some()
-                .then(|| pill("palette-0".to_owned(), &page.loading, false, None).w_full());
+                .then(|| row_label("palette-0".to_owned(), &page.loading).w_full());
             let page_rows = visible.iter().enumerate().map(|(index, visible)| {
                 let label_len = visible.row.label.len();
                 let spans = highlight(theme, &visible.shown, label_len, &visible.positions);
@@ -977,7 +977,7 @@ pub(crate) fn view(state: &State, theme: &tok::Theme) -> Option<El> {
                             Color::TRANSPARENT
                         })
                         .child(
-                            pill(format!("palette-{index}-label"), &label, false, None)
+                            row_label(format!("palette-{index}-label"), &label)
                                 .child(shortcuts)
                                 .justify_between()
                                 .w_full(),
