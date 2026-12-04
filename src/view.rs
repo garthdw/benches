@@ -216,9 +216,16 @@ fn reactive(theme: &tok::Theme, control: El) -> El {
     control.hover(theme.control_track).press(theme.control_off)
 }
 
-fn pill(theme: &tok::Theme, key: String, label: &str, active: bool, marker: Option<El>) -> El {
-    let pill = pill_spans(theme, key, label, active, marker, Vec::new());
-    reactive(theme, pill)
+pub(crate) fn pill(
+    theme: &tok::Theme,
+    key: String,
+    label: &str,
+    active: bool,
+    marker: Option<El>,
+) -> El {
+    let medium = active.then(|| Span::new(0, label.len()).weight(500.0));
+    let spans = medium.into_iter().collect();
+    reactive(theme, pill_spans(theme, key, label, active, marker, spans))
 }
 
 /// A pill whose label is styled by `spans`.
@@ -798,10 +805,13 @@ fn drawer(
     let open = project.drawer_tab().is_some();
     let header = project.tray.get(project.drawer).map(|tab| {
         let index = project.drawer;
-        let action = |key: &str, label: &str, picked: &'static str| {
-            pill(theme, key.to_owned(), label, false, None).on_press(move |state: &mut State| {
-                tray_action(state, index, Some(picked));
-            })
+        let action = |button: El, picked: &'static str| {
+            button.on_press(move |state: &mut State| tray_action(state, index, Some(picked)))
+        };
+        let stop = if tab.status == Status::Running {
+            danger_button
+        } else {
+            bar_button
         };
         row()
             .w_full()
@@ -813,10 +823,13 @@ fn drawer(
             .child(text(tab.label().to_owned()).color(theme.text).truncate())
             .child(text(status_text(&tab.status).to_owned()).color(theme.text_secondary))
             .child(el().grow(1.0))
-            .child(action("drawer-restart", "Restart", "restart"))
-            .child(action("drawer-stop", "Stop", "stop"))
+            .child(action(
+                bar_button(theme, "drawer-restart", "Restart"),
+                "restart",
+            ))
+            .child(action(stop(theme, "drawer-stop", "Stop"), "stop"))
             .child(
-                pill(theme, "drawer-close".to_owned(), "Close", false, None)
+                bar_button(theme, "drawer-close", "Close")
                     .on_press(move |state: &mut State| state.workspace.toggle_drawer(index)),
             )
     });
