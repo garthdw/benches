@@ -311,7 +311,10 @@ pub(crate) const SCENES: &[Scene] = &[
             session,
             text: "rm -rf x\n".to_owned(),
         });
-        state.confirms.push(Confirm::Close { session });
+        state.confirms.push(Confirm::Close {
+            session,
+            program: Some("vim".to_owned()),
+        });
     }),
     ("quit-confirm", |state| {
         show_workspace_scene(state);

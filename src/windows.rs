@@ -878,7 +878,10 @@ mod tests {
             .workspace
             .add_project(Project::new("/usr".into(), tabs));
         let session = state.workspace.active_session().map(Session::id).unwrap();
-        state.confirms.push(Confirm::Close { session });
+        state.confirms.push(Confirm::Close {
+            session,
+            program: None,
+        });
         state
     }
 

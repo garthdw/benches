@@ -25,7 +25,7 @@ use benches_core::grid::{Grid, Surface, bundled_terminfo, terminfo_name};
 use benches_core::protocol::{Event, Msg, Visibility};
 use benches_core::terminal_input::{Hover, KeyInput, PointerInput, PointerPhase, WheelInput};
 use benches_platform::{
-    FALLBACK_LOCALE, foreground_process_group, open_pty, process_cwd, system_locale,
+    FALLBACK_LOCALE, foreground_process_group, open_pty, process_cwd, process_name, system_locale,
 };
 
 const BATCH_GAP: Duration = Duration::from_micros(50);
@@ -321,10 +321,18 @@ impl Session {
         reported.or_else(|| self.inspect(process_cwd))
     }
 
-    /// True while a program other than the shell holds the terminal's foreground.
+    /// The process group of a program other than the shell that holds the terminal's foreground.
+    fn foreground_program(&self) -> Option<i32> {
+        self.inspect(|pid| foreground_process_group(pid).filter(|&group| group != pid))
+    }
+
     pub fn busy(&self) -> bool {
-        self.inspect(|pid| foreground_process_group(pid).map(|group| group != pid))
-            .unwrap_or(false)
+        self.foreground_program().is_some()
+    }
+
+    /// The program `busy` found, unless it has left its group to the rest of a pipeline.
+    pub fn program_name(&self) -> Option<String> {
+        self.foreground_program().and_then(process_name)
     }
 
     pub fn finished(&self) -> Receiver<()> {
@@ -1462,6 +1470,12 @@ mod tests {
         wait_for_busy(&session, false);
         type_line(&session, "sleep 5");
         wait_for_busy(&session, true);
+        // The shell's child has the shell's name until it runs the program.
+        wait_until(
+            Duration::from_secs(5),
+            || format!("the program is {:?}", session.program_name()),
+            || (session.program_name()? == "sleep").then_some(()),
+        );
     }
 
     #[test]

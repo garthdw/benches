@@ -416,8 +416,11 @@ pub(crate) enum Confirm {
         session: u64,
         location: ClipboardLocation,
     },
-    /// The session whose close waits.
-    Close { session: u64 },
+    /// The session whose close waits, and the program it would end, where known.
+    Close {
+        session: u64,
+        program: Option<String>,
+    },
     /// A project's close, held whichever tab or project is focused until it is answered.
     CloseProject { root: PathBuf },
     /// Quitting the app, which ends every window's programs.
@@ -430,7 +433,7 @@ impl Confirm {
             Self::Paste { session, .. }
             | Self::ClipboardWrite { session, .. }
             | Self::ClipboardRead { session, .. }
-            | Self::Close { session } => Some(*session),
+            | Self::Close { session, .. } => Some(*session),
             Self::CloseProject { .. } | Self::Quit => None,
         }
     }
@@ -452,7 +455,8 @@ fn request_close(state: &mut State) {
     };
     if tab.runs_program() {
         let session = tab.session.id();
-        push_confirm(&mut state.confirms, Confirm::Close { session });
+        let program = tab.session.program_name();
+        push_confirm(&mut state.confirms, Confirm::Close { session, program });
     } else {
         close_focused(state);
     }

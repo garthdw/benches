@@ -503,39 +503,40 @@ pub(crate) fn keycap(theme: &tok::Theme, hint: impl Into<String>) -> El {
 /// Asks the newest of the pending confirms, which Enter and Escape answer.
 fn confirm_card(state: &State, theme: &tok::Theme) -> Option<El> {
     let index = state.confirms.len().checked_sub(1)?;
-    let running = "A program is still running.";
+    let running =
+        |program: Option<&str>| format!("{} is still running.", program.unwrap_or("A program"));
     let (key, title, detail, action) = match state.confirms.get(index)? {
         Confirm::Paste { .. } => (
             "paste-confirm",
             "Paste this text?".to_owned(),
-            "It could run commands.",
+            "It could run commands.".to_owned(),
             bar_button(theme, "paste-confirm-yes", "Paste"),
         ),
         Confirm::ClipboardWrite { .. } => (
             "clipboard-write-confirm",
             "Replace your clipboard?".to_owned(),
-            "A program wants to write to it.",
+            "A program wants to write to it.".to_owned(),
             bar_button(theme, "clipboard-write-confirm-yes", "Allow"),
         ),
         Confirm::ClipboardRead { .. } => (
             "clipboard-read-confirm",
             "Share your clipboard?".to_owned(),
-            "A program wants to read it.",
+            "A program wants to read it.".to_owned(),
             bar_button(theme, "clipboard-read-confirm-yes", "Allow"),
         ),
-        Confirm::Close { .. } => {
+        Confirm::Close { program, .. } => {
             let name = (state.workspace.focused_tab()).map_or("this", |(_, tab)| tab.label());
             (
                 "close-confirm",
                 format!("Close {name}?"),
-                running,
+                running(program.as_deref()),
                 danger_button(theme, "close-confirm-yes", "Close"),
             )
         }
         Confirm::Quit => (
             "quit-confirm",
             "Quit Benches?".to_owned(),
-            running,
+            running(None),
             danger_button(theme, "quit-confirm-yes", "Quit"),
         ),
         Confirm::CloseProject { root } => {
@@ -547,7 +548,7 @@ fn confirm_card(state: &State, theme: &tok::Theme) -> Option<El> {
             (
                 "close-confirm",
                 format!("Close {name}?"),
-                running,
+                running(None),
                 danger_button(theme, "close-confirm-yes", "Close"),
             )
         }

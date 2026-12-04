@@ -77,6 +77,13 @@ pub fn foreground_process_group(pid: i32) -> Option<i32> {
     i32::try_from(info.e_tpgid).ok()
 }
 
+pub fn process_name(pid: i32) -> Option<String> {
+    let info = pid_info::<libc::proc_bsdinfo>(pid, libc::PROC_PIDTBSDINFO)?;
+    let bytes = info.pbi_name.map(|byte| byte as u8);
+    let name = std::ffi::CStr::from_bytes_until_nul(&bytes).ok()?;
+    Some(name.to_string_lossy().into_owned()).filter(|name| !name.is_empty())
+}
+
 /// Asks the driver for the replica's name, as `ptsname` on macOS fills a static buffer that
 /// another thread's call can overwrite.
 pub fn open_pty_replica(primary: BorrowedFd) -> io::Result<OwnedFd> {
@@ -313,5 +320,10 @@ mod tests {
         assert_eq!(process_cwd(pid), std::env::current_dir().ok());
         assert_eq!(process_cwd(-1), None);
         assert_eq!(foreground_process_group(-1), None);
+        let name = process_name(pid).unwrap();
+        let program = std::env::current_exe().unwrap();
+        let program = program.file_name().unwrap().to_string_lossy();
+        assert!(!name.is_empty() && program.starts_with(&name), "{name}");
+        assert_eq!(process_name(-1), None);
     }
 }
