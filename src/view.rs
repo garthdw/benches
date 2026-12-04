@@ -1,6 +1,8 @@
 use std::path::PathBuf;
 
+use libghostty_vt::color::Rgb;
 use libghostty_vt::mouse;
+use rune::color::srgb_decode;
 use rune::tok;
 use rune::{
     Color, Cursor, Cx, Drag, El, Icon, ImePurpose, Phase, PointerButton, PointerEvent, PopupItem,
@@ -53,6 +55,30 @@ static LOCK_ICON: Icon = Icon {
     view: 24.0,
     body: r#"<rect x="5" y="11" width="14" height="9.5" rx="2" fill="currentColor"/><path d="M8 11V8a4 4 0 0 1 8 0v3" fill="none" stroke="currentColor" stroke-width="1.8"/>"#,
 };
+
+/// Rune's colours with the surfaces in the terminal background's hue, so the window reads as one.
+fn chrome_theme(background: Rgb) -> tok::Theme {
+    let [r, g, b] = [background.r, background.g, background.b]
+        .map(|channel| srgb_decode(f32::from(channel) / 255.0));
+    let bg = Color { r, g, b, a: 1.0 };
+    let [lightness, green_red, blue_yellow, _] = bg.to_oklab();
+    let dark = lightness < 0.6;
+    let base = tok::theme(dark);
+    let surface = |lightness| Color::from_oklab([lightness, green_red, blue_yellow, 1.0]);
+    let (card, indicator) = if dark {
+        // The floor keeps surfaces visible on black, where a step in lightness barely shows.
+        ((lightness + 0.045).max(0.2), lightness + 0.2)
+    } else {
+        (lightness - 0.03, lightness - 0.08)
+    };
+    tok::Theme {
+        bg,
+        card: surface(card),
+        indicator: surface(indicator),
+        card_border: base.card_border.alpha(0.1),
+        ..base
+    }
+}
 
 /// Marks failures, and controls that end a program.
 pub(crate) fn danger() -> Color {
@@ -865,7 +891,7 @@ fn overlay_layer(state: &State, theme: &tok::Theme, overlays: Vec<El>) -> El {
 }
 
 pub(crate) fn view(state: &State, cx: &mut Cx<State>) -> El {
-    let theme = tok::theme(true);
+    let theme = chrome_theme(state.config.theme.background);
     let accent = cx.accent();
     let mut overlays = Vec::new();
     if state.workspace.projects.is_empty() {
@@ -994,6 +1020,28 @@ pub(crate) fn window_title(workspace: &Workspace) -> String {
 mod tests {
     use super::*;
     use crate::test_support::workspace_state;
+
+    fn gray(value: u8) -> tok::Theme {
+        chrome_theme(Rgb {
+            r: value,
+            g: value,
+            b: value,
+        })
+    }
+
+    #[test]
+    fn the_chrome_is_light_around_a_light_terminal() {
+        let lightness = |color: Color| color.to_oklab()[0];
+        assert!(lightness(gray(0x10).text) > 0.9);
+        assert!(lightness(gray(0xfa).text) < 0.3);
+    }
+
+    #[test]
+    fn the_sidebar_stands_out_from_a_black_terminal() {
+        let theme = gray(0);
+        assert_eq!(theme.bg, Color::BLACK);
+        assert!(theme.card.to_oklab()[0] > 0.19);
+    }
 
     #[test]
     fn the_window_title_names_the_active_project() {
