@@ -229,6 +229,7 @@ impl Actor {
             let now = Instant::now();
             let publisher_deadline = publisher.borrow().deadline(dirty, now);
             let visibility = publisher.borrow().visibility;
+            let takes_keys = publisher.borrow().takes_keys();
             let wait = [
                 input.next_autoscroll,
                 resize.due,
@@ -237,7 +238,7 @@ impl Actor {
                 titles.due(visibility).filter(|_| title_changed),
                 progress_due,
                 echo_due,
-                (visibility == Visibility::Shown).then_some(next_password_check),
+                takes_keys.then_some(next_password_check),
             ]
             .into_iter()
             .flatten()
@@ -485,7 +486,7 @@ impl Actor {
                 dirty = true;
             }
             let mut publisher = publisher.borrow_mut();
-            if publisher.visible() && Instant::now() >= next_password_check {
+            if publisher.takes_keys() && Instant::now() >= next_password_check {
                 next_password_check = Instant::now() + PASSWORD_POLL;
                 let password_input = password_prompt(&self.master);
                 dirty |= publisher.presentation.password_input != password_input;
@@ -593,6 +594,10 @@ struct Publisher {
 impl Publisher {
     fn visible(&self) -> bool {
         self.visibility == Visibility::Shown
+    }
+
+    fn takes_keys(&self) -> bool {
+        self.visible() && self.presentation.focused
     }
 
     fn deadline(&self, dirty: bool, now: Instant) -> Instant {
