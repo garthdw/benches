@@ -1390,6 +1390,8 @@ pub trait TerminalSource: 'static {
     fn font(&self) -> (&benches_core::config::FontConfig, f64);
     /// Resizes every session sharing the area of effect `mark` to `surface`.
     fn resize(&self, mark: u32, surface: Surface);
+    /// Says where in the area of effect `mark` the pointer is, in points.
+    fn place_pointer(&self, mark: u32, x: f32, y: f32);
     /// The session to draw in the area of effect `mark`.
     fn drawn_session(&self, mark: u32) -> Option<&Session>;
     /// Wakes the window this compositor draws, for glyphs that finish after their frame.
@@ -1644,10 +1646,19 @@ impl<S: TerminalSource> Compositor<S> for TerminalCompositor {
             &frame.rt.instances,
             size,
         );
+        let pointer = frame.rt.pointer();
         let source = &frame.rt.state;
         frame
             .ui
             .draw_with(frame.encoder, frame.target, clear, &mut |pass, site| {
+                if let Some((x, y)) = pointer {
+                    let [left, top, width, height] =
+                        site.instance.rect.map(|edge| edge / site.scale);
+                    let (x, y) = (x - left, y - top);
+                    if (0.0..width).contains(&x) && (0.0..height).contains(&y) {
+                        source.place_pointer(site.mark, x, y);
+                    }
+                }
                 self.draw(device, queue, source, pass, site)
             });
         if let Some(gpu) = self.gpu.as_mut() {

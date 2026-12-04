@@ -207,6 +207,12 @@ impl TerminalSource for State {
         }
     }
 
+    fn place_pointer(&self, mark: u32, x: f32, y: f32) {
+        if let Some(session) = self.drawn_session(mark) {
+            session.place_pointer(x, y);
+        }
+    }
+
     fn waker(&self) -> Waker {
         self.window_waker()
     }
@@ -1138,6 +1144,27 @@ mod tests {
         assert!(modifiers_changed(&mut state, command()));
         assert!(!modifiers_changed(&mut state, command()));
         assert!(modifiers_changed(&mut state, Mods::default()));
+    }
+
+    #[test]
+    fn the_pointer_over_a_still_terminal_asks_for_no_frames() {
+        let mut state = State::default();
+        show_scene(&mut state, b"$ ");
+        let mut runtime = runtime_with(state);
+        let (x, y) = runtime.find("terminal").unwrap();
+        let moved = |runtime: &mut Runtime<State>, x| {
+            runtime.frame(1.0 / 60.0);
+            runtime.pointer_move(x, y);
+            runtime.has_pending_input()
+        };
+        moved(&mut runtime, x);
+        assert!(!moved(&mut runtime, x + 5.0));
+        runtime.update(|state, _| {
+            if let Some(session) = state.workspace.active_session() {
+                session.set_hover(Hover::Report);
+            }
+        });
+        assert!(moved(&mut runtime, x + 10.0));
     }
 
     #[test]
