@@ -238,6 +238,13 @@ impl TerminalInput {
         Ok(())
     }
 
+    pub(crate) fn select_all(&mut self, terminal: &Terminal<'_>) -> Result<()> {
+        match terminal.select_all()? {
+            Some(all) => self.select(terminal, Some(all)),
+            None => Ok(()),
+        }
+    }
+
     /// The output of the command above the cursor's prompt, as marked by OSC 133.
     pub(crate) fn select_last_output(&mut self, terminal: &Terminal<'_>) -> Result<()> {
         let cursor_row = terminal.scrollback_rows()? as u32 + u32::from(terminal.cursor_y()?);
@@ -1182,6 +1189,25 @@ mod tests {
         click(&terminal, &mut input, pointer_at(PointerPhase::Press, 2, 1));
         let text = selection_text(&terminal).unwrap();
         assert_eq!(text.as_deref(), Some("https://a.te/xyz/long"));
+    }
+
+    #[test]
+    fn select_all_takes_the_scrollback_too() {
+        let terminal = scrolled_terminal();
+        let mut input = input_for_test();
+        input.select_all(&terminal).unwrap();
+        assert!(input.selection_changed);
+        let text = selection_text(&terminal).unwrap().unwrap();
+        assert!(text.starts_with("line0\nline1\n"), "{text:?}");
+        assert!(text.ends_with("line29"), "{text:?}");
+    }
+
+    #[test]
+    fn select_all_on_a_blank_screen_selects_nothing() {
+        let terminal = new_terminal(20, 5).unwrap();
+        let mut input = input_for_test();
+        input.select_all(&terminal).unwrap();
+        assert!(!input.selection_changed);
     }
 
     #[test]

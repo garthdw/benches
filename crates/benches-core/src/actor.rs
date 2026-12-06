@@ -381,6 +381,10 @@ impl Actor {
                         fade.show(Instant::now());
                         dirty = true;
                     }
+                    Ok(Msg::SelectAll) => {
+                        input.select_all(&terminal).log_err("select all");
+                        self.offer_primary(&terminal);
+                    }
                     Ok(Msg::SelectLastOutput) => {
                         input.select_last_output(&terminal).log_err("select output");
                         dirty = true;

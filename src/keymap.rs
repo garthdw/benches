@@ -26,6 +26,7 @@ pub enum Command {
     NextTab,
     PrevPrompt,
     NextPrompt,
+    SelectAll,
     SelectLastOutput,
     ReloadConfig,
 }
@@ -199,6 +200,11 @@ pub const COMMANDS: &[CommandSpec] = &[
         Some(keys("mod+down", "ctrl+shift+down")),
     ),
     spec(
+        Command::SelectAll,
+        "Select all",
+        Some(keys("mod+a", "ctrl+shift+a")),
+    ),
+    spec(
         Command::SelectLastOutput,
         "Select last command output",
         None,
@@ -241,6 +247,7 @@ impl Command {
             Command::NextTab => "next_tab",
             Command::PrevPrompt => "prev_prompt",
             Command::NextPrompt => "next_prompt",
+            Command::SelectAll => "select_all",
             Command::SelectLastOutput => "select_last_output",
             Command::ReloadConfig => "reload_config",
         }

@@ -664,6 +664,11 @@ pub(crate) fn run_command(state: &mut State, command: Command, tx: &mut Tx) {
                 });
             }
         }
+        Command::SelectAll => {
+            if let Some(session) = state.session() {
+                session.select_all();
+            }
+        }
         Command::SelectLastOutput => {
             if let Some(session) = state.session() {
                 session.select_last_output();
@@ -1318,6 +1323,41 @@ mod tests {
                     .iter()
                     .any(|line| line.trim_end() == "ok")
                     .then_some(())
+            },
+        );
+    }
+
+    #[test]
+    fn select_all_then_copy_takes_everything_the_program_printed() {
+        let mut state = State::default();
+        state
+            .workspace
+            .add_project(Project::new("/tmp".into(), vec![]));
+        let program = r#"sh -c 'printf "first\nsecond\n"; cat'"#;
+        open_tab(&mut state, "shell", Some(program), None);
+        let mut runtime = runtime_with(state);
+        let clipboard = rune::clipboard::memory();
+        runtime.use_clipboard(&clipboard);
+        let session = runtime.state.session().unwrap();
+        wait_until(
+            Duration::from_secs(15),
+            || format!("{:#?}", session.grid().lines()),
+            || {
+                let lines = session.grid().lines();
+                lines
+                    .iter()
+                    .any(|line| line.contains("second"))
+                    .then_some(())
+            },
+        );
+        runtime.key(chord_event(Command::SelectAll.chord().unwrap()));
+        runtime.key(chord_event(COPY.here()));
+        wait_until(
+            Duration::from_secs(5),
+            || format!("copied {:?}", clipboard.text().as_deref()),
+            || {
+                runtime.frame(1.0 / 60.0);
+                (clipboard.text()?.as_str() == "first\nsecond").then_some(())
             },
         );
     }

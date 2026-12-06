@@ -421,6 +421,10 @@ impl Session {
         self.send(Msg::PromptJump(delta));
     }
 
+    pub fn select_all(&self) {
+        self.send(Msg::SelectAll);
+    }
+
     pub fn select_last_output(&self) {
         self.send(Msg::SelectLastOutput);
     }
