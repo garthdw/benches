@@ -60,7 +60,7 @@ benches-core = { path = "crates/benches-core" }
 benches-font = { path = "crates/benches-font" }
 benches-plugin = { path = "crates/benches-plugin" }
 benches-platform = { path = "crates/benches-platform" }
-libghostty-vt = { git = "https://github.com/Uzaaft/libghostty-rs", rev = "2c9c7bc36e55c5bedec91e90fa3e3f3b615f846b", features = [
+libghostty-vt = { git = "https://github.com/Uzaaft/libghostty-rs", rev = "89a9fb1ff115026ec3c0c52953f9fe8ba520b96c", features = [
   "png",
 ] }
 anyhow = "1.0.105"
