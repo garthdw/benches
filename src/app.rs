@@ -1407,44 +1407,62 @@ mod tests {
         runtime
     }
 
-    /// The (button, column) of each mouse report the program has received so far.
-    fn mouse_reports(runtime: &Runtime<State>) -> Vec<(u32, u32)> {
+    /// The window point at the centre of a cell of the `TEST_SURFACE`-sized terminal.
+    fn cell_point(runtime: &Runtime<State>, column: u16, row: u16) -> (f32, f32) {
+        let ([left, top, ..], _) = runtime.presented("terminal").unwrap();
+        let metrics = TEST_SURFACE.metrics;
+        let (width, height) = (
+            f32::from(metrics.cell_width),
+            f32::from(metrics.cell_height),
+        );
+        (
+            left + (f32::from(column) + 0.5) * width,
+            top + (f32::from(row) + 0.5) * height,
+        )
+    }
+
+    /// Each SGR mouse report the program has received so far, such as `0;3;1M`.
+    fn mouse_reports(runtime: &Runtime<State>) -> Vec<String> {
         let text = runtime.state.session().unwrap().grid().lines().concat();
         text.split("^[[<")
             .skip(1)
             .filter_map(|report| {
-                let mut fields = report.split(';');
-                Some((fields.next()?.parse().ok()?, fields.next()?.parse().ok()?))
+                let end = report.find(['M', 'm'])?;
+                Some(report[..=end].to_owned())
             })
             .collect()
+    }
+
+    /// Waits until the program has received `last`, then returns every report so far.
+    fn reports_through(runtime: &mut Runtime<State>, last: &str) -> Vec<String> {
+        wait_until(
+            Duration::from_secs(5),
+            || format!("{last} was never reported"),
+            || {
+                runtime.frame(1.0 / 60.0);
+                let reports = mouse_reports(runtime);
+                reports
+                    .iter()
+                    .any(|report| report == last)
+                    .then_some(reports)
+            },
+        )
     }
 
     #[test]
     fn the_click_that_focuses_the_window_stays_out_of_the_program() {
         let mut runtime = mouse_reporting_runtime();
-        let (x, y) = runtime.find("terminal").unwrap();
-        let ([left, ..], _) = runtime.presented("terminal").unwrap();
+        let (x, y) = cell_point(&runtime, 0, 0);
         runtime.window_focus(false);
-        runtime.pointer_down(left + 1.0, y);
-        runtime.pointer_up(left + 1.0, y);
-        runtime.window_focus(true);
         runtime.pointer_down(x, y);
         runtime.pointer_up(x, y);
-        let reports = wait_until(
-            Duration::from_secs(5),
-            || "the second click was never reported".to_owned(),
-            || {
-                runtime.frame(1.0 / 60.0);
-                let reports = mouse_reports(&runtime);
-                reports
-                    .iter()
-                    .any(|&(_, column)| column > 1)
-                    .then_some(reports)
-            },
-        );
-        assert!(
-            reports.iter().all(|&(_, column)| column > 1),
-            "the focusing click was reported: {reports:?}"
+        runtime.window_focus(true);
+        let (x, y) = cell_point(&runtime, 2, 0);
+        runtime.pointer_down(x, y);
+        runtime.pointer_up(x, y);
+        assert_eq!(
+            reports_through(&mut runtime, "0;3;1m"),
+            ["0;3;1M", "0;3;1m"]
         );
     }
 
