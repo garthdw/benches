@@ -10,11 +10,11 @@ use libghostty_vt::key::{Key as Vt, Mods as VtMods};
 use libghostty_vt::mode::Mode;
 use libghostty_vt::point::{Coordinate, Point, Space};
 use libghostty_vt::screen::{CellWide, Screen};
-use libghostty_vt::selection::Adjustment;
 use libghostty_vt::selection::gesture::{
     Autoscroll, AutoscrollTickEvent, Behavior, Behaviors, DragEvent, Geometry, Gesture, PressEvent,
     ReleaseEvent,
 };
+use libghostty_vt::selection::{Adjustment, Selection};
 use libghostty_vt::terminal::ScrollViewport;
 use libghostty_vt::{Terminal, fmt, key, mouse, paste};
 
@@ -501,6 +501,23 @@ impl TerminalInput {
             && !reports_presses(terminal, input.mods)?)
     }
 
+    fn link_selection<'t>(
+        terminal: &'t Terminal<'_>,
+        surface: Surface,
+        position: Coordinate,
+    ) -> Result<Option<Selection<'t>>> {
+        let Some(((start, end), _)) = Self::link_at(terminal, surface, position)? else {
+            return Ok(None);
+        };
+        let columns = usize::from(surface.cols);
+        let cell = |index: usize| -> Result<_> {
+            let x = u16::try_from(index % columns)?;
+            let y = u32::try_from(index / columns)?;
+            Ok(terminal.grid_ref(Point::Viewport(Coordinate { x, y }))?)
+        };
+        Ok(Some(terminal.select(cell(start)?, cell(end - 1)?, false)))
+    }
+
     /// An OSC 8 hyperlink, or else a URL in the text, which may wrap across rows, with the
     /// viewport cells it covers, `start..end` counted row by row.
     fn link_at(
@@ -622,15 +639,9 @@ impl TerminalInput {
                         .set_behaviors(&behaviors)?
                         .apply(&mut self.gesture, terminal, grid_ref)?;
                     if self.gesture.click_count(terminal)? == 2
-                        && let Some(((start, end), _)) = Self::link_at(terminal, surface, viewport)?
+                        && let Some(link) = Self::link_selection(terminal, surface, viewport)?
                     {
-                        let columns = usize::from(surface.cols);
-                        let cell = |index: usize| -> Result<_> {
-                            let x = u16::try_from(index % columns)?;
-                            let y = u32::try_from(index / columns)?;
-                            Ok(terminal.grid_ref(Point::Viewport(Coordinate { x, y }))?)
-                        };
-                        selection = Some(terminal.select(cell(start)?, cell(end - 1)?, false));
+                        selection = Some(link);
                     }
                     self.select(terminal, selection)?;
                     return Ok(Vec::new());
