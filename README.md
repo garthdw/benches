@@ -66,12 +66,12 @@ scripts/install    # build a signed Benches.app into ~/Applications (macOS)
 ## Building on Linux
 
 There is no Linux release yet, so build from source. Besides Rust and Zig (`cargo-about` is only
-for bundling on macOS), the build needs a C toolchain and libxkbcommon to link against, and the
-app needs a Vulkan driver (Mesa's includes lavapipe, a software renderer) and, on X11,
+for bundling on macOS), the build needs a C toolchain, and the app needs libxkbcommon, which it
+loads at run time, a Vulkan driver (Mesa's includes lavapipe, a software renderer) and, on X11,
 `libxkbcommon-x11-0`. On Debian or Ubuntu:
 
 ```sh
-sudo apt install build-essential libxkbcommon-dev libxkbcommon-x11-0 mesa-vulkan-drivers
+sudo apt install build-essential libxkbcommon0 libxkbcommon-x11-0 mesa-vulkan-drivers
 cargo run --release
 ```
 

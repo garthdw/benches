@@ -75,14 +75,14 @@ jobs:
           version: 0.17.1
 
       # What the README's Linux build steps install, less `build-essential`, which the runner has:
-      # libxkbcommon to link against (Wayland and fontconfig are loaded at run time), its X11
-      # library, and Mesa's Vulkan drivers. Then for the tests: fontconfig and the fonts they
-      # expect (the `monospace` family, emoji, and Unifont as a single-face family), zsh, which
-      # they otherwise skip, and dbus-daemon for the D-Bus tests.
+      # libxkbcommon and its X11 library (loaded at run time, as are Wayland and fontconfig), and
+      # Mesa's Vulkan drivers. Then for the tests: fontconfig and the fonts they expect (the
+      # `monospace` family, emoji, and Unifont as a single-face family), zsh, which they otherwise
+      # skip, and dbus-daemon for the D-Bus tests.
       - run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            libxkbcommon-dev libxkbcommon-x11-0 mesa-vulkan-drivers \
+            libxkbcommon0 libxkbcommon-x11-0 mesa-vulkan-drivers \
             fontconfig fonts-dejavu-core fonts-noto-color-emoji fonts-unifont \
             zsh dbus-daemon
 

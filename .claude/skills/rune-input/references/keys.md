@@ -13,13 +13,14 @@
 - During a key handler: `tx.physical_key() -> Option<PhysicalKeyCode>`, `tx.key_base() -> Option<char>` (the character under the current layout with no modifiers), `tx.key_repeat()`, `tx.mods()`, `tx.input_time()`, `tx.key_modifier_state()` (Caps, Num and Scroll Lock, AltGr, Hyper and XKB Meta, which `Mods` leaves out). `El::on_key_up` hears releases (logical key; a root handler gets unclaimed ones); an `on_physical_input` that takes a release hides it from `on_key_up`.
 - With Ctrl held, winit on macOS reports the logical key as the shift-only character (`create_key_event`), so ⌃2 arrives as `Key::Text("2")` with `mods.ctrl`, not `Command`. ⌃⌘ combos are `Command`.
 - A dead key that types nothing (`Key::Dead` with no text) maps to **no logical event at all**, so `on_key` never runs for it. A dead key that carries text (a second dead key on Windows, `'` then `'` typing `''`) arrives as `Text` unless a chord modifier is held. While `.ime_cursor()` has the input method, macOS composes dead keys as IME preedit and commit instead.
+- macOS: holding a `MenuItem::keys_first` shortcut repeats it through the window's key routing first, without AppKit flashing the menu title, but only for Tab and arrow, Home, End, Page Up and Page Down equivalents (and not for an item whose shortcut System Settings replaced). Printable equivalents, such as Benches' Reload Config chord, repeat through AppKit as before (`native_menu/repeat_macos.rs`).
 - On Linux, an Escape that cancels a pending dead key or Compose sequence is swallowed: no `on_key`, `on_key_up` or `on_input_key` hears it, so the terminal gets no ESC for it. A pending dead key is also reset on focus changes and IME toggles.
 
 ## Physical input
 
 `El::on_physical_input(|s, &PhysicalInput, tx| -> bool)`, with variants `Key { key, mods, pressed, repeat, text, consumed_mods }` (`text` the layout's characters, `None` for a release or a dead key not yet composed), `Modifiers(Mods)`, `FocusLost`.
 
-**It is only offered to the focused element's handler** (`offer_physical` uses `focus.path()`). On a root element with nothing focused it never fires. `tx.key_base` isn't set for this handler.
+**It is only offered to the focused element's handler** (`offer_physical` uses `focus.path()`). On a root element with nothing focused it never fires. `tx.key_base` isn't set for this handler. Taking a key there also takes keys a menu item or window action is handing back (⌘W/⌘M under `App::standard_menus`, `keys_first` items, Alt+F4, Alt+Space), so a raw-key consumer such as a terminal should return false when `tx.key_fallback().is_some()`.
 
 ## Held modifiers
 

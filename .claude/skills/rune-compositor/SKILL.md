@@ -5,7 +5,7 @@ description: Rune's custom GPU drawing contract as used by Benches - Compositor,
 
 # Rune compositor and effect slots
 
-Verified against Rune rev `52502c2` (wgpu `~30.0.1`; Benches locks wgpu 30.0.2 over Rune's patched wgpu-hal and naga 30.0.1). If the pin has moved, check anything you rely on.
+Verified against Rune rev `3541595` (wgpu `~30.0.1`; Benches locks wgpu 30.0.2 over Rune's patched wgpu-hal and naga 30.0.1). If the pin has moved, check anything you rely on.
 
 ## Pattern
 
@@ -32,6 +32,7 @@ Register with `App::new(spec).compositor(..)`. It runs in the window and in head
 
 - **Colour encoding:** use `site.srgb_blend`, never `format.is_srgb()`, because an isolated layer's `Rgba16Float` is neither. True: output sRGB-encoded values. False: output linear (`rune::color::srgb_decode`). Output is premultiplied; Benches uses `BlendState::PREMULTIPLIED_ALPHA_BLENDING`.
 - **Clipping:** Rune sets the scissor to the slot's clip rect before calling you, so overdraw stays inside the slot. Inside an inline scope (a slot under a rounded clipping ancestor, whose `clip` keeps only the mask) the scissor is that rect intersected with the scope's. A slot clipped away entirely gets no call; after it the viewport is reset to the full target and the scissor to the scope's (or none).
+- **Slant:** `El::slant(radians)` on the effect element leans the slot; the hook only gets the tangent as `site.slant` (scissor stays the upright rect) and must cut its own parallelogram, e.g. with `sd_slanted` from `rune::render::CLIP_WGSL` prepended to its WGSL. Benches never slants the terminal slot and doesn't prepend `CLIP_WGSL`; if it ever does, cell.wgsl's names (`vs`, `fs`, `fs_image`, `srgb_decode`, `MODE_*`) don't clash with CLIP's (`sd_continuous`, `sd_rounded`, `sd_slanted`, `ramp`, `ramp_stops`, `unpack_clip_radii`, `unpack_f16`, `unpack_f16x2`, `clip_alpha`, `clip_alpha_stops`, `CONTINUOUS_K`).
 - **Partial opacity** on the element puts the slot in its own layer, hence `format` and `origin` varying. Rotation draws upright inside a turned layer. `.effect_applies_opacity(true)` opts a self-fading slot out of that layer and hands its opacity over as `site.opacity` to apply yourself; Benches doesn't set it, so `site.opacity` is always 1.0.
 - `.effect_bleed(pt)` lets a slot paint past its rect. `.effect_backdrop(true)` requests a backdrop copy.
 - `effect()` returns a normal `El`, so handlers, keys, sizing and children chain as usual.
@@ -56,7 +57,9 @@ Register with `App::new(spec).compositor(..)`. It runs in the window and in head
 | `prewarm_gpu_with` | `rune/src/render/warmup.rs`, `rune/src/render/prewarm.rs` |
 | `Renderer::prepare`, `prepare_ui`, `prepare_lists` | `rune/src/render/upload.rs` |
 | `Instance`, `Kind`, `KIND_*` | `rune/src/render/instance.rs` |
-| `El::effect*` | `rune/src/el/effect.rs` |
+| `El::effect*` | `rune/src/el/effect.rs`; `El::slant` in `rune/src/el/visuals/motion.rs` |
+| `CLIP_WGSL` source | `rune/src/shaders/clip.wgsl` |
+| `set_gpu_power_preference`, `set_gpu_memory_policy`, `set_gpu_limits`, `prewarm_gpu` | `rune/src/render/device/policy.rs`; adapter pick in `rune-gpu/src/pick.rs`, `rune-gpu/src/power.rs` |
 | Colour helpers | `rune::color`, re-exporting `rune-core/src/color.rs` |
 | Native Metal backend, backend choice and OS floor, `describe_gpu` | `rune-gpu/src/metal/`, `rune-gpu/src/backend.rs` |
 | Metal command-buffer failure, lost callback | `rune-gpu/src/metal/submit.rs` (`failed`, `pop_completed`, `dispatch`), `rune-gpu/src/metal/device.rs` |
