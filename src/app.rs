@@ -1057,7 +1057,7 @@ mod tests {
     use benches_core::protocol::{Progress, ProgressKind};
     use benches_core::terminal_input::Hover;
     use benches_core::test_support::TEST_SURFACE;
-    use rune::{Cursor, KeyModifierState, PhysicalInput, PointerButton, Runtime};
+    use rune::{Cursor, KeyModifierState, PhysicalInput, PointerButton, Runtime, WheelEvent};
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::time::Duration;
 
@@ -1464,6 +1464,28 @@ mod tests {
         assert_eq!(
             reports_through(&mut runtime, "0;3;1m"),
             ["8;3;1M", "0;3;1m"]
+        );
+    }
+
+    #[test]
+    fn a_shift_wheel_scrolls_as_on_macos() {
+        let mut runtime = mouse_reporting_runtime();
+        let (x, y) = cell_point(&runtime, 2, 0);
+        let shift = Mods {
+            shift: true,
+            ..Mods::default()
+        };
+        let line = f32::from(TEST_SURFACE.metrics.cell_height);
+        // Off macOS, Rune turns a Shift+wheel horizontal.
+        let shifted = WheelEvent::new(line, 0.0)
+            .unrouted_dy(Some(line))
+            .at(x, y)
+            .mods(shift);
+        runtime.wheel_event(shifted);
+        // Button 4 (wheel up, 64) with Shift (4).
+        assert_eq!(
+            reports_through(&mut runtime, "68;3;1m"),
+            ["68;3;1M", "68;3;1m"]
         );
     }
 
