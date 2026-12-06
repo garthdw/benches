@@ -1057,7 +1057,7 @@ mod tests {
     use benches_core::protocol::{Progress, ProgressKind};
     use benches_core::terminal_input::Hover;
     use benches_core::test_support::TEST_SURFACE;
-    use rune::{Cursor, KeyModifierState, PointerButton, Runtime};
+    use rune::{Cursor, KeyModifierState, PhysicalInput, PointerButton, Runtime};
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::time::Duration;
 
@@ -1447,6 +1447,24 @@ mod tests {
                     .then_some(reports)
             },
         )
+    }
+
+    #[test]
+    fn a_press_reports_the_modifiers_held_when_it_arrived() {
+        let mut runtime = mouse_reporting_runtime();
+        let (x, y) = cell_point(&runtime, 2, 0);
+        let alt = Mods {
+            alt: true,
+            ..Mods::default()
+        };
+        runtime.physical_input(PhysicalInput::Modifiers(alt));
+        runtime.pointer_down(x, y);
+        runtime.physical_input(PhysicalInput::Modifiers(Mods::default()));
+        runtime.pointer_up(x, y);
+        assert_eq!(
+            reports_through(&mut runtime, "0;3;1m"),
+            ["8;3;1M", "0;3;1m"]
+        );
     }
 
     #[test]

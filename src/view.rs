@@ -149,8 +149,13 @@ fn terminal_surface(
             if focusing_click(tx) {
                 return;
             }
+            // A modifier released in the same frame as the press already shows in `tx.mods()`.
+            let mods = match phase {
+                PointerPhase::Press => drag.press_mods(),
+                _ => tx.mods(),
+            };
             let session = pick(&state.workspace);
-            send_pointer(session, phase, Some(button), drag.x, drag.y, tx.mods());
+            send_pointer(session, phase, Some(button), drag.x, drag.y, mods);
         })
         .on_secondary_press_local(move |state: &mut State, event: PointerEvent, tx: &mut Tx| {
             if focusing_click(tx) {
