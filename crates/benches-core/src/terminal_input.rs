@@ -513,7 +513,8 @@ impl TerminalInput {
         };
         let scale = surface.metrics.scale;
         self.position = (input.x * scale, input.y * scale);
-        let grid_ref_point = Point::Viewport(Self::viewport_point(surface, self.position));
+        let viewport = Self::viewport_point(surface, self.position);
+        let grid_ref_point = Point::Viewport(viewport);
         let to_report = match input.phase {
             PointerPhase::Press => {
                 let reporting = reports_presses(terminal, input.mods)?;
@@ -540,14 +541,25 @@ impl TerminalInput {
                         .with_single_click_behavior(Behavior::Cell)
                         .with_double_click_behavior(Behavior::Word)
                         .with_triple_click_behavior(triple_click);
-                    let grid_ref = terminal.grid_ref(grid_ref_point)?;
-                    let selection = self
+                    let grid_ref = terminal.grid_ref(Point::Viewport(viewport))?;
+                    let mut selection = self
                         .press
                         .set_repeat_distance(surface.metrics.cell_width.into())?
                         .set_time(self.started.elapsed())?
                         .set_position(self.position.0.into(), self.position.1.into())?
                         .set_behaviors(&behaviors)?
                         .apply(&mut self.gesture, terminal, grid_ref)?;
+                    if self.gesture.click_count(terminal)? == 2
+                        && let Some(((start, end), _)) = Self::link_at(terminal, surface, viewport)?
+                    {
+                        let columns = usize::from(surface.cols);
+                        let cell = |index: usize| -> Result<_> {
+                            let x = u16::try_from(index % columns)?;
+                            let y = u32::try_from(index / columns)?;
+                            Ok(terminal.grid_ref(Point::Viewport(Coordinate { x, y }))?)
+                        };
+                        selection = Some(terminal.select(cell(start)?, cell(end - 1)?, false));
+                    }
                     self.select(terminal, selection)?;
                     return Ok(Vec::new());
                 }
@@ -1081,6 +1093,17 @@ mod tests {
             let text = triple_click(mods);
             assert_eq!(text.as_deref(), Some("out2a\nout2b"), "{mods:?}");
         }
+    }
+
+    #[test]
+    fn a_double_click_selects_a_whole_url() {
+        let mut terminal = new_terminal(20, 5).unwrap();
+        terminal.vt_write(b"abcdefghijklmn https://a.te/xyz/long ok");
+        let mut input = input_for_test();
+        click(&terminal, &mut input, pointer_at(PointerPhase::Press, 2, 1));
+        click(&terminal, &mut input, pointer_at(PointerPhase::Press, 2, 1));
+        let text = selection_text(&terminal).unwrap();
+        assert_eq!(text.as_deref(), Some("https://a.te/xyz/long"));
     }
 
     #[test]
