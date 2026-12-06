@@ -621,6 +621,12 @@ impl TerminalInput {
                     return Ok(Vec::new());
                 }
                 if reporting {
+                    // The program may scroll or redraw under it, and a Shift-click must not
+                    // extend it once the program has the pointer.
+                    if terminal.selection()?.is_some() {
+                        self.select(terminal, None)?;
+                    }
+                    self.gesture.reset(terminal);
                     self.pressed = input.button;
                     Some((mouse::Action::Press, input.button))
                 } else {
@@ -965,6 +971,21 @@ mod tests {
             ..command_press(3, 0)
         };
         assert_eq!(input.link_under(&terminal, right).unwrap(), None);
+    }
+
+    #[test]
+    fn a_press_the_program_takes_clears_the_selection() {
+        let mut terminal = new_terminal(20, 5).unwrap();
+        terminal.vt_write(b"hello world");
+        let mut input = input_for_test();
+        select_hello(&terminal, &mut input);
+        terminal.vt_write(b"\x1b[?1000h");
+        input.selection_changed = false;
+        let bytes = input
+            .pointer(&terminal, pointer_at(PointerPhase::Press, 2, 1))
+            .unwrap();
+        assert!(!bytes.is_empty() && input.selection_changed);
+        assert_eq!(selection_text(&terminal).unwrap(), None);
     }
 
     #[test]
