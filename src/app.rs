@@ -902,6 +902,10 @@ pub(crate) fn on_key(state: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
         );
         return true;
     }
+    // A key a menu item or the window would act on, such as ⌘M, goes to it, not the program.
+    if tx.key_fallback().is_some() {
+        return false;
+    }
     match (
         state.session(),
         crate::input::map_key(event, tx.physical_key(), tx.key_base()),
@@ -1057,7 +1061,9 @@ mod tests {
     use benches_core::protocol::{Progress, ProgressKind};
     use benches_core::terminal_input::Hover;
     use benches_core::test_support::TEST_SURFACE;
-    use rune::{Cursor, KeyModifierState, PhysicalInput, PointerButton, Runtime, WheelEvent};
+    use rune::{
+        Cursor, KeyFallback, KeyModifierState, PhysicalInput, PointerButton, Runtime, WheelEvent,
+    };
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::time::Duration;
 
@@ -1351,6 +1357,49 @@ mod tests {
         );
         press(&mut runtime, Key::Up, Mods::default());
         wait_for(&runtime, "^[[1;193A");
+    }
+
+    #[test]
+    fn a_window_shortcut_passes_the_terminal_by() {
+        static TAKEN: AtomicUsize = AtomicUsize::new(0);
+        fn counting_on_key(state: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
+            let taken = on_key(state, event, tx);
+            TAKEN.fetch_add(usize::from(taken), Ordering::SeqCst);
+            taken
+        }
+        let mut state = State::default();
+        state
+            .workspace
+            .add_project(Project::new("/tmp".into(), vec![]));
+        open_tab(&mut state, "shell", Some("cat"), None);
+        let mut runtime = runtime_with(state);
+        runtime.on_key = Some(counting_on_key);
+        let minimize = || PhysicalInput::Key {
+            key: rune::PhysicalKeyCode::KeyM,
+            mods: command(),
+            pressed: true,
+            repeat: false,
+            text: None,
+            consumed_mods: Mods::default(),
+        };
+        let key = KeyEvent {
+            key: Key::Command('m'),
+            mods: command(),
+        };
+        runtime.physical_key_input(minimize(), key.clone(), Some('m'));
+        runtime.frame(1.0 / 60.0);
+        assert_eq!(
+            TAKEN.load(Ordering::SeqCst),
+            1,
+            "the terminal takes a bare ⌘M"
+        );
+        runtime.physical_key_input_with_fallback(minimize(), key, Some('m'), KeyFallback::Minimize);
+        runtime.frame(1.0 / 60.0);
+        assert_eq!(
+            TAKEN.load(Ordering::SeqCst),
+            1,
+            "the terminal took Minimize's ⌘M"
+        );
     }
 
     #[test]
