@@ -21,6 +21,8 @@ Ghostty config for its font and theme.
   once `wt` is installed.
 - A git overlay (`⌘G`, `lazygit` by default).
 - Find in scrollback (`⌘F`), jump between prompts (`⌘↑`/`⌘↓`), and select the last command's output.
+- Ghostty's selection: double-click a word or a whole URL, triple-click a line or `⌘`-triple-click
+  a command's output, extend with Shift-click or Shift and the arrow keys, and `⌘A` for everything.
 - A notification when a long command finishes in a tab you aren't looking at.
 - On macOS, secure keyboard entry turns on by itself while a program reads a password.
 - Drag tabs and projects to reorder them, or tear a project off into its own window and merge it back.
