@@ -532,19 +532,7 @@ impl TerminalInput {
                 }
             }
             PointerPhase::Drag if self.selecting => {
-                let grid_ref = terminal.grid_ref(grid_ref_point)?;
-                let selection = self
-                    .drag
-                    .set_rectangle(input.mods.contains(key::Mods::ALT))?
-                    .set_position(self.position.0.into(), self.position.1.into())?
-                    .apply(
-                        &mut self.gesture,
-                        terminal,
-                        grid_ref,
-                        Self::geometry(surface),
-                    )?;
-                self.select(terminal, selection)?;
-                self.schedule_autoscroll(terminal, Instant::now())?;
+                self.drag_selection(terminal, surface, grid_ref_point, input.mods)?;
                 return Ok(Vec::new());
             }
             PointerPhase::Drag if self.pressed.is_some() => {
@@ -572,6 +560,28 @@ impl TerminalInput {
             return Ok(Vec::new());
         };
         self.report(terminal, surface, action, button, input.mods)
+    }
+
+    fn drag_selection(
+        &mut self,
+        terminal: &Terminal<'_>,
+        surface: Surface,
+        point: Point,
+        mods: key::Mods,
+    ) -> Result<()> {
+        let grid_ref = terminal.grid_ref(point)?;
+        let selection = self
+            .drag
+            .set_rectangle(mods.contains(key::Mods::ALT))?
+            .set_position(self.position.0.into(), self.position.1.into())?
+            .apply(
+                &mut self.gesture,
+                terminal,
+                grid_ref,
+                Self::geometry(surface),
+            )?;
+        self.select(terminal, selection)?;
+        self.schedule_autoscroll(terminal, Instant::now())
     }
 
     /// Scrolls one line while a selection drag is held past the edge.
