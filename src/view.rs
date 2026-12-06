@@ -138,6 +138,9 @@ fn terminal_surface(
         .key(key)
         .cursor(cursor)
         .pointer_buttons([PointerButton::Middle])
+        // macOS makes Ctrl+click a right click, but a program tracking the mouse expects a
+        // left click with Ctrl, as other terminals send.
+        .control_click_presses()
         .children(scrollable.then(|| scrollbar_strip(key, drawer, pick)))
         .on_drag(move |state: &mut State, drag: &mut Drag, tx: &mut Tx| {
             let phase = pointer_phase(drag.phase);
