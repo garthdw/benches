@@ -15,16 +15,23 @@ rt.key(KeyEvent { key: Key::Tab, mods: Mods::default() });
 rt.frame(1.0 / 60.0);
 ```
 
-`Runtime<S>` is a thin `#[repr(C)]` wrapper over the non-generic `RuntimeCore`. Only `state`, `poll` and `on_key` are public fields after it. `App::on_focus`, `on_modifiers`, `on_visibility` and `on_ime` go into crate-private `hooks`, filled only by `Runtime::configure`, which is `pub(crate)`. So with `Runtime::new`, `window_focus(false)` and modifier changes through `physical_input` reach no app hook. Benches tests call the hook directly: `runtime.update(|state, tx| on_window_focus(state, false, tx))`, `runtime.update(|state, _| modifiers_changed(state, mods))`, or `on_ime(&mut state, &ime, &mut tx)`. The public `App::headless_runtime(size, env)` does apply every hook, but takes its state from the `App`'s `init` and runs `setup`, so `runtime_with` in `src/test_support.rs` doesn't use it: it sets `state.started` (so the first `poll` spawns no shell), wires `poll` and `on_key` and runs the first frame.
+`Runtime<S>` is a thin `#[repr(C)]` wrapper over the non-generic `RuntimeCore`. Only `state`, `poll` and `on_key` are public fields after it. `App::on_focus`, `on_modifiers`, `on_visibility` and `on_ime` go into crate-private `hooks`, filled only by `Runtime::configure`, which is `pub(crate)`. So with `Runtime::new`, `window_focus(false)` and modifier changes through `physical_input` reach no app hook. Benches tests call the hook directly: `runtime.update(|state, tx| on_window_focus(state, false, tx))`, `runtime.update(|state, _| modifiers_changed(state, mods))`, or `on_ime(&mut state, &ime, &mut tx)`. The public `App::headless_runtime(self, size, env)` does apply every hook, but takes its state from the `App`'s `init` and runs `setup`, so `runtime_with` in `src/test_support.rs` doesn't use it: it sets `state.started` (so the first `poll` spawns no shell), wires `poll` and `on_key` and runs the first frame.
+
+What only `App::headless_runtime` adds:
+
+- `setup`'s waker routes through the `AppHandle` queue, and each `frame` first drains `AppHandle::update`/`update_if`/`update_urgent` and wakes. Shared windows from `AppHandle::open_shared_window` are hosted too.
+- The main window's `on_close_request`, `on_quit_request(_with_reason)`, `on_close` and `on_quit` (Benches' `windows.rs` hooks), driven by `request_close() -> CloseResponse` and `request_quit(QuitReason) -> QuitResponse`, inspected with `window_closed()`, `quitted()`, `quit_reason()`. On a `Runtime::new` runtime such as `runtime_with`'s these methods exist but run no hook and just accept, so Benches' tests keep calling `on_close_request`/`on_close` directly.
+- `App::on_ready` is dropped; `App::headless_runtime_with_on_ready(size, env)` runs it once after the first `frame`, and `AppHandle` updates it sends apply on the next `frame`.
 
 Driving input (points, window space):
 
+- Click by key: `click(key)`, or `try_click(key) -> Result<(), ClickError>` (`NotFound`, `ZeroSize`, `NotVisible`; `#[non_exhaustive]`). It runs `settle_all()` (lands running animations), a 1/60 s frame, moves, presses and releases at the centre of the key's visible part (inside its clips and the viewport, so a row half-scrolled out of a list still gets hit), then another 1/60 s frame. Benches' `test_support::click` does none of the settling or clipping, so keep it where a test watches an animation mid-flight.
 - Pointer: `pointer_move, pointer_down, pointer_up, pointer_leave, button_down(x, y, PointerButton), button_up`.
 - Wheel: `wheel(x, y, dy)`, or `wheel_event(WheelEvent::new(dx, dy).at(x, y).mods(m).phase(p).precise(true))`.
 - Keys: `key, repeat_key, key_up, physical_input(PhysicalInput)`.
 - Text: `ime(Ime), finish_composition(), paste(text), paste_content(content)`. `finish_composition` is what window deactivation does: an open composition becomes text (see `rune-input`).
 - Gestures: `magnify_event, rotate_event, smart_magnify`.
-- Window: `window_focus(bool)` reaches `El::on_window_focus` handlers, but not `App::on_focus` (above).
+- Window: `window_focus(bool)` reaches `El::on_window_focus` handlers, but not `App::on_focus` (above); `window_focused()` reads it back. `set_window_origin((x, y)) -> bool` moves the window in screen points (`window_origin()` reads it) and queues `El::on_screen_layout` for the next frame (true if any was queued).
 - State from outside a handler: `update(|state, tx| …)` runs now and the next frame commits it; after mutating `rt.state` directly, or calling an app function such as `poll_page` with a throwaway `Tx`, call `invalidate()`, or the next frame may not re-run the view.
 - Clipboard: a test runtime never touches the OS clipboard; a `tx.copy` is left in `rt.copy_request`. `let clipboard = rune::clipboard::memory(); rt.use_clipboard(&clipboard);` makes copies land there (`clipboard.text()`) and answers reads from `clipboard.set_text(…)`.
 

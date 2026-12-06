@@ -902,6 +902,10 @@ pub(crate) fn on_key(state: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
         );
         return true;
     }
+    // A key a menu item or the window would act on, such as ⌘M, goes to it, not the program.
+    if tx.key_fallback().is_some() {
+        return false;
+    }
     match (
         state.session(),
         crate::input::map_key(event, tx.physical_key(), tx.key_base()),
@@ -1056,7 +1060,10 @@ mod tests {
     use benches_core::grid::Metrics;
     use benches_core::protocol::{Progress, ProgressKind};
     use benches_core::terminal_input::Hover;
-    use rune::{Cursor, KeyModifierState, PointerButton, Runtime};
+    use benches_core::test_support::TEST_SURFACE;
+    use rune::{
+        Cursor, KeyFallback, KeyModifierState, PhysicalInput, PointerButton, Runtime, WheelEvent,
+    };
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::time::Duration;
 
@@ -1353,6 +1360,49 @@ mod tests {
     }
 
     #[test]
+    fn a_window_shortcut_passes_the_terminal_by() {
+        static TAKEN: AtomicUsize = AtomicUsize::new(0);
+        fn counting_on_key(state: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
+            let taken = on_key(state, event, tx);
+            TAKEN.fetch_add(usize::from(taken), Ordering::SeqCst);
+            taken
+        }
+        let mut state = State::default();
+        state
+            .workspace
+            .add_project(Project::new("/tmp".into(), vec![]));
+        open_tab(&mut state, "shell", Some("cat"), None);
+        let mut runtime = runtime_with(state);
+        runtime.on_key = Some(counting_on_key);
+        let minimize = || PhysicalInput::Key {
+            key: rune::PhysicalKeyCode::KeyM,
+            mods: command(),
+            pressed: true,
+            repeat: false,
+            text: None,
+            consumed_mods: Mods::default(),
+        };
+        let key = KeyEvent {
+            key: Key::Command('m'),
+            mods: command(),
+        };
+        runtime.physical_key_input(minimize(), key.clone(), Some('m'));
+        runtime.frame(1.0 / 60.0);
+        assert_eq!(
+            TAKEN.load(Ordering::SeqCst),
+            1,
+            "the terminal takes a bare ⌘M"
+        );
+        runtime.physical_key_input_with_fallback(minimize(), key, Some('m'), KeyFallback::Minimize);
+        runtime.frame(1.0 / 60.0);
+        assert_eq!(
+            TAKEN.load(Ordering::SeqCst),
+            1,
+            "the terminal took Minimize's ⌘M"
+        );
+    }
+
+    #[test]
     fn a_middle_click_pastes_the_primary_selection() {
         let mut state = State::default();
         state
@@ -1377,6 +1427,131 @@ mod tests {
                     .any(|line| line.trim_end() == "picked")
                     .then_some(())
             },
+        );
+    }
+
+    /// A tab whose program asks for SGR mouse reports, which the tty echoes as `^[[<b;col;rowM`.
+    fn mouse_reporting_runtime() -> Runtime<State> {
+        let mut state = State::default();
+        state
+            .workspace
+            .add_project(Project::new("/tmp".into(), vec![]));
+        let program = r#"sh -c 'printf "\033[?1000h\033[?1006hready\n"; cat'"#;
+        open_tab(&mut state, "shell", Some(program), None);
+        let runtime = runtime_with(state);
+        let session = runtime.state.session().unwrap();
+        // Headless runs have no compositor to size the session.
+        session.resize(TEST_SURFACE);
+        wait_until(
+            Duration::from_secs(15),
+            || format!("{:#?}", session.grid().lines()),
+            || {
+                let lines = session.grid().lines();
+                lines
+                    .iter()
+                    .any(|line| line.contains("ready"))
+                    .then_some(())
+            },
+        );
+        runtime
+    }
+
+    /// The window point at the centre of a cell of the `TEST_SURFACE`-sized terminal.
+    fn cell_point(runtime: &Runtime<State>, column: u16, row: u16) -> (f32, f32) {
+        let ([left, top, ..], _) = runtime.presented("terminal").unwrap();
+        let metrics = TEST_SURFACE.metrics;
+        let (width, height) = (
+            f32::from(metrics.cell_width),
+            f32::from(metrics.cell_height),
+        );
+        (
+            left + (f32::from(column) + 0.5) * width,
+            top + (f32::from(row) + 0.5) * height,
+        )
+    }
+
+    /// Each SGR mouse report the program has received so far, such as `0;3;1M`.
+    fn mouse_reports(runtime: &Runtime<State>) -> Vec<String> {
+        let text = runtime.state.session().unwrap().grid().lines().concat();
+        text.split("^[[<")
+            .skip(1)
+            .filter_map(|report| {
+                let end = report.find(['M', 'm'])?;
+                Some(report[..=end].to_owned())
+            })
+            .collect()
+    }
+
+    /// Waits until the program has received `last`, then returns every report so far.
+    fn reports_through(runtime: &mut Runtime<State>, last: &str) -> Vec<String> {
+        wait_until(
+            Duration::from_secs(5),
+            || format!("{last} was never reported"),
+            || {
+                runtime.frame(1.0 / 60.0);
+                let reports = mouse_reports(runtime);
+                reports
+                    .iter()
+                    .any(|report| report == last)
+                    .then_some(reports)
+            },
+        )
+    }
+
+    #[test]
+    fn a_press_reports_the_modifiers_held_when_it_arrived() {
+        let mut runtime = mouse_reporting_runtime();
+        let (x, y) = cell_point(&runtime, 2, 0);
+        let alt = Mods {
+            alt: true,
+            ..Mods::default()
+        };
+        runtime.physical_input(PhysicalInput::Modifiers(alt));
+        runtime.pointer_down(x, y);
+        runtime.physical_input(PhysicalInput::Modifiers(Mods::default()));
+        runtime.pointer_up(x, y);
+        assert_eq!(
+            reports_through(&mut runtime, "0;3;1m"),
+            ["8;3;1M", "0;3;1m"]
+        );
+    }
+
+    #[test]
+    fn a_shift_wheel_scrolls_as_on_macos() {
+        let mut runtime = mouse_reporting_runtime();
+        let (x, y) = cell_point(&runtime, 2, 0);
+        let shift = Mods {
+            shift: true,
+            ..Mods::default()
+        };
+        let line = f32::from(TEST_SURFACE.metrics.cell_height);
+        // Off macOS, Rune turns a Shift+wheel horizontal.
+        let shifted = WheelEvent::new(line, 0.0)
+            .unrouted_dy(Some(line))
+            .at(x, y)
+            .mods(shift);
+        runtime.wheel_event(shifted);
+        // Button 4 (wheel up, 64) with Shift (4).
+        assert_eq!(
+            reports_through(&mut runtime, "68;3;1m"),
+            ["68;3;1M", "68;3;1m"]
+        );
+    }
+
+    #[test]
+    fn the_click_that_focuses_the_window_stays_out_of_the_program() {
+        let mut runtime = mouse_reporting_runtime();
+        let (x, y) = cell_point(&runtime, 0, 0);
+        runtime.window_focus(false);
+        runtime.pointer_down(x, y);
+        runtime.pointer_up(x, y);
+        runtime.window_focus(true);
+        let (x, y) = cell_point(&runtime, 2, 0);
+        runtime.pointer_down(x, y);
+        runtime.pointer_up(x, y);
+        assert_eq!(
+            reports_through(&mut runtime, "0;3;1m"),
+            ["0;3;1M", "0;3;1m"]
         );
     }
 

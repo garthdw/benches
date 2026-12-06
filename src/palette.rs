@@ -6,7 +6,7 @@ use std::time::Duration;
 use rune::color::Color;
 use rune::tok;
 use rune::{
-    El, Key, KeyEvent, Mods, PointerPress, Span, TextEdit, Tx, Waker, col, el, row, text,
+    El, Key, KeyEvent, Mods, PointerPress, Span, TextEdit, Tx, WakeKey, Waker, col, el, row, text,
     text_input,
 };
 
@@ -27,6 +27,7 @@ const PALETTE_WIDTH: f32 = 520.0;
 const PALETTE_TOP: f32 = 96.0;
 /// Waits for typing to pause, as a lookup starts a login shell.
 const LOOKUP_DEBOUNCE: Duration = Duration::from_millis(250);
+const JUMP_LOOKUP: WakeKey = WakeKey::new(1);
 const LOOKUP_TIMEOUT: Duration = Duration::from_secs(5);
 /// What a page that loads no rows says.
 const NOTHING_FOUND: &str = "Nothing found";
@@ -92,12 +93,14 @@ pub(crate) struct Lookup<T> {
 
 impl<T> Lookup<T> {
     /// Follows `query`, cancelling the lookup a change supersedes, and calls `start` once typing
-    /// pauses to begin looking it up off the UI thread. An empty query looks nothing up. Returns
-    /// whether `found` changed.
+    /// pauses to begin looking it up off the UI thread. An empty query looks nothing up. `wake`
+    /// is this lookup's own, so each keystroke moves the pause's wake instead of adding one.
+    /// Returns whether `found` changed.
     fn poll(
         &mut self,
         query: &str,
         now: f64,
+        wake: WakeKey,
         tx: &mut Tx,
         start: impl FnOnce(String, Cancel) -> mpsc::Receiver<Option<T>>,
     ) -> bool {
@@ -107,10 +110,13 @@ impl<T> Lookup<T> {
             self.query = query.to_owned();
             self.pending = None;
             self.cancel.cancel().log_err("cancel lookup");
-            self.due = (!query.is_empty()).then(|| {
-                tx.wake_after(LOOKUP_DEBOUNCE);
-                now + LOOKUP_DEBOUNCE.as_secs_f64()
-            });
+            self.due = if query.is_empty() {
+                tx.cancel_wake(wake);
+                None
+            } else {
+                tx.wake_after_key(wake, LOOKUP_DEBOUNCE);
+                Some(now + LOOKUP_DEBOUNCE.as_secs_f64())
+            };
         }
         if self.due.is_some_and(|due| now >= due) {
             self.due = None;
@@ -864,14 +870,17 @@ pub(crate) fn poll_jump(state: &mut State, now: f64, tx: &mut Tx) -> bool {
         Query::Search(query) if state.palette.open => query,
         _ => "",
     };
-    state.palette.jump.poll(query, now, tx, |query, cancel| {
-        let (shell, command) = (state.config.shell.clone(), command.clone());
-        spawn_waking(state.waker.clone(), move || {
-            jump::lookup(&shell, &command, &query, LOOKUP_TIMEOUT, &cancel)
-                .log_err("jump command")
-                .flatten()
+    state
+        .palette
+        .jump
+        .poll(query, now, JUMP_LOOKUP, tx, |query, cancel| {
+            let (shell, command) = (state.config.shell.clone(), command.clone());
+            spawn_waking(state.waker.clone(), move || {
+                jump::lookup(&shell, &command, &query, LOOKUP_TIMEOUT, &cancel)
+                    .log_err("jump command")
+                    .flatten()
+            })
         })
-    })
 }
 
 /// Accents the matched characters of `shown` and dims what follows its label. `positions`
@@ -1572,6 +1581,22 @@ mod tests {
         runtime.state.palette.jump.query = "site".to_owned();
         runtime.state.palette.jump.found = Some(PathBuf::from("/dev/site"));
         runtime
+    }
+
+    #[test]
+    fn typing_on_leaves_one_jump_lookup_wake() {
+        let mut runtime = palette_runtime();
+        runtime.state.config.jump_command = Some("false".to_owned());
+        for letter in ["s", "i"] {
+            runtime.key(KeyEvent {
+                key: Key::Text(letter.into()),
+                mods: Mods::default(),
+            });
+            runtime.frame(1.0 / 60.0);
+            runtime.frame(1.0 / 60.0);
+        }
+        assert_eq!(runtime.state.palette.jump.query, "si");
+        assert_eq!(runtime.wake_deadline(), runtime.state.palette.jump.due);
     }
 
     #[test]

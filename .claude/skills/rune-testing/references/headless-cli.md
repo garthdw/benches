@@ -1,6 +1,6 @@
 # Headless CLI
 
-Rune intercepts these flags on the app binary and renders with no window. The compositor still runs, on the same native Metal backend as the window; `RUNE_GPU_BACKEND=wgpu` forces wgpu-hal. At `4918969` the `fixture`, `unicode` and `tray` scenes snap byte-identical on both, and all 27 `SCENES` snap byte-identical between `e3e98b7` and `52502c2` on macOS. A release build parses these flags only with `--features tooling`; without it every argument goes to the app.
+Rune intercepts these flags on the app binary and renders with no window. The compositor still runs, on the same native Metal backend as the window; `RUNE_GPU_BACKEND=wgpu` forces wgpu-hal. At `4918969` the `fixture`, `unicode` and `tray` scenes snap byte-identical on both, and all 27 `SCENES` snap byte-identical between `52502c2` and `3541595` on macOS. A release build parses these flags only with `--features tooling`; without it every argument goes to the app.
 
 Unlike a test `Runtime::new`, a headless run builds the runtime from the `App`, so `poll`, `on_key`, `setup` and the `App` hooks (`on_focus`, `on_modifiers`, `on_ime`, `on_visibility`, `modifier_keys`) all apply; a script's `{"focus": false}` reaches `on_window_focus`.
 
@@ -11,14 +11,15 @@ cargo run -- --snap "$SCRATCH/out.png" --scene fixture --size 960x640 --scale 2
 | Flag | Use |
 |---|---|
 | `--snap out.png` | Render offscreen at `--at SECONDS`, or `--at mark:NAME` (`mark:NAME+0.5`) for a script mark's time |
-| `--scene NAME`, `--list-scenes` | Start from an `AppSpec::scenes` entry |
+| `--scene NAME`, `--list-scenes` | Start from an `AppSpec::scenes` entry. A scene can call `rune::scene_window(SharedWindowSpec)` to open a shared window for `--window`; Benches' extra windows use `rune::open_window`, not shared windows |
 | `--chrome` | Paint the macOS traffic lights and their 4 pt clearance box onto the frame, and print each element overlapping them (Benches' sidebar and tab strip sit under them) |
 | `--crop KEY\|x,y,w,h` | Crop `--snap`, `--video`, `--out` or `--strip` to an element's key or path, or a rect in points |
 | `--size WxH`, `--scale N`, `--theme dark\|light` | Viewport in points, device scale (default 2), appearance |
 | `--script FILE.json` | Replay timestamped input |
 | `--tree out.json` | Element tree with animated values. `rune::tooling::set_tree_hook(f)`, `f: Fn(&mut serde_json::Value)`, edits each tree before it's written, to attach app state |
 | `--tree-at T1,T2,...` | Also write `out.<i>.json` at each time (seconds or `mark:NAME±S`) in one run; needs `--tree` |
-| `--settle` | Run up to 3 zero-dt layout passes before the `--snap` or `--tree` capture, then wait for `App::settle_ready(timeout, \|state\| …)` if the app set one (Benches doesn't): zero-dt frames that drain `AppHandle::update`s until it holds or times out. A timeout warns on stderr and `--tree` records `"settle"` |
+| `--settle` | Before each captured frame (`--snap`, `--tree`, and every `--video`, `--out`, `--strip` or `--frames` frame, honouring `--start` and `--every`), run up to 3 zero-dt layout passes, then wait for `App::settle_ready(timeout, \|state\| …)` if the app set one (Benches doesn't): zero-dt frames that drain `AppHandle::update`s until it holds or times out, per frame. A timeout warns on stderr per frame plus an end-of-run summary, and `--tree` records `"settle"` |
+| `--window KEY`, `--list-windows` | Capture the window keyed `KEY` (`--list-windows` lists them); with it, `--script` keys, focus and pointer capture resolve in that window only, so a missing key fails instead of hitting the main window |
 | `--font-smoothing MODE` | Override the app's `FontSmoothing` (`on`, `off`, `windfoil`, …). Headless keeps `On` even on a host with `AppleFontSmoothing = 0`, so Rune-drawn text can differ from that host's window. Benches' terminal glyphs come from its own rasteriser and ignore it |
 | `--frames N --fps 60 --start S --out DIR` | Dump frames |
 | `--strip out.png --crop x,y,w,h --every K` | Tile dumped frames |
@@ -37,7 +38,7 @@ cargo run -- --snap "$SCRATCH/out.png" --scene fixture --size 960x640 --scale 2
 - `{"hold": "alt"}` until `{"hold": ""}`
 - `{"type": "mark", "name": N}`, `{"type": "shortcut", "chord": "cmd+space"}`
 - `{"type": "type", "text": "ls", "every": 0.035}` types one `Key::Text` per character, `every` seconds apart; put the next event after the last character
-- `{"type": "key", "name": "Enter", "cmd": true}` (modifiers `shift`, `ctrl`, `alt`, `logo`, `cmd`; `"repeat": true`; `"type": "key-up"`); a one-letter name with `cmd` is `Key::Command`
+- `{"type": "key", "name": "Enter", "cmd": true}` (modifiers `shift`, `ctrl`, `alt`, `logo`, `cmd`; `"repeat": true`; `"type": "key-up"`); a one-letter name with `cmd` is `Key::Command`. `"code"` adds the physical key, as a shortcut key (`"7"`) or a W3C `KeyboardEvent.code` name (`"KeyE"`)
 - `{"paste": "text"}`, or `paste` content `{"text", "html", "rtf", "png"}`
 - `{"drop_files": {"paths": [...], "key": K}}` (or `"at": [x, y]`) hovers then drops; `{"drag_files": …}` only hovers, `{"drag_files": "leave"}` leaves
 - `{"type": "ime", "commit": "…"}` or `{"type": "ime", "preedit": "…", "cursor": [start, end]}`; an empty preedit ends the composition

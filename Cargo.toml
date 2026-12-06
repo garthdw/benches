@@ -13,7 +13,7 @@ benches-font.workspace = true
 benches-platform.workspace = true
 benches-plugin.workspace = true
 # Rune's defaults without `hunspell`, as nothing spell-checks.
-rune = { git = "https://github.com/anomalyco/rune", rev = "52502c214c7dc274505d5425aaf8cee0338e417b", default-features = false, features = [
+rune = { git = "https://github.com/anomalyco/rune", rev = "35415950fed54594ae5e63afcf3112c419f008a6", default-features = false, features = [
   "accessibility",
   "dbus",
   "embedded-fonts",
@@ -60,7 +60,7 @@ benches-core = { path = "crates/benches-core" }
 benches-font = { path = "crates/benches-font" }
 benches-plugin = { path = "crates/benches-plugin" }
 benches-platform = { path = "crates/benches-platform" }
-libghostty-vt = { git = "https://github.com/Uzaaft/libghostty-rs", rev = "2c9c7bc36e55c5bedec91e90fa3e3f3b615f846b", features = [
+libghostty-vt = { git = "https://github.com/Uzaaft/libghostty-rs", rev = "89a9fb1ff115026ec3c0c52953f9fe8ba520b96c", features = [
   "png",
 ] }
 anyhow = "1.0.105"
@@ -82,7 +82,7 @@ icu_properties = { version = "2.3", default-features = false, features = ["compi
 unicode-segmentation = "1.13"
 schemars = "1.2.3"
 serde = { version = "1.0.229", features = ["derive"] }
-serde_json = "1.0.154"
+serde_json = "1.0.156"
 toml = "1.2.3"
 tempfile = "3.27.0"
 
@@ -92,14 +92,14 @@ tempfile = "3.27.0"
 # accesskit_atspi_common advertises a TableCell interface that only its accesskit_unix serves.
 # accesskit_windows is Windows-only.
 [patch.crates-io]
-accesskit_macos = { git = "https://github.com/anomalyco/rune", rev = "52502c214c7dc274505d5425aaf8cee0338e417b" }
-winit = { git = "https://github.com/anomalyco/rune", rev = "52502c214c7dc274505d5425aaf8cee0338e417b" }
-sctk-adwaita = { git = "https://github.com/anomalyco/rune", rev = "52502c214c7dc274505d5425aaf8cee0338e417b" }
-parley_engine = { git = "https://github.com/anomalyco/rune", rev = "52502c214c7dc274505d5425aaf8cee0338e417b" }
-wgpu-hal = { git = "https://github.com/anomalyco/rune", rev = "52502c214c7dc274505d5425aaf8cee0338e417b" }
-naga = { git = "https://github.com/anomalyco/rune", rev = "52502c214c7dc274505d5425aaf8cee0338e417b" }
-accesskit_atspi_common = { git = "https://github.com/anomalyco/rune", rev = "52502c214c7dc274505d5425aaf8cee0338e417b" }
-accesskit_unix = { git = "https://github.com/anomalyco/rune", rev = "52502c214c7dc274505d5425aaf8cee0338e417b" }
+accesskit_macos = { git = "https://github.com/anomalyco/rune", rev = "35415950fed54594ae5e63afcf3112c419f008a6" }
+winit = { git = "https://github.com/anomalyco/rune", rev = "35415950fed54594ae5e63afcf3112c419f008a6" }
+sctk-adwaita = { git = "https://github.com/anomalyco/rune", rev = "35415950fed54594ae5e63afcf3112c419f008a6" }
+parley_engine = { git = "https://github.com/anomalyco/rune", rev = "35415950fed54594ae5e63afcf3112c419f008a6" }
+wgpu-hal = { git = "https://github.com/anomalyco/rune", rev = "35415950fed54594ae5e63afcf3112c419f008a6" }
+naga = { git = "https://github.com/anomalyco/rune", rev = "35415950fed54594ae5e63afcf3112c419f008a6" }
+accesskit_atspi_common = { git = "https://github.com/anomalyco/rune", rev = "35415950fed54594ae5e63afcf3112c419f008a6" }
+accesskit_unix = { git = "https://github.com/anomalyco/rune", rev = "35415950fed54594ae5e63afcf3112c419f008a6" }
 
 [profile.release]
 lto = "thin"

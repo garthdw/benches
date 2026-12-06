@@ -6,8 +6,8 @@ use rune::color::srgb_decode;
 use rune::tok;
 use rune::{
     Color, Cursor, Cx, Drag, El, Icon, ImePurpose, Phase, PointerButton, PointerEvent, PopupItem,
-    PopupMenu, Span, SystemMaterial, Tx, WheelEvent, WindowBackdrop, col, effect, el, icon, row,
-    text,
+    PopupMenu, PressActivation, Span, SystemMaterial, Tx, WheelEvent, WindowBackdrop, col, effect,
+    el, icon, row, text,
 };
 
 use crate::app::{
@@ -138,6 +138,9 @@ fn terminal_surface(
         .key(key)
         .cursor(cursor)
         .pointer_buttons([PointerButton::Middle])
+        // macOS makes Ctrl+click a right click, but a program tracking the mouse expects a
+        // left click with Ctrl, as other terminals send.
+        .control_click_presses()
         .children(scrollable.then(|| scrollbar_strip(key, drawer, pick)))
         .on_drag(move |state: &mut State, drag: &mut Drag, tx: &mut Tx| {
             let phase = pointer_phase(drag.phase);
@@ -146,10 +149,21 @@ fn terminal_surface(
                 _ => mouse::Button::Left,
             };
             focus_on_press(state, drawer, phase, tx);
+            if focusing_click(tx) {
+                return;
+            }
+            // A modifier released in the same frame as the press already shows in `tx.mods()`.
+            let mods = match phase {
+                PointerPhase::Press => drag.press_mods(),
+                _ => tx.mods(),
+            };
             let session = pick(&state.workspace);
-            send_pointer(session, phase, Some(button), drag.x, drag.y, tx.mods());
+            send_pointer(session, phase, Some(button), drag.x, drag.y, mods);
         })
         .on_secondary_press_local(move |state: &mut State, event: PointerEvent, tx: &mut Tx| {
+            if focusing_click(tx) {
+                return;
+            }
             // Rune reports the right button once, with no separate release.
             for phase in [PointerPhase::Press, PointerPhase::Release] {
                 let button = Some(mouse::Button::Right);
@@ -160,7 +174,8 @@ fn terminal_surface(
         .on_wheel(move |state: &mut State, event: WheelEvent, tx: &mut Tx| {
             if let Some(session) = pick(&state.workspace) {
                 session.wheel(WheelInput {
-                    dy: event.dy,
+                    // Off macOS, Rune turns a Shift+wheel horizontal; a terminal only scrolls.
+                    dy: event.unrouted_dy.unwrap_or(event.dy),
                     x: event.x,
                     y: event.y,
                     mods: input::vt_mods(event.mods),
@@ -185,6 +200,11 @@ fn terminal_surface(
         );
         tx.live_only();
     })
+}
+
+/// The press brought the window forward, so it only focuses the window and the pane.
+fn focusing_click(tx: &Tx) -> bool {
+    tx.press_activation() == Some(PressActivation::Activating)
 }
 
 fn status_text(status: &Status) -> &str {
