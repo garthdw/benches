@@ -141,6 +141,9 @@ pub struct TerminalInput {
     pub(crate) surface: Option<Surface>,
     pub(crate) selecting: bool,
     pressed: Option<mouse::Button>,
+    /// When the last selecting press began. A Shift press within `MULTI_CLICK` of it counts
+    /// another click, as Ghostty does, rather than extending the selection.
+    last_press: Option<Instant>,
     position: (f32, f32),
     pub(crate) next_autoscroll: Option<Instant>,
     wheel_remainder: f32,
@@ -172,6 +175,7 @@ impl TerminalInput {
             surface: None,
             selecting: false,
             pressed: None,
+            last_press: None,
             position: (0.0, 0.0),
             next_autoscroll: None,
             wheel_remainder: 0.0,
@@ -514,6 +518,17 @@ impl TerminalInput {
                 let reporting = reports_presses(terminal, input.mods)?;
                 self.selecting = !reporting && input.button == Some(mouse::Button::Left);
                 if self.selecting {
+                    let extends = input.mods.contains(key::Mods::SHIFT)
+                        && self
+                            .last_press
+                            .is_some_and(|last| last.elapsed() > MULTI_CLICK)
+                        && self.gesture.click_count(terminal)? > 0
+                        && terminal.selection()?.is_some();
+                    if extends {
+                        self.drag_selection(terminal, surface, grid_ref_point, input.mods)?;
+                        return Ok(Vec::new());
+                    }
+                    self.last_press = Some(Instant::now());
                     let grid_ref = terminal.grid_ref(grid_ref_point)?;
                     let selection = self
                         .press
@@ -965,6 +980,55 @@ mod tests {
         terminal.vt_write(b"hello world");
         select_hello(&terminal, &mut input_for_test());
         assert_eq!(selection_text(&terminal).unwrap().as_deref(), Some("hello"));
+    }
+
+    fn click(terminal: &Terminal<'_>, input: &mut TerminalInput, pointer: PointerInput) {
+        input.pointer(terminal, pointer).unwrap();
+        let release = PointerInput {
+            phase: PointerPhase::Release,
+            ..pointer
+        };
+        input.pointer(terminal, release).unwrap();
+    }
+
+    fn shift_press(column: u16, row: u16) -> PointerInput {
+        PointerInput {
+            mods: key::Mods::SHIFT,
+            ..pointer_at(PointerPhase::Press, column, row)
+        }
+    }
+
+    /// Ages the last press past the double-click interval, so Shift extends rather than repeats.
+    fn wait_out_multi_click(input: &mut TerminalInput) {
+        input.last_press = input.last_press.map(|press| press - MULTI_CLICK);
+    }
+
+    #[test]
+    fn a_shift_click_extends_the_selection_from_its_anchor() {
+        let mut terminal = new_terminal(20, 5).unwrap();
+        terminal.vt_write(b"hello world");
+        let mut input = input_for_test();
+        select_hello(&terminal, &mut input);
+        wait_out_multi_click(&mut input);
+        let mut extend = shift_press(10, 0);
+        extend.x = 109.0;
+        click(&terminal, &mut input, extend);
+        let text = selection_text(&terminal).unwrap();
+        assert_eq!(text.as_deref(), Some("hello world"));
+    }
+
+    #[test]
+    fn a_shift_click_extends_by_the_words_a_double_click_chose() {
+        let mut terminal = new_terminal(30, 5).unwrap();
+        terminal.vt_write(b"one two three four");
+        let mut input = input_for_test();
+        click(&terminal, &mut input, pointer_at(PointerPhase::Press, 5, 0));
+        click(&terminal, &mut input, pointer_at(PointerPhase::Press, 5, 0));
+        assert_eq!(selection_text(&terminal).unwrap().as_deref(), Some("two"));
+        wait_out_multi_click(&mut input);
+        click(&terminal, &mut input, shift_press(9, 0));
+        let text = selection_text(&terminal).unwrap();
+        assert_eq!(text.as_deref(), Some("two three"));
     }
 
     pub(crate) const TWO_COMMANDS: &[u8] =
