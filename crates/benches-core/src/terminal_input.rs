@@ -240,6 +240,9 @@ impl TerminalInput {
     }
 
     pub fn key(&mut self, terminal: &mut Terminal<'_>, input: KeyInput) -> Result<Vec<u8>> {
+        if terminal.selection()?.is_some() {
+            self.select(terminal, None)?;
+        }
         let encoded = self.encode_key(terminal, input)?;
         if !encoded.is_empty() {
             terminal.scroll_viewport(ScrollViewport::Bottom)?;
@@ -1095,15 +1098,42 @@ mod tests {
         let mut input = input_for_test();
         input.wheel(&mut terminal, wheel_by(60.0)).unwrap();
         assert_ne!(top_line(&terminal), bottom);
-        let typed = KeyInput {
+        input.key(&mut terminal, typed("a")).unwrap();
+        assert_eq!(top_line(&terminal), bottom);
+    }
+
+    fn typed(text: &str) -> KeyInput {
+        KeyInput {
             key: Vt::Unidentified,
             mods: VtMods::empty(),
             consumed: VtMods::empty(),
-            text: Some("a".to_owned()),
+            text: Some(text.to_owned()),
             unshifted: '\0',
-        };
-        input.key(&mut terminal, typed).unwrap();
-        assert_eq!(top_line(&terminal), bottom);
+        }
+    }
+
+    fn named_key(key: Vt, mods: VtMods) -> KeyInput {
+        KeyInput {
+            key,
+            mods,
+            consumed: VtMods::empty(),
+            text: None,
+            unshifted: '\0',
+        }
+    }
+
+    #[test]
+    fn typing_or_escape_clears_the_selection() {
+        let mut terminal = new_terminal(20, 5).unwrap();
+        terminal.vt_write(b"hello world");
+        let mut input = input_for_test();
+        for key in [typed("a"), named_key(Vt::Escape, VtMods::empty())] {
+            select_hello(&terminal, &mut input);
+            input.selection_changed = false;
+            input.key(&mut terminal, key).unwrap();
+            assert!(input.selection_changed);
+            assert_eq!(selection_text(&terminal).unwrap(), None);
+        }
     }
 
     struct Replies(Rc<RefCell<Vec<u8>>>);
