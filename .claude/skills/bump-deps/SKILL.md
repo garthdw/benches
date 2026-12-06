@@ -82,6 +82,8 @@ Each bullet below is a separate logical change. Commit them in the order of phas
 
 After the bump, `cargo tree -d -e normal` must show no new duplicates of these.
 
+`cargo update` also undoes versions Rune holds back only in its own `Cargo.lock`, which doesn't reach Benches. Match them with `cargo update -p CRATE --precise VERSION` and say why in the commit. Currently `blocking` 1.6.2 (Rune 2e4cf2cc: 1.7.0 wakes idle zbus worker threads every 500 ms on Linux); check `git -C <rune clone> show NEW:Cargo.lock` for others, and drop this line once Rune's lock moves on.
+
 **Rune.** Replace the old rev everywhere (`rg -l OLD_REV` should then find nothing outside `Cargo.lock`): the `rune` dependency and every `[patch.crates-io]` entry. Sync the patch list with Rune's own `[patch.crates-io]`: add newly vendored crates that Benches builds, drop removed ones, and update the comment above the list that says why each is patched. Run `cargo update -p rune`.
 
 **libghostty-rs.** Update the rev on `libghostty-vt`, then `cargo update -p libghostty-vt`. If `GHOSTTY_COMMIT` moved:
