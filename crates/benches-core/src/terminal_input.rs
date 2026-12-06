@@ -10,7 +10,8 @@ use libghostty_vt::mode::Mode;
 use libghostty_vt::point::{Coordinate, Point};
 use libghostty_vt::screen::{CellWide, Screen};
 use libghostty_vt::selection::gesture::{
-    Autoscroll, AutoscrollTickEvent, DragEvent, Geometry, Gesture, PressEvent, ReleaseEvent,
+    Autoscroll, AutoscrollTickEvent, Behavior, Behaviors, DragEvent, Geometry, Gesture, PressEvent,
+    ReleaseEvent,
 };
 use libghostty_vt::terminal::ScrollViewport;
 use libghostty_vt::{Terminal, fmt, key, mouse, paste};
@@ -529,12 +530,23 @@ impl TerminalInput {
                         return Ok(Vec::new());
                     }
                     self.last_press = Some(Instant::now());
+                    let triple_click = if input.mods.intersects(key::Mods::CTRL | key::Mods::SUPER)
+                    {
+                        Behavior::Output
+                    } else {
+                        Behavior::Line
+                    };
+                    let behaviors = Behaviors::new()
+                        .with_single_click_behavior(Behavior::Cell)
+                        .with_double_click_behavior(Behavior::Word)
+                        .with_triple_click_behavior(triple_click);
                     let grid_ref = terminal.grid_ref(grid_ref_point)?;
                     let selection = self
                         .press
                         .set_repeat_distance(surface.metrics.cell_width.into())?
                         .set_time(self.started.elapsed())?
                         .set_position(self.position.0.into(), self.position.1.into())?
+                        .set_behaviors(&behaviors)?
                         .apply(&mut self.gesture, terminal, grid_ref)?;
                     self.select(terminal, selection)?;
                     return Ok(Vec::new());
@@ -1047,6 +1059,28 @@ mod tests {
             selection_text(&terminal).unwrap().as_deref(),
             Some("out2a\nout2b")
         );
+    }
+
+    #[test]
+    fn a_triple_click_selects_a_line_or_with_command_the_output() {
+        let triple_click = |mods| {
+            let mut terminal = new_terminal(20, 8).unwrap();
+            terminal.vt_write(TWO_COMMANDS);
+            let mut input = input_for_test();
+            for _ in 0..3 {
+                let press = PointerInput {
+                    mods,
+                    ..pointer_at(PointerPhase::Press, 1, 3)
+                };
+                click(&terminal, &mut input, press);
+            }
+            selection_text(&terminal).unwrap()
+        };
+        assert_eq!(triple_click(key::Mods::empty()).as_deref(), Some("out2a"));
+        for mods in [key::Mods::SUPER, key::Mods::CTRL] {
+            let text = triple_click(mods);
+            assert_eq!(text.as_deref(), Some("out2a\nout2b"), "{mods:?}");
+        }
     }
 
     #[test]
