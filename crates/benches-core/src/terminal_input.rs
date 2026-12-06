@@ -5,10 +5,12 @@ use std::time::{Duration, Instant};
 use anyhow::Result;
 use benches_platform::LinkModifier;
 use libghostty_vt::effect::ClipboardMime;
+use libghostty_vt::grid_ref::GridRef;
 use libghostty_vt::key::{Key as Vt, Mods as VtMods};
 use libghostty_vt::mode::Mode;
-use libghostty_vt::point::{Coordinate, Point};
+use libghostty_vt::point::{Coordinate, Point, Space};
 use libghostty_vt::screen::{CellWide, Screen};
+use libghostty_vt::selection::Adjustment;
 use libghostty_vt::selection::gesture::{
     Autoscroll, AutoscrollTickEvent, Behavior, Behaviors, DragEvent, Geometry, Gesture, PressEvent,
     ReleaseEvent,
@@ -112,6 +114,27 @@ pub(crate) fn paste_text(
 /// Whether a press goes to the program; Shift keeps it for the terminal.
 fn reports_presses(terminal: &Terminal<'_>, mods: key::Mods) -> Result<bool> {
     Ok(terminal.is_mouse_tracking()? && !mods.contains(key::Mods::SHIFT))
+}
+
+/// Ghostty's default `adjust_selection` binds: Shift alone with a cursor key moves the
+/// selection's end.
+fn selection_adjustment(input: &KeyInput) -> Option<Adjustment> {
+    let held =
+        input.mods & (key::Mods::SHIFT | key::Mods::CTRL | key::Mods::ALT | key::Mods::SUPER);
+    if held != key::Mods::SHIFT {
+        return None;
+    }
+    Some(match input.key {
+        Vt::ArrowLeft => Adjustment::Left,
+        Vt::ArrowRight => Adjustment::Right,
+        Vt::ArrowUp => Adjustment::Up,
+        Vt::ArrowDown => Adjustment::Down,
+        Vt::PageUp => Adjustment::PageUp,
+        Vt::PageDown => Adjustment::PageDown,
+        Vt::Home => Adjustment::Home,
+        Vt::End => Adjustment::End,
+        _ => return None,
+    })
 }
 
 pub(crate) fn selection_text(terminal: &Terminal<'_>) -> Result<Option<String>> {
@@ -245,14 +268,48 @@ impl TerminalInput {
     }
 
     pub fn key(&mut self, terminal: &mut Terminal<'_>, input: KeyInput) -> Result<Vec<u8>> {
-        if terminal.selection()?.is_some() {
-            self.select(terminal, None)?;
+        if let Some(mut selection) = terminal.selection()? {
+            match selection_adjustment(&input) {
+                Some(adjustment) => {
+                    selection.adjust(adjustment)?;
+                    self.select(terminal, Some(selection))?;
+                    if let Some(row) = Self::row_revealing(terminal, selection.end())? {
+                        terminal.scroll_viewport(ScrollViewport::Row(row))?;
+                    }
+                    return Ok(Vec::new());
+                }
+                None => self.select(terminal, None)?,
+            }
         }
         let encoded = self.encode_key(terminal, input)?;
         if !encoded.is_empty() {
             terminal.scroll_viewport(ScrollViewport::Bottom)?;
         }
         Ok(encoded)
+    }
+
+    /// The viewport's top row that brings an off-screen cell in at the nearest edge, as
+    /// Ghostty scrolls to an adjusted selection's end.
+    fn row_revealing(terminal: &Terminal<'_>, cell: GridRef<'_>) -> Result<Option<usize>> {
+        if terminal
+            .point_from_grid_ref(cell, Space::Viewport)?
+            .is_some()
+        {
+            return Ok(None);
+        }
+        let Some(cell) = terminal.point_from_grid_ref(cell, Space::Screen)? else {
+            return Ok(None);
+        };
+        let top = terminal.grid_ref(Point::Viewport(Coordinate { x: 0, y: 0 }))?;
+        let above = terminal
+            .point_from_grid_ref(top, Space::Screen)?
+            .is_some_and(|top| cell.y < top.y);
+        let row = if above {
+            cell.y
+        } else {
+            (cell.y + 1).saturating_sub(terminal.rows()?.into())
+        };
+        Ok(Some(usize::try_from(row)?))
     }
 
     fn viewport_point(surface: Surface, (x, y): (f32, f32)) -> Coordinate {
@@ -1265,6 +1322,42 @@ mod tests {
             assert!(input.selection_changed);
             assert_eq!(selection_text(&terminal).unwrap(), None);
         }
+    }
+
+    #[test]
+    fn shift_arrows_adjust_a_selection_instead_of_typing() {
+        let mut terminal = new_terminal(20, 5).unwrap();
+        terminal.vt_write(b"hello world");
+        let mut input = input_for_test();
+        let shift_left = named_key(Vt::ArrowLeft, VtMods::SHIFT | VtMods::CAPS_LOCK);
+        select_hello(&terminal, &mut input);
+        input.selection_changed = false;
+        let bytes = input.key(&mut terminal, shift_left.clone()).unwrap();
+        assert!(bytes.is_empty() && input.selection_changed);
+        assert_eq!(selection_text(&terminal).unwrap().as_deref(), Some("hell"));
+        let control_shift_left = named_key(Vt::ArrowLeft, VtMods::SHIFT | VtMods::CTRL);
+        assert!(
+            !input
+                .key(&mut terminal, control_shift_left)
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(selection_text(&terminal).unwrap(), None);
+        assert!(!input.key(&mut terminal, shift_left).unwrap().is_empty());
+    }
+
+    #[test]
+    fn adjusting_a_selection_past_the_top_scrolls_its_end_into_view() {
+        let mut terminal = scrolled_terminal();
+        let mut input = input_for_test();
+        let bottom = top_line(&terminal);
+        click(&terminal, &mut input, pointer_at(PointerPhase::Press, 0, 0));
+        click(&terminal, &mut input, pointer_at(PointerPhase::Press, 0, 0));
+        input
+            .key(&mut terminal, named_key(Vt::ArrowUp, VtMods::SHIFT))
+            .unwrap();
+        let number = |line: &str| line.trim_start_matches("line").parse::<u32>().unwrap();
+        assert_eq!(number(&bottom) - number(&top_line(&terminal)), 1);
     }
 
     struct Replies(Rc<RefCell<Vec<u8>>>);
