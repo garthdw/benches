@@ -5,12 +5,15 @@ use std::time::{Duration, Instant};
 use anyhow::Result;
 use benches_platform::LinkModifier;
 use libghostty_vt::effect::ClipboardMime;
+use libghostty_vt::grid_ref::GridRef;
 use libghostty_vt::key::{Key as Vt, Mods as VtMods};
 use libghostty_vt::mode::Mode;
-use libghostty_vt::point::{Coordinate, Point};
+use libghostty_vt::point::{Coordinate, Point, Space};
 use libghostty_vt::screen::{CellWide, Screen};
+use libghostty_vt::selection::Adjustment;
 use libghostty_vt::selection::gesture::{
-    Autoscroll, AutoscrollTickEvent, DragEvent, Geometry, Gesture, PressEvent, ReleaseEvent,
+    Autoscroll, AutoscrollTickEvent, Behavior, Behaviors, DragEvent, Geometry, Gesture, PressEvent,
+    ReleaseEvent,
 };
 use libghostty_vt::terminal::ScrollViewport;
 use libghostty_vt::{Terminal, fmt, key, mouse, paste};
@@ -113,6 +116,27 @@ fn reports_presses(terminal: &Terminal<'_>, mods: key::Mods) -> Result<bool> {
     Ok(terminal.is_mouse_tracking()? && !mods.contains(key::Mods::SHIFT))
 }
 
+/// Ghostty's default `adjust_selection` binds: Shift alone with a cursor key moves the
+/// selection's end.
+fn selection_adjustment(input: &KeyInput) -> Option<Adjustment> {
+    let held =
+        input.mods & (key::Mods::SHIFT | key::Mods::CTRL | key::Mods::ALT | key::Mods::SUPER);
+    if held != key::Mods::SHIFT {
+        return None;
+    }
+    Some(match input.key {
+        Vt::ArrowLeft => Adjustment::Left,
+        Vt::ArrowRight => Adjustment::Right,
+        Vt::ArrowUp => Adjustment::Up,
+        Vt::ArrowDown => Adjustment::Down,
+        Vt::PageUp => Adjustment::PageUp,
+        Vt::PageDown => Adjustment::PageDown,
+        Vt::Home => Adjustment::Home,
+        Vt::End => Adjustment::End,
+        _ => return None,
+    })
+}
+
 pub(crate) fn selection_text(terminal: &Terminal<'_>) -> Result<Option<String>> {
     let Some(selection) = terminal.selection()? else {
         return Ok(None);
@@ -141,6 +165,9 @@ pub struct TerminalInput {
     pub(crate) surface: Option<Surface>,
     pub(crate) selecting: bool,
     pressed: Option<mouse::Button>,
+    /// When the last selecting press began. A Shift press within `MULTI_CLICK` of it counts
+    /// another click, as Ghostty does, rather than extending the selection.
+    last_press: Option<Instant>,
     position: (f32, f32),
     pub(crate) next_autoscroll: Option<Instant>,
     wheel_remainder: f32,
@@ -172,6 +199,7 @@ impl TerminalInput {
             surface: None,
             selecting: false,
             pressed: None,
+            last_press: None,
             position: (0.0, 0.0),
             next_autoscroll: None,
             wheel_remainder: 0.0,
@@ -210,6 +238,13 @@ impl TerminalInput {
         Ok(())
     }
 
+    pub(crate) fn select_all(&mut self, terminal: &Terminal<'_>) -> Result<()> {
+        match terminal.select_all()? {
+            Some(all) => self.select(terminal, Some(all)),
+            None => Ok(()),
+        }
+    }
+
     /// The output of the command above the cursor's prompt, as marked by OSC 133.
     pub(crate) fn select_last_output(&mut self, terminal: &Terminal<'_>) -> Result<()> {
         let cursor_row = terminal.scrollback_rows()? as u32 + u32::from(terminal.cursor_y()?);
@@ -240,11 +275,48 @@ impl TerminalInput {
     }
 
     pub fn key(&mut self, terminal: &mut Terminal<'_>, input: KeyInput) -> Result<Vec<u8>> {
+        if let Some(mut selection) = terminal.selection()? {
+            match selection_adjustment(&input) {
+                Some(adjustment) => {
+                    selection.adjust(adjustment)?;
+                    self.select(terminal, Some(selection))?;
+                    if let Some(row) = Self::row_revealing(terminal, selection.end())? {
+                        terminal.scroll_viewport(ScrollViewport::Row(row))?;
+                    }
+                    return Ok(Vec::new());
+                }
+                None => self.select(terminal, None)?,
+            }
+        }
         let encoded = self.encode_key(terminal, input)?;
         if !encoded.is_empty() {
             terminal.scroll_viewport(ScrollViewport::Bottom)?;
         }
         Ok(encoded)
+    }
+
+    /// The viewport's top row that brings an off-screen cell in at the nearest edge, as
+    /// Ghostty scrolls to an adjusted selection's end.
+    fn row_revealing(terminal: &Terminal<'_>, cell: GridRef<'_>) -> Result<Option<usize>> {
+        if terminal
+            .point_from_grid_ref(cell, Space::Viewport)?
+            .is_some()
+        {
+            return Ok(None);
+        }
+        let Some(cell) = terminal.point_from_grid_ref(cell, Space::Screen)? else {
+            return Ok(None);
+        };
+        let top = terminal.grid_ref(Point::Viewport(Coordinate { x: 0, y: 0 }))?;
+        let above = terminal
+            .point_from_grid_ref(top, Space::Screen)?
+            .is_some_and(|top| cell.y < top.y);
+        let row = if above {
+            cell.y
+        } else {
+            (cell.y + 1).saturating_sub(terminal.rows()?.into())
+        };
+        Ok(Some(usize::try_from(row)?))
     }
 
     fn viewport_point(surface: Surface, (x, y): (f32, f32)) -> Coordinate {
@@ -505,23 +577,63 @@ impl TerminalInput {
         };
         let scale = surface.metrics.scale;
         self.position = (input.x * scale, input.y * scale);
-        let grid_ref_point = Point::Viewport(Self::viewport_point(surface, self.position));
+        let viewport = Self::viewport_point(surface, self.position);
+        let grid_ref_point = Point::Viewport(viewport);
         let to_report = match input.phase {
             PointerPhase::Press => {
                 let reporting = reports_presses(terminal, input.mods)?;
                 self.selecting = !reporting && input.button == Some(mouse::Button::Left);
                 if self.selecting {
-                    let grid_ref = terminal.grid_ref(grid_ref_point)?;
-                    let selection = self
+                    let extends = input.mods.contains(key::Mods::SHIFT)
+                        && self
+                            .last_press
+                            .is_some_and(|last| last.elapsed() > MULTI_CLICK)
+                        && self.gesture.click_count(terminal)? > 0
+                        && terminal.selection()?.is_some();
+                    if extends {
+                        self.drag_selection(terminal, surface, grid_ref_point, input.mods)?;
+                        return Ok(Vec::new());
+                    }
+                    self.last_press = Some(Instant::now());
+                    let triple_click = if input.mods.intersects(key::Mods::CTRL | key::Mods::SUPER)
+                    {
+                        Behavior::Output
+                    } else {
+                        Behavior::Line
+                    };
+                    let behaviors = Behaviors::new()
+                        .with_single_click_behavior(Behavior::Cell)
+                        .with_double_click_behavior(Behavior::Word)
+                        .with_triple_click_behavior(triple_click);
+                    let grid_ref = terminal.grid_ref(Point::Viewport(viewport))?;
+                    let mut selection = self
                         .press
                         .set_repeat_distance(surface.metrics.cell_width.into())?
                         .set_time(self.started.elapsed())?
                         .set_position(self.position.0.into(), self.position.1.into())?
+                        .set_behaviors(&behaviors)?
                         .apply(&mut self.gesture, terminal, grid_ref)?;
+                    if self.gesture.click_count(terminal)? == 2
+                        && let Some(((start, end), _)) = Self::link_at(terminal, surface, viewport)?
+                    {
+                        let columns = usize::from(surface.cols);
+                        let cell = |index: usize| -> Result<_> {
+                            let x = u16::try_from(index % columns)?;
+                            let y = u32::try_from(index / columns)?;
+                            Ok(terminal.grid_ref(Point::Viewport(Coordinate { x, y }))?)
+                        };
+                        selection = Some(terminal.select(cell(start)?, cell(end - 1)?, false));
+                    }
                     self.select(terminal, selection)?;
                     return Ok(Vec::new());
                 }
                 if reporting {
+                    // The program may scroll or redraw under it, and a Shift-click must not
+                    // extend it once the program has the pointer.
+                    if terminal.selection()?.is_some() {
+                        self.select(terminal, None)?;
+                    }
+                    self.gesture.reset(terminal);
                     self.pressed = input.button;
                     Some((mouse::Action::Press, input.button))
                 } else {
@@ -529,19 +641,7 @@ impl TerminalInput {
                 }
             }
             PointerPhase::Drag if self.selecting => {
-                let grid_ref = terminal.grid_ref(grid_ref_point)?;
-                let selection = self
-                    .drag
-                    .set_rectangle(input.mods.contains(key::Mods::ALT))?
-                    .set_position(self.position.0.into(), self.position.1.into())?
-                    .apply(
-                        &mut self.gesture,
-                        terminal,
-                        grid_ref,
-                        Self::geometry(surface),
-                    )?;
-                self.select(terminal, selection)?;
-                self.schedule_autoscroll(terminal, Instant::now())?;
+                self.drag_selection(terminal, surface, grid_ref_point, input.mods)?;
                 return Ok(Vec::new());
             }
             PointerPhase::Drag if self.pressed.is_some() => {
@@ -569,6 +669,28 @@ impl TerminalInput {
             return Ok(Vec::new());
         };
         self.report(terminal, surface, action, button, input.mods)
+    }
+
+    fn drag_selection(
+        &mut self,
+        terminal: &Terminal<'_>,
+        surface: Surface,
+        point: Point,
+        mods: key::Mods,
+    ) -> Result<()> {
+        let grid_ref = terminal.grid_ref(point)?;
+        let selection = self
+            .drag
+            .set_rectangle(mods.contains(key::Mods::ALT))?
+            .set_position(self.position.0.into(), self.position.1.into())?
+            .apply(
+                &mut self.gesture,
+                terminal,
+                grid_ref,
+                Self::geometry(surface),
+            )?;
+        self.select(terminal, selection)?;
+        self.schedule_autoscroll(terminal, Instant::now())
     }
 
     /// Scrolls one line while a selection drag is held past the edge.
@@ -859,6 +981,21 @@ mod tests {
     }
 
     #[test]
+    fn a_press_the_program_takes_clears_the_selection() {
+        let mut terminal = new_terminal(20, 5).unwrap();
+        terminal.vt_write(b"hello world");
+        let mut input = input_for_test();
+        select_hello(&terminal, &mut input);
+        terminal.vt_write(b"\x1b[?1000h");
+        input.selection_changed = false;
+        let bytes = input
+            .pointer(&terminal, pointer_at(PointerPhase::Press, 2, 1))
+            .unwrap();
+        assert!(!bytes.is_empty() && input.selection_changed);
+        assert_eq!(selection_text(&terminal).unwrap(), None);
+    }
+
+    #[test]
     fn a_press_reports_to_a_tracking_program() {
         let mut terminal = new_terminal(20, 5).unwrap();
         terminal.vt_write(b"\x1b[?1000h\x1b[?1006h");
@@ -954,6 +1091,55 @@ mod tests {
         assert_eq!(selection_text(&terminal).unwrap().as_deref(), Some("hello"));
     }
 
+    fn click(terminal: &Terminal<'_>, input: &mut TerminalInput, pointer: PointerInput) {
+        input.pointer(terminal, pointer).unwrap();
+        let release = PointerInput {
+            phase: PointerPhase::Release,
+            ..pointer
+        };
+        input.pointer(terminal, release).unwrap();
+    }
+
+    fn shift_press(column: u16, row: u16) -> PointerInput {
+        PointerInput {
+            mods: key::Mods::SHIFT,
+            ..pointer_at(PointerPhase::Press, column, row)
+        }
+    }
+
+    /// Ages the last press past the double-click interval, so Shift extends rather than repeats.
+    fn wait_out_multi_click(input: &mut TerminalInput) {
+        input.last_press = input.last_press.map(|press| press - MULTI_CLICK);
+    }
+
+    #[test]
+    fn a_shift_click_extends_the_selection_from_its_anchor() {
+        let mut terminal = new_terminal(20, 5).unwrap();
+        terminal.vt_write(b"hello world");
+        let mut input = input_for_test();
+        select_hello(&terminal, &mut input);
+        wait_out_multi_click(&mut input);
+        let mut extend = shift_press(10, 0);
+        extend.x = 109.0;
+        click(&terminal, &mut input, extend);
+        let text = selection_text(&terminal).unwrap();
+        assert_eq!(text.as_deref(), Some("hello world"));
+    }
+
+    #[test]
+    fn a_shift_click_extends_by_the_words_a_double_click_chose() {
+        let mut terminal = new_terminal(30, 5).unwrap();
+        terminal.vt_write(b"one two three four");
+        let mut input = input_for_test();
+        click(&terminal, &mut input, pointer_at(PointerPhase::Press, 5, 0));
+        click(&terminal, &mut input, pointer_at(PointerPhase::Press, 5, 0));
+        assert_eq!(selection_text(&terminal).unwrap().as_deref(), Some("two"));
+        wait_out_multi_click(&mut input);
+        click(&terminal, &mut input, shift_press(9, 0));
+        let text = selection_text(&terminal).unwrap();
+        assert_eq!(text.as_deref(), Some("two three"));
+    }
+
     pub(crate) const TWO_COMMANDS: &[u8] =
         b"\x1b]133;A\x07$ \x1b]133;B\x07one\r\n\x1b]133;C\x07out1\r\n\
         \x1b]133;D;0\x07\x1b]133;A\x07$ \x1b]133;B\x07two\r\n\x1b]133;C\x07out2a\r\nout2b\r\n\
@@ -970,6 +1156,58 @@ mod tests {
             selection_text(&terminal).unwrap().as_deref(),
             Some("out2a\nout2b")
         );
+    }
+
+    #[test]
+    fn a_triple_click_selects_a_line_or_with_command_the_output() {
+        let triple_click = |mods| {
+            let mut terminal = new_terminal(20, 8).unwrap();
+            terminal.vt_write(TWO_COMMANDS);
+            let mut input = input_for_test();
+            for _ in 0..3 {
+                let press = PointerInput {
+                    mods,
+                    ..pointer_at(PointerPhase::Press, 1, 3)
+                };
+                click(&terminal, &mut input, press);
+            }
+            selection_text(&terminal).unwrap()
+        };
+        assert_eq!(triple_click(key::Mods::empty()).as_deref(), Some("out2a"));
+        for mods in [key::Mods::SUPER, key::Mods::CTRL] {
+            let text = triple_click(mods);
+            assert_eq!(text.as_deref(), Some("out2a\nout2b"), "{mods:?}");
+        }
+    }
+
+    #[test]
+    fn a_double_click_selects_a_whole_url() {
+        let mut terminal = new_terminal(20, 5).unwrap();
+        terminal.vt_write(b"abcdefghijklmn https://a.te/xyz/long ok");
+        let mut input = input_for_test();
+        click(&terminal, &mut input, pointer_at(PointerPhase::Press, 2, 1));
+        click(&terminal, &mut input, pointer_at(PointerPhase::Press, 2, 1));
+        let text = selection_text(&terminal).unwrap();
+        assert_eq!(text.as_deref(), Some("https://a.te/xyz/long"));
+    }
+
+    #[test]
+    fn select_all_takes_the_scrollback_too() {
+        let terminal = scrolled_terminal();
+        let mut input = input_for_test();
+        input.select_all(&terminal).unwrap();
+        assert!(input.selection_changed);
+        let text = selection_text(&terminal).unwrap().unwrap();
+        assert!(text.starts_with("line0\nline1\n"), "{text:?}");
+        assert!(text.ends_with("line29"), "{text:?}");
+    }
+
+    #[test]
+    fn select_all_on_a_blank_screen_selects_nothing() {
+        let terminal = new_terminal(20, 5).unwrap();
+        let mut input = input_for_test();
+        input.select_all(&terminal).unwrap();
+        assert!(!input.selection_changed);
     }
 
     #[test]
@@ -1095,15 +1333,78 @@ mod tests {
         let mut input = input_for_test();
         input.wheel(&mut terminal, wheel_by(60.0)).unwrap();
         assert_ne!(top_line(&terminal), bottom);
-        let typed = KeyInput {
+        input.key(&mut terminal, typed("a")).unwrap();
+        assert_eq!(top_line(&terminal), bottom);
+    }
+
+    fn typed(text: &str) -> KeyInput {
+        KeyInput {
             key: Vt::Unidentified,
             mods: VtMods::empty(),
             consumed: VtMods::empty(),
-            text: Some("a".to_owned()),
+            text: Some(text.to_owned()),
             unshifted: '\0',
-        };
-        input.key(&mut terminal, typed).unwrap();
-        assert_eq!(top_line(&terminal), bottom);
+        }
+    }
+
+    fn named_key(key: Vt, mods: VtMods) -> KeyInput {
+        KeyInput {
+            key,
+            mods,
+            consumed: VtMods::empty(),
+            text: None,
+            unshifted: '\0',
+        }
+    }
+
+    #[test]
+    fn typing_or_escape_clears_the_selection() {
+        let mut terminal = new_terminal(20, 5).unwrap();
+        terminal.vt_write(b"hello world");
+        let mut input = input_for_test();
+        for key in [typed("a"), named_key(Vt::Escape, VtMods::empty())] {
+            select_hello(&terminal, &mut input);
+            input.selection_changed = false;
+            input.key(&mut terminal, key).unwrap();
+            assert!(input.selection_changed);
+            assert_eq!(selection_text(&terminal).unwrap(), None);
+        }
+    }
+
+    #[test]
+    fn shift_arrows_adjust_a_selection_instead_of_typing() {
+        let mut terminal = new_terminal(20, 5).unwrap();
+        terminal.vt_write(b"hello world");
+        let mut input = input_for_test();
+        let shift_left = named_key(Vt::ArrowLeft, VtMods::SHIFT | VtMods::CAPS_LOCK);
+        select_hello(&terminal, &mut input);
+        input.selection_changed = false;
+        let bytes = input.key(&mut terminal, shift_left.clone()).unwrap();
+        assert!(bytes.is_empty() && input.selection_changed);
+        assert_eq!(selection_text(&terminal).unwrap().as_deref(), Some("hell"));
+        let control_shift_left = named_key(Vt::ArrowLeft, VtMods::SHIFT | VtMods::CTRL);
+        assert!(
+            !input
+                .key(&mut terminal, control_shift_left)
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(selection_text(&terminal).unwrap(), None);
+        assert!(!input.key(&mut terminal, shift_left).unwrap().is_empty());
+    }
+
+    #[test]
+    fn adjusting_a_selection_past_the_top_scrolls_its_end_into_view() {
+        let mut terminal = scrolled_terminal();
+        let mut input = input_for_test();
+        let bottom = top_line(&terminal);
+        click(&terminal, &mut input, pointer_at(PointerPhase::Press, 0, 0));
+        click(&terminal, &mut input, pointer_at(PointerPhase::Press, 0, 0));
+        input
+            .key(&mut terminal, named_key(Vt::ArrowUp, VtMods::SHIFT))
+            .unwrap();
+        let number = |line: &str| line.trim_start_matches("line").parse::<u32>().unwrap();
+        assert_eq!(number(&bottom) - number(&top_line(&terminal)), 1);
     }
 
     struct Replies(Rc<RefCell<Vec<u8>>>);

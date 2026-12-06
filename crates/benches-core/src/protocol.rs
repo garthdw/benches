@@ -21,6 +21,7 @@ pub enum Msg {
     Copy,
     /// Scroll to the previous (negative) or next prompt marked by the shell.
     PromptJump(isize),
+    SelectAll,
     SelectLastOutput,
     Paste {
         text: String,

@@ -145,6 +145,16 @@ impl Actor {
         (self.waker)();
     }
 
+    /// Linux's primary selection holds whatever was last selected, for a middle click to paste.
+    fn offer_primary(&self, terminal: &Terminal<'_>) {
+        if cfg!(target_os = "linux")
+            && let Some(Some(text)) = selection_text(terminal).log_err("read selection")
+            && !text.is_empty()
+        {
+            self.emit(Event::Selected(text));
+        }
+    }
+
     fn apply_resize(&self, terminal: &mut Terminal<'_>, surface: Surface) {
         let Surface {
             cols,
@@ -330,12 +340,8 @@ impl Actor {
                         {
                             self.input.send(bytes).log_err("queue mouse report");
                         }
-                        if selected
-                            && cfg!(target_os = "linux")
-                            && let Some(Some(text)) = selection_text(&terminal).log_err("read selection")
-                            && !text.is_empty()
-                        {
-                            self.emit(Event::Selected(text));
+                        if selected {
+                            self.offer_primary(&terminal);
                         }
                         if TerminalInput::pastes_primary(&terminal, pointer).log_err("handle middle click") == Some(true) {
                             self.emit(Event::PastePrimary);
@@ -374,6 +380,10 @@ impl Actor {
                         terminal.scroll_viewport(ScrollViewport::DeltaPrompt(delta))?;
                         fade.show(Instant::now());
                         dirty = true;
+                    }
+                    Ok(Msg::SelectAll) => {
+                        input.select_all(&terminal).log_err("select all");
+                        self.offer_primary(&terminal);
                     }
                     Ok(Msg::SelectLastOutput) => {
                         input.select_last_output(&terminal).log_err("select output");
