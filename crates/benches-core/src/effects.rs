@@ -395,6 +395,7 @@ mod tests {
             command_finish_after: None,
             clipboard_read: read,
             clipboard_write: write,
+            selection_word_chars: Vec::new(),
             progress_timeout: Duration::ZERO,
         }
     }

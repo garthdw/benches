@@ -219,6 +219,7 @@ impl Actor {
         let mut notified = false;
 
         let mut input = TerminalInput::new()?;
+        input.set_word_chars(&self.settings.selection_word_chars)?;
         let mut searcher = Searcher::default();
         let mut fade = ScrollbarFade::default();
         fade.follow(&terminal);
@@ -436,6 +437,9 @@ impl Actor {
                             effects.configure(&self.settings);
                         }
                         publisher.borrow_mut().builder.set_selection_colors(&self.settings.theme);
+                        input
+                            .set_word_chars(&self.settings.selection_word_chars)
+                            .log_err("set word chars");
                         dirty = true;
                     }
                     Ok(Msg::Visibility(visibility)) => {

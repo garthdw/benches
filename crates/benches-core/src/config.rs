@@ -19,6 +19,8 @@ use benches_platform::dirs::{self, Env};
 const DEFAULT_FONT_SIZE: f64 = 18.0;
 /// Ghostty's default for `notify-on-command-finish-after`.
 const DEFAULT_COMMAND_FINISH_AFTER: Duration = Duration::from_secs(5);
+/// Ghostty's default `selection-word-chars`.
+const DEFAULT_SELECTION_WORD_CHARS: &str = " \t'\"│`|:;,()[]{}<>$";
 /// Ghostty's: a program that dies mid-task never removes its progress.
 const PROGRESS_TIMEOUT: Duration = Duration::from_secs(15);
 
@@ -49,6 +51,8 @@ pub struct Config {
     pub command_finish_after: Option<Duration>,
     pub clipboard_read: ClipboardAccess,
     pub clipboard_write: ClipboardAccess,
+    /// `selection-word-chars`: where a double-click's word ends, with U+0000 always first.
+    pub selection_word_chars: Vec<char>,
     /// `plugins.disabled`: the names of command palette plugins to leave out.
     pub disabled_plugins: Vec<String>,
     /// How long a progress report lasts without an update; not read from `config.toml`.
@@ -147,6 +151,7 @@ impl Default for Config {
             command_finish_after: None,
             clipboard_read: ClipboardAccess::Ask,
             clipboard_write: ClipboardAccess::Allow,
+            selection_word_chars: word_chars(DEFAULT_SELECTION_WORD_CHARS),
             disabled_plugins: Vec::new(),
             progress_timeout: PROGRESS_TIMEOUT,
         }
@@ -210,6 +215,10 @@ struct File {
     /// `ask`. Falls back to Ghostty's setting.
     #[serde(rename = "clipboard-write")]
     clipboard_write: Option<ClipboardAccess>,
+    /// The characters a double-click's word stops at, as Ghostty's `selection-word-chars`.
+    /// Falls back to Ghostty's setting, then its default.
+    #[serde(rename = "selection-word-chars")]
+    selection_word_chars: Option<String>,
     /// Command palette plugins.
     #[serde(default)]
     plugins: PluginsFile,
@@ -399,6 +408,9 @@ fn default_config_text() -> String {
          # \"ask\". Unset uses Ghostty's, then \"ask\" for reads and \"allow\" for writes.\n\
          # clipboard-read = \"ask\"\n\
          # clipboard-write = \"allow\"\n\
+         # The characters a double-click's word stops at; unset uses Ghostty's. Ghostty's\n\
+         # default plus `/`:\n\
+         # selection-word-chars = \" \\t'\\\"│`|:;,()[]{{}}<>$/\"\n\
          \n\
          [font]\n\
          # family = {family}\n\
@@ -429,6 +441,7 @@ pub struct TerminalSettings {
     pub command_finish_after: Option<Duration>,
     pub clipboard_read: ClipboardAccess,
     pub clipboard_write: ClipboardAccess,
+    pub selection_word_chars: Vec<char>,
     /// How long a progress report lasts without an update.
     pub progress_timeout: Duration,
 }
@@ -466,6 +479,7 @@ impl Config {
             command_finish_after: self.command_finish_after,
             clipboard_read: self.clipboard_read,
             clipboard_write: self.clipboard_write,
+            selection_word_chars: self.selection_word_chars.clone(),
             progress_timeout: self.progress_timeout,
         }
     }
@@ -588,6 +602,10 @@ impl Config {
                 "clipboard-write",
                 defaults.clipboard_write,
             ),
+            selection_word_chars: file
+                .selection_word_chars
+                .or_else(|| ghostty_value("selection-word-chars"))
+                .map_or(defaults.selection_word_chars, |chars| word_chars(&chars)),
             disabled_plugins: file.plugins.disabled,
             progress_timeout: defaults.progress_timeout,
         }
@@ -705,6 +723,11 @@ fn ghostty_values<'a>(text: &'a str, key: &str) -> Vec<&'a str> {
         }
     }
     values
+}
+
+/// Ghostty's word boundaries always include U+0000, which fills an empty cell.
+fn word_chars(chars: &str) -> Vec<char> {
+    std::iter::once('\0').chain(chars.chars()).collect()
 }
 
 fn command_finish_after(mode: Option<String>, after: Option<String>) -> Option<Duration> {
@@ -1103,6 +1126,29 @@ mod tests {
         assert_eq!(
             Config::load(&paths, Config::default()).0.clipboard_read,
             ClipboardAccess::Ask
+        );
+    }
+
+    #[test]
+    fn selection_word_chars_come_from_config_toml_then_ghostty_then_the_default() {
+        let word_chars = |toml, ghostty| {
+            let (_root, paths) = paths(toml, ghostty);
+            Config::load(&paths, Config::default())
+                .0
+                .selection_word_chars
+        };
+        let default: Vec<char> = "\0 \t'\"│`|:;,()[]{}<>$".chars().collect();
+        assert_eq!(word_chars(None, None), default);
+        assert_eq!(
+            word_chars(None, Some("selection-word-chars = \" .\"\n")),
+            ['\0', ' ', '.']
+        );
+        assert_eq!(
+            word_chars(
+                Some("selection-word-chars = \"\\t/\"\n"),
+                Some("selection-word-chars = .\n")
+            ),
+            ['\0', '\t', '/']
         );
     }
 

@@ -238,6 +238,14 @@ impl TerminalInput {
         Ok(())
     }
 
+    pub(crate) fn set_word_chars(&mut self, word_chars: &[char]) -> Result<()> {
+        self.press.set_word_boundary_codepoints(word_chars)?;
+        self.drag.set_word_boundary_codepoints(word_chars)?;
+        self.autoscroll_tick
+            .set_word_boundary_codepoints(word_chars)?;
+        Ok(())
+    }
+
     pub(crate) fn select_all(&mut self, terminal: &Terminal<'_>) -> Result<()> {
         match terminal.select_all()? {
             Some(all) => self.select(terminal, Some(all)),
@@ -1178,6 +1186,24 @@ mod tests {
             let text = triple_click(mods);
             assert_eq!(text.as_deref(), Some("out2a\nout2b"), "{mods:?}");
         }
+    }
+
+    #[test]
+    fn a_double_click_stops_at_the_configured_word_chars() {
+        let double_click = |word_chars: Option<&[char]>| {
+            let mut terminal = new_terminal(20, 5).unwrap();
+            terminal.vt_write(b"one.two three");
+            let mut input = input_for_test();
+            if let Some(word_chars) = word_chars {
+                input.set_word_chars(word_chars).unwrap();
+            }
+            click(&terminal, &mut input, pointer_at(PointerPhase::Press, 1, 0));
+            click(&terminal, &mut input, pointer_at(PointerPhase::Press, 1, 0));
+            selection_text(&terminal).unwrap()
+        };
+        assert_eq!(double_click(None).as_deref(), Some("one.two"));
+        let dot = ['\0', ' ', '.'];
+        assert_eq!(double_click(Some(&dot)).as_deref(), Some("one"));
     }
 
     #[test]
