@@ -1056,6 +1056,7 @@ mod tests {
     use benches_core::grid::Metrics;
     use benches_core::protocol::{Progress, ProgressKind};
     use benches_core::terminal_input::Hover;
+    use benches_core::test_support::TEST_SURFACE;
     use rune::{Cursor, KeyModifierState, PointerButton, Runtime};
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::time::Duration;
@@ -1377,6 +1378,73 @@ mod tests {
                     .any(|line| line.trim_end() == "picked")
                     .then_some(())
             },
+        );
+    }
+
+    /// A tab whose program asks for SGR mouse reports, which the tty echoes as `^[[<b;col;rowM`.
+    fn mouse_reporting_runtime() -> Runtime<State> {
+        let mut state = State::default();
+        state
+            .workspace
+            .add_project(Project::new("/tmp".into(), vec![]));
+        let program = r#"sh -c 'printf "\033[?1000h\033[?1006hready\n"; cat'"#;
+        open_tab(&mut state, "shell", Some(program), None);
+        let runtime = runtime_with(state);
+        let session = runtime.state.session().unwrap();
+        // Headless runs have no compositor to size the session.
+        session.resize(TEST_SURFACE);
+        wait_until(
+            Duration::from_secs(15),
+            || format!("{:#?}", session.grid().lines()),
+            || {
+                let lines = session.grid().lines();
+                lines
+                    .iter()
+                    .any(|line| line.contains("ready"))
+                    .then_some(())
+            },
+        );
+        runtime
+    }
+
+    /// The (button, column) of each mouse report the program has received so far.
+    fn mouse_reports(runtime: &Runtime<State>) -> Vec<(u32, u32)> {
+        let text = runtime.state.session().unwrap().grid().lines().concat();
+        text.split("^[[<")
+            .skip(1)
+            .filter_map(|report| {
+                let mut fields = report.split(';');
+                Some((fields.next()?.parse().ok()?, fields.next()?.parse().ok()?))
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_click_that_focuses_the_window_stays_out_of_the_program() {
+        let mut runtime = mouse_reporting_runtime();
+        let (x, y) = runtime.find("terminal").unwrap();
+        let ([left, ..], _) = runtime.presented("terminal").unwrap();
+        runtime.window_focus(false);
+        runtime.pointer_down(left + 1.0, y);
+        runtime.pointer_up(left + 1.0, y);
+        runtime.window_focus(true);
+        runtime.pointer_down(x, y);
+        runtime.pointer_up(x, y);
+        let reports = wait_until(
+            Duration::from_secs(5),
+            || "the second click was never reported".to_owned(),
+            || {
+                runtime.frame(1.0 / 60.0);
+                let reports = mouse_reports(&runtime);
+                reports
+                    .iter()
+                    .any(|&(_, column)| column > 1)
+                    .then_some(reports)
+            },
+        );
+        assert!(
+            reports.iter().all(|&(_, column)| column > 1),
+            "the focusing click was reported: {reports:?}"
         );
     }
 

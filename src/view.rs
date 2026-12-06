@@ -6,8 +6,8 @@ use rune::color::srgb_decode;
 use rune::tok;
 use rune::{
     Color, Cursor, Cx, Drag, El, Icon, ImePurpose, Phase, PointerButton, PointerEvent, PopupItem,
-    PopupMenu, Span, SystemMaterial, Tx, WheelEvent, WindowBackdrop, col, effect, el, icon, row,
-    text,
+    PopupMenu, PressActivation, Span, SystemMaterial, Tx, WheelEvent, WindowBackdrop, col, effect,
+    el, icon, row, text,
 };
 
 use crate::app::{
@@ -146,10 +146,16 @@ fn terminal_surface(
                 _ => mouse::Button::Left,
             };
             focus_on_press(state, drawer, phase, tx);
+            if focusing_click(tx) {
+                return;
+            }
             let session = pick(&state.workspace);
             send_pointer(session, phase, Some(button), drag.x, drag.y, tx.mods());
         })
         .on_secondary_press_local(move |state: &mut State, event: PointerEvent, tx: &mut Tx| {
+            if focusing_click(tx) {
+                return;
+            }
             // Rune reports the right button once, with no separate release.
             for phase in [PointerPhase::Press, PointerPhase::Release] {
                 let button = Some(mouse::Button::Right);
@@ -185,6 +191,11 @@ fn terminal_surface(
         );
         tx.live_only();
     })
+}
+
+/// The press brought the window forward, so it only focuses the window and the pane.
+fn focusing_click(tx: &Tx) -> bool {
+    tx.press_activation() == Some(PressActivation::Activating)
 }
 
 fn status_text(status: &Status) -> &str {
