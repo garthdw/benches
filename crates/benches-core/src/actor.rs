@@ -498,6 +498,8 @@ impl Actor {
                 self.apply_resize(&mut terminal, surface);
                 fade.follow(&terminal);
                 input.surface = Some(surface);
+                // Without a surface there was no hover, so tracking that began earlier shows now.
+                self.update_hover(&mut input, &terminal, mods, publisher.borrow().visible());
                 publisher.borrow_mut().presentation.metrics = surface.metrics;
                 dirty = true;
             }

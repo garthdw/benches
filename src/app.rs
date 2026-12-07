@@ -1339,13 +1339,12 @@ mod tests {
         );
     }
 
-    #[test]
-    fn select_all_then_copy_takes_everything_the_program_printed() {
+    /// A tab running `program`, once it has printed `last`, with a clipboard to copy into.
+    fn printed(program: &str, last: &str) -> (Runtime<State>, rune::clipboard::MemoryClipboard) {
         let mut state = State::default();
         state
             .workspace
             .add_project(Project::new("/tmp".into(), vec![]));
-        let program = r#"sh -c 'printf "first\nsecond\n"; cat'"#;
         open_tab(&mut state, "shell", Some(program), None);
         let mut runtime = runtime_with(state);
         let clipboard = rune::clipboard::memory();
@@ -1356,22 +1355,51 @@ mod tests {
             || format!("{:#?}", session.grid().lines()),
             || {
                 let lines = session.grid().lines();
-                lines
-                    .iter()
-                    .any(|line| line.contains("second"))
-                    .then_some(())
+                lines.iter().any(|line| line.contains(last)).then_some(())
             },
         );
-        runtime.key(chord_event(Command::SelectAll.chord().unwrap()));
-        runtime.key(chord_event(COPY.here()));
+        (runtime, clipboard)
+    }
+
+    fn wait_for_copy(
+        runtime: &mut Runtime<State>,
+        clipboard: &rune::clipboard::MemoryClipboard,
+        want: &str,
+    ) {
         wait_until(
             Duration::from_secs(5),
             || format!("copied {:?}", clipboard.text().as_deref()),
             || {
                 runtime.frame(1.0 / 60.0);
-                (clipboard.text()?.as_str() == "first\nsecond").then_some(())
+                (clipboard.text()?.as_str() == want).then_some(())
             },
         );
+    }
+
+    const FIRST_SECOND: &str = r#"sh -c 'printf "first\nsecond\n"; cat'"#;
+
+    #[test]
+    fn select_all_then_copy_takes_everything_the_program_printed() {
+        let (mut runtime, clipboard) = printed(FIRST_SECOND, "second");
+        runtime.key(chord_event(Command::SelectAll.chord().unwrap()));
+        runtime.key(chord_event(COPY.here()));
+        wait_for_copy(&mut runtime, &clipboard, "first\nsecond");
+    }
+
+    const TRACKS_THE_MOUSE: &str = r#"sh -c 'printf "\033[?1000hready\n"; cat'"#;
+
+    /// Lays the terminal out as the compositor would on its first frame, which headless runs skip.
+    fn wait_for_report_hover(runtime: &mut Runtime<State>) {
+        runtime.state.session().unwrap().resize(TEST_SURFACE);
+        frame_until(runtime, "the hover to report", |runtime| {
+            runtime.state.session().unwrap().hover() == Hover::Report
+        });
+    }
+
+    #[test]
+    fn a_program_tracking_the_mouse_before_the_first_layout_shows_the_report_cursor() {
+        let (mut runtime, _clipboard) = printed(TRACKS_THE_MOUSE, "ready");
+        wait_for_report_hover(&mut runtime);
     }
 
     #[test]
