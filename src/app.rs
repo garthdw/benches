@@ -1386,6 +1386,19 @@ mod tests {
         wait_for_copy(&mut runtime, &clipboard, "first\nsecond");
     }
 
+    #[test]
+    fn the_terminal_menu_selects_all_for_copy() {
+        let (mut runtime, clipboard) = printed(FIRST_SECOND, "second");
+        let (x, y) = runtime.find("terminal").unwrap();
+        runtime.secondary_down(x, y);
+        runtime.secondary_up(x, y);
+        runtime.frame(1.0 / 60.0);
+        runtime.resolve_popup(Some("select-all")).unwrap();
+        runtime.frame(1.0 / 60.0);
+        runtime.key(chord_event(COPY.here()));
+        wait_for_copy(&mut runtime, &clipboard, "first\nsecond");
+    }
+
     const TRACKS_THE_MOUSE: &str = r#"sh -c 'printf "\033[?1000hready\n"; cat'"#;
 
     /// Lays the terminal out as the compositor would on its first frame, which headless runs skip.
@@ -1400,6 +1413,17 @@ mod tests {
     fn a_program_tracking_the_mouse_before_the_first_layout_shows_the_report_cursor() {
         let (mut runtime, _clipboard) = printed(TRACKS_THE_MOUSE, "ready");
         wait_for_report_hover(&mut runtime);
+    }
+
+    #[test]
+    fn a_mouse_tracking_program_takes_the_right_click_instead_of_the_menu() {
+        let (mut runtime, _clipboard) = printed(TRACKS_THE_MOUSE, "ready");
+        wait_for_report_hover(&mut runtime);
+        let (x, y) = runtime.find("terminal").unwrap();
+        runtime.secondary_down(x, y);
+        runtime.secondary_up(x, y);
+        runtime.frame(1.0 / 60.0);
+        assert!(runtime.resolve_popup(None).is_err());
     }
 
     #[test]

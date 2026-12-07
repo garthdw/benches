@@ -11,8 +11,8 @@ use rune::{
 };
 
 use crate::app::{
-    Confirm, State, answer_full_disk_access, open_project, request_close_project, resolve_confirm,
-    run_command, tray_action,
+    Confirm, State, answer_full_disk_access, open_project, paste_clipboard, request_close_project,
+    resolve_confirm, run_command, tray_action,
 };
 use crate::find;
 use crate::input::{self, focus_on_press, pointer_phase, send_pointer};
@@ -164,11 +164,21 @@ fn terminal_surface(
             if focusing_click(tx) {
                 return;
             }
+            let session = pick(&state.workspace);
             // Rune reports the right button once, with no separate release.
             for phase in [PointerPhase::Press, PointerPhase::Release] {
                 let button = Some(mouse::Button::Right);
-                let session = pick(&state.workspace);
                 send_pointer(session, phase, button, event.x, event.y, tx.mods());
+            }
+            // A program tracking the mouse takes the click, as in Ghostty.
+            if session.is_some_and(|session| session.hover() != Hover::Report) {
+                tx.popup_menu(
+                    terminal_menu(),
+                    event.window(),
+                    move |state: &mut State, picked, tx| {
+                        terminal_action(state, pick, picked, tx);
+                    },
+                );
             }
         })
         .on_wheel(move |state: &mut State, event: WheelEvent, tx: &mut Tx| {
@@ -213,6 +223,32 @@ fn status_text(status: &Status) -> &str {
         Status::Stopped => "stopped",
         Status::Exited => "exited",
         Status::Failed(reason) => reason,
+    }
+}
+
+/// Ghostty's terminal context menu, which opens on the word or link the right-click selected.
+fn terminal_menu() -> PopupMenu {
+    PopupMenu::new()
+        .item(PopupItem::new("copy", "Copy"))
+        .item(PopupItem::new("paste", "Paste"))
+        .separator()
+        .item(PopupItem::new("select-all", "Select All"))
+}
+
+fn terminal_action(
+    state: &mut State,
+    pick: fn(&Workspace) -> Option<&Session>,
+    picked: Option<&str>,
+    tx: &mut Tx,
+) {
+    let Some(session) = pick(&state.workspace) else {
+        return;
+    };
+    match picked {
+        Some("copy") => session.copy(),
+        Some("paste") => paste_clipboard(tx, pick),
+        Some("select-all") => session.select_all(),
+        _ => {}
     }
 }
 
