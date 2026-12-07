@@ -346,7 +346,7 @@ impl Actor {
                         if selected || (right_press && input.selection_changed) {
                             self.offer_primary(&terminal);
                         }
-                        if TerminalInput::pastes_primary(&terminal, pointer).log_err("handle middle click") == Some(true) {
+                        if TerminalInput::keeps_press(&terminal, pointer, mouse::Button::Middle).log_err("handle middle click") == Some(true) {
                             self.emit(Event::PastePrimary);
                         }
                         mods = pointer.mods;

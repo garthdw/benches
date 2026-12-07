@@ -528,10 +528,14 @@ impl TerminalInput {
         Ok(Self::link_at(terminal, surface, position)?.map(|(_, uri)| uri))
     }
 
-    /// Whether this is a middle click that the program doesn't take.
-    pub(crate) fn pastes_primary(terminal: &Terminal<'_>, input: PointerInput) -> Result<bool> {
+    /// Whether this is a press of `button` that the program doesn't take.
+    pub(crate) fn keeps_press(
+        terminal: &Terminal<'_>,
+        input: PointerInput,
+        button: mouse::Button,
+    ) -> Result<bool> {
         Ok(input.phase == PointerPhase::Press
-            && input.button == Some(mouse::Button::Middle)
+            && input.button == Some(button)
             && !reports_presses(terminal, input.mods)?)
     }
 
@@ -876,7 +880,7 @@ mod tests {
         };
         let press = middle(PointerPhase::Press, key::Mods::empty());
         let pastes = |terminal: &Terminal<'_>, input| {
-            TerminalInput::pastes_primary(terminal, input).unwrap()
+            TerminalInput::keeps_press(terminal, input, mouse::Button::Middle).unwrap()
         };
         assert!(pastes(&terminal, press));
         assert!(!pastes(
