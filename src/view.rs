@@ -164,12 +164,14 @@ fn terminal_surface(
             if focusing_click(tx) {
                 return;
             }
+            let session = pick(&state.workspace);
             // Rune reports the right button once, with no separate release.
             for phase in [PointerPhase::Press, PointerPhase::Release] {
                 let button = Some(mouse::Button::Right);
-                let session = pick(&state.workspace);
                 send_pointer(session, phase, button, event.x, event.y, tx.mods());
             }
+            state.pending_menu =
+                session.map(|session| (session.id(), (event.window_x, event.window_y)));
         })
         .on_wheel(move |state: &mut State, event: WheelEvent, tx: &mut Tx| {
             if let Some(session) = pick(&state.workspace) {

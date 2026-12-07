@@ -182,6 +182,13 @@
       "$ref": "#/$defs/PluginsFile",
       "description": "Command palette plugins."
     },
+    "selection-word-chars": {
+      "description": "The characters a double-click's word stops at, as Ghostty's `selection-word-chars`.\nFalls back to Ghostty's setting, then its default.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
     "shell": {
       "description": "The shell new tabs run, as an absolute path.",
       "type": [

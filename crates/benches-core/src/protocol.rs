@@ -65,6 +65,11 @@ pub enum Event {
     Selected(String),
     /// A middle click asked for the primary selection.
     PastePrimary,
+    /// A right-click the program didn't take, for the terminal menu; `selected` is whether
+    /// there is now a selection to copy.
+    ContextMenu {
+        selected: bool,
+    },
     /// A program set the clipboard (OSC 52); `ask` is whether the user must agree first.
     ClipboardWrite {
         text: String,

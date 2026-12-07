@@ -13,7 +13,7 @@ use anyhow::Result;
 use crossbeam_channel::{Receiver, Sender, never, select};
 use libghostty_vt::mode::Mode;
 use libghostty_vt::terminal::ScrollViewport;
-use libghostty_vt::{Terminal, focus, key};
+use libghostty_vt::{Terminal, focus, key, mouse};
 use nix::errno::Errno;
 use nix::pty::Winsize;
 use nix::sys::signal::{Signal, killpg};
@@ -219,6 +219,7 @@ impl Actor {
         let mut notified = false;
 
         let mut input = TerminalInput::new()?;
+        input.set_word_chars(&self.settings.selection_word_chars)?;
         let mut searcher = Searcher::default();
         let mut fade = ScrollbarFade::default();
         fade.follow(&terminal);
@@ -340,10 +341,17 @@ impl Actor {
                         {
                             self.input.send(bytes).log_err("queue mouse report");
                         }
-                        if selected {
+                        let menu = TerminalInput::keeps_press(&terminal, pointer, mouse::Button::Right)
+                            .log_err("handle right click")
+                            == Some(true);
+                        if selected || (menu && input.selection_changed) {
                             self.offer_primary(&terminal);
                         }
-                        if TerminalInput::pastes_primary(&terminal, pointer).log_err("handle middle click") == Some(true) {
+                        if menu {
+                            let selected = terminal.selection().log_err("read selection").flatten().is_some();
+                            self.emit(Event::ContextMenu { selected });
+                        }
+                        if TerminalInput::keeps_press(&terminal, pointer, mouse::Button::Middle).log_err("handle middle click") == Some(true) {
                             self.emit(Event::PastePrimary);
                         }
                         mods = pointer.mods;
@@ -436,6 +444,9 @@ impl Actor {
                             effects.configure(&self.settings);
                         }
                         publisher.borrow_mut().builder.set_selection_colors(&self.settings.theme);
+                        input
+                            .set_word_chars(&self.settings.selection_word_chars)
+                            .log_err("set word chars");
                         dirty = true;
                     }
                     Ok(Msg::Visibility(visibility)) => {
@@ -492,6 +503,8 @@ impl Actor {
                 self.apply_resize(&mut terminal, surface);
                 fade.follow(&terminal);
                 input.surface = Some(surface);
+                // Without a surface there was no hover, so tracking that began earlier shows now.
+                self.update_hover(&mut input, &terminal, mods, publisher.borrow().visible());
                 publisher.borrow_mut().presentation.metrics = surface.metrics;
                 dirty = true;
             }
