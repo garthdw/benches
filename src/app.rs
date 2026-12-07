@@ -6,7 +6,8 @@ use std::time::Duration;
 use libghostty_vt::effect::ClipboardLocation;
 use rune::{
     App, AppSpec, Chrome, ClipboardContent, ColorScheme, FileDialogOptions, Ime, Key, KeyEvent,
-    KeyboardDispatch, Live, MenuItem, Mods, PointerDispatch, Tx, Waker, WindowOptions,
+    KeyboardDispatch, Live, MenuItem, Mods, PointerDispatch, PopupItem, PopupMenu, Tx, Waker,
+    WindowOptions,
 };
 
 use crate::find::{Find, open_find, poll_find};
@@ -108,6 +109,9 @@ pub(crate) struct State {
     pub(crate) secure_input: SecureInput,
     /// Whether ⌘ is held, as the window last reported, which turns `!` rows into tray runs.
     pub(crate) command_held: bool,
+    /// The session and window point of a right-click, whose menu opens once the session says
+    /// the program left the click and whether there is a selection to copy.
+    pub(crate) pending_menu: Option<(u64, (f32, f32))>,
 }
 
 impl Default for State {
@@ -142,6 +146,7 @@ impl Default for State {
             paths: Default::default(),
             secure_input: Default::default(),
             command_held: Default::default(),
+            pending_menu: Default::default(),
         }
     }
 }
@@ -732,6 +737,12 @@ pub(crate) fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
                         }
                     });
                 }
+                Event::ContextMenu { selected } => {
+                    let session = tab.session.id();
+                    if let Some((_, at)) = state.pending_menu.take_if(|(id, _)| *id == session) {
+                        open_terminal_menu(tx, session, at, selected);
+                    }
+                }
                 Event::PasteRejected(text) if Some(tab.session.id()) == active => {
                     let session = tab.session.id();
                     push_confirm(&mut state.confirms, Confirm::Paste { session, text });
@@ -868,17 +879,37 @@ pub(crate) fn modifiers_changed(state: &mut State, mods: Mods) -> bool {
     std::mem::replace(&mut state.command_held, mods.cmd) != mods.cmd
 }
 
-/// Pastes the clipboard's text into the session `pick` returns once the clipboard answers.
-pub(crate) fn paste_clipboard(tx: &mut Tx, pick: fn(&Workspace) -> Option<&Session>) {
+/// Pastes the clipboard's text into the session once the clipboard answers.
+fn paste_clipboard(tx: &mut Tx, session: u64) {
     tx.read_clipboard(
         move |state: &mut State, content: &ClipboardContent, _: &mut Tx| {
-            if let Some(session) = pick(&state.workspace)
+            if let Some(session) = state.workspace.session_by_id(session)
                 && !content.text().is_empty()
             {
                 session.paste(content.text().to_owned(), false);
             }
         },
     );
+}
+
+/// Ghostty's terminal context menu, which opens on the word or link the right-click selected.
+fn open_terminal_menu(tx: &mut Tx, session: u64, at: (f32, f32), selected: bool) {
+    let menu = PopupMenu::new()
+        .item(PopupItem::new("copy", "Copy").enabled(selected))
+        .item(PopupItem::new("paste", "Paste"))
+        .separator()
+        .item(PopupItem::new("select-all", "Select All"));
+    tx.popup_menu(menu, at, move |state: &mut State, picked, tx| {
+        let Some(found) = state.workspace.session_by_id(session) else {
+            return;
+        };
+        match picked {
+            Some("copy") => found.copy(),
+            Some("paste") => paste_clipboard(tx, session),
+            Some("select-all") => found.select_all(),
+            _ => {}
+        }
+    });
 }
 
 pub(crate) fn on_key(state: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
@@ -909,7 +940,9 @@ pub(crate) fn on_key(state: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
         return true;
     }
     if pressed(PASTE.here(), event, tx) {
-        paste_clipboard(tx, Workspace::focused_session);
+        if let Some(session) = state.session() {
+            paste_clipboard(tx, session.id());
+        }
         return true;
     }
     // A key a menu item or the window would act on, such as ⌘M, goes to it, not the program.
@@ -1389,14 +1422,50 @@ mod tests {
     #[test]
     fn the_terminal_menu_selects_all_for_copy() {
         let (mut runtime, clipboard) = printed(FIRST_SECOND, "second");
-        let (x, y) = runtime.find("terminal").unwrap();
-        runtime.secondary_down(x, y);
-        runtime.secondary_up(x, y);
-        runtime.frame(1.0 / 60.0);
+        runtime.state.session().unwrap().resize(TEST_SURFACE);
+        assert_eq!(right_click_menu(&mut runtime, 10, 4), Some(false));
         runtime.resolve_popup(Some("select-all")).unwrap();
         runtime.frame(1.0 / 60.0);
         runtime.key(chord_event(COPY.here()));
         wait_for_copy(&mut runtime, &clipboard, "first\nsecond");
+    }
+
+    #[test]
+    fn the_terminal_menu_copies_the_word_the_right_click_selected() {
+        let (mut runtime, clipboard) = printed(FIRST_SECOND, "second");
+        runtime.state.session().unwrap().resize(TEST_SURFACE);
+        assert_eq!(right_click_menu(&mut runtime, 1, 0), Some(true));
+        runtime.resolve_popup(Some("copy")).unwrap();
+        wait_for_copy(&mut runtime, &clipboard, "first");
+    }
+
+    /// Right-clicks a cell of a terminal laid out as `TEST_SURFACE`, once the actor has it.
+    fn right_click_cell(runtime: &mut Runtime<State>, column: u16, row: u16) {
+        let ([left, top, ..], _) = runtime.presented("terminal").unwrap();
+        let x = left + f32::from(column) * 10.0 + 5.0;
+        let y = top + f32::from(row) * 20.0 + 10.0;
+        frame_until(runtime, "the terminal's layout", |runtime| {
+            runtime.state.session().unwrap().grid().cols == TEST_SURFACE.cols
+        });
+        runtime.secondary_down(x, y);
+        runtime.secondary_up(x, y);
+    }
+
+    /// Right-clicks a cell of a terminal laid out as `TEST_SURFACE` and waits for the menu.
+    /// Returns whether its Copy is enabled.
+    fn right_click_menu(runtime: &mut Runtime<State>, column: u16, row: u16) -> Option<bool> {
+        right_click_cell(runtime, column, row);
+        frame_until(runtime, "the terminal menu", |runtime| {
+            runtime.popup_menu().is_some()
+        });
+        runtime
+            .popup_menu()?
+            .entries()
+            .iter()
+            .find_map(|entry| match entry {
+                rune::PopupEntry::Item(item) if item.id() == "copy" => Some(item.is_enabled()),
+                _ => None,
+            })
     }
 
     const TRACKS_THE_MOUSE: &str = r#"sh -c 'printf "\033[?1000hready\n"; cat'"#;
@@ -1419,11 +1488,14 @@ mod tests {
     fn a_mouse_tracking_program_takes_the_right_click_instead_of_the_menu() {
         let (mut runtime, _clipboard) = printed(TRACKS_THE_MOUSE, "ready");
         wait_for_report_hover(&mut runtime);
-        let (x, y) = runtime.find("terminal").unwrap();
-        runtime.secondary_down(x, y);
-        runtime.secondary_up(x, y);
+        right_click_cell(&mut runtime, 1, 2);
+        // `cat` echoes the report, so once it shows the actor has answered the click.
+        frame_until(&mut runtime, "the echoed report", |runtime| {
+            let lines = runtime.state.session().unwrap().grid().lines();
+            lines.iter().any(|line| line.contains("^[[M"))
+        });
         runtime.frame(1.0 / 60.0);
-        assert!(runtime.resolve_popup(None).is_err());
+        assert!(runtime.popup_menu().is_none());
     }
 
     #[test]

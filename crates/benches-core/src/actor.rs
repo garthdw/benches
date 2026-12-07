@@ -341,10 +341,15 @@ impl Actor {
                         {
                             self.input.send(bytes).log_err("queue mouse report");
                         }
-                        let right_press = pointer.phase == PointerPhase::Press
-                            && pointer.button == Some(mouse::Button::Right);
-                        if selected || (right_press && input.selection_changed) {
+                        let menu = TerminalInput::keeps_press(&terminal, pointer, mouse::Button::Right)
+                            .log_err("handle right click")
+                            == Some(true);
+                        if selected || (menu && input.selection_changed) {
                             self.offer_primary(&terminal);
+                        }
+                        if menu {
+                            let selected = terminal.selection().log_err("read selection").flatten().is_some();
+                            self.emit(Event::ContextMenu { selected });
                         }
                         if TerminalInput::keeps_press(&terminal, pointer, mouse::Button::Middle).log_err("handle middle click") == Some(true) {
                             self.emit(Event::PastePrimary);
