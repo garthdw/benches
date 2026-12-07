@@ -868,6 +868,19 @@ pub(crate) fn modifiers_changed(state: &mut State, mods: Mods) -> bool {
     std::mem::replace(&mut state.command_held, mods.cmd) != mods.cmd
 }
 
+/// Pastes the clipboard's text into the session `pick` returns once the clipboard answers.
+pub(crate) fn paste_clipboard(tx: &mut Tx, pick: fn(&Workspace) -> Option<&Session>) {
+    tx.read_clipboard(
+        move |state: &mut State, content: &ClipboardContent, _: &mut Tx| {
+            if let Some(session) = pick(&state.workspace)
+                && !content.text().is_empty()
+            {
+                session.paste(content.text().to_owned(), false);
+            }
+        },
+    );
+}
+
 pub(crate) fn on_key(state: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     if !state.confirms.is_empty() && matches!(event.key, Key::Enter | Key::Escape) {
         resolve_confirm(state, state.confirms.len() - 1, event.key == Key::Enter, tx);
@@ -896,15 +909,7 @@ pub(crate) fn on_key(state: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
         return true;
     }
     if pressed(PASTE.here(), event, tx) {
-        tx.read_clipboard(
-            |state: &mut State, content: &ClipboardContent, _: &mut Tx| {
-                if let Some(session) = state.session()
-                    && !content.text().is_empty()
-                {
-                    session.paste(content.text().to_owned(), false);
-                }
-            },
-        );
+        paste_clipboard(tx, Workspace::focused_session);
         return true;
     }
     // A key a menu item or the window would act on, such as ⌘M, goes to it, not the program.
