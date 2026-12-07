@@ -13,7 +13,7 @@ use anyhow::Result;
 use crossbeam_channel::{Receiver, Sender, never, select};
 use libghostty_vt::mode::Mode;
 use libghostty_vt::terminal::ScrollViewport;
-use libghostty_vt::{Terminal, focus, key};
+use libghostty_vt::{Terminal, focus, key, mouse};
 use nix::errno::Errno;
 use nix::pty::Winsize;
 use nix::sys::signal::{Signal, killpg};
@@ -341,7 +341,9 @@ impl Actor {
                         {
                             self.input.send(bytes).log_err("queue mouse report");
                         }
-                        if selected {
+                        let right_press = pointer.phase == PointerPhase::Press
+                            && pointer.button == Some(mouse::Button::Right);
+                        if selected || (right_press && input.selection_changed) {
                             self.offer_primary(&terminal);
                         }
                         if TerminalInput::pastes_primary(&terminal, pointer).log_err("handle middle click") == Some(true) {

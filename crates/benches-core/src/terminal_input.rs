@@ -176,6 +176,8 @@ pub struct TerminalInput {
     /// Set by `select` for the actor to take, as libghostty doesn't mark the render state dirty.
     pub selection_changed: bool,
     hover: Hover,
+    /// The configured `selection-word-chars`; unset uses libghostty's default, Ghostty's.
+    word_chars: Option<Vec<char>>,
     /// The viewport cells, `start..end` counted row by row, of the link `LINK_MODS` hover.
     pub(crate) link: Option<(usize, usize)>,
 }
@@ -206,6 +208,7 @@ impl TerminalInput {
             scrollbar_grab: None,
             selection_changed: false,
             hover: Hover::Text,
+            word_chars: None,
             link: None,
         })
     }
@@ -243,6 +246,37 @@ impl TerminalInput {
         self.drag.set_word_boundary_codepoints(word_chars)?;
         self.autoscroll_tick
             .set_word_boundary_codepoints(word_chars)?;
+        self.word_chars = Some(word_chars.to_vec());
+        Ok(())
+    }
+
+    /// Ghostty's right click: the word or link under the pointer, unless the selection holds it.
+    fn select_under_right_click(
+        &mut self,
+        terminal: &Terminal<'_>,
+        surface: Surface,
+        position: Coordinate,
+    ) -> Result<()> {
+        let point = Point::Viewport(position);
+        if let Some(selection) = terminal.selection()?
+            && selection.contains(point)?
+        {
+            return Ok(());
+        }
+        let selection = match Self::link_selection(terminal, surface, position)? {
+            Some(link) => Some(link),
+            None => {
+                let word = terminal.select_word(terminal.grid_ref(point)?);
+                match &self.word_chars {
+                    Some(word_chars) => word.with_boundary_codepoints(word_chars),
+                    None => word,
+                }
+                .finish()?
+            }
+        };
+        if selection.is_some() {
+            self.select(terminal, selection)?;
+        }
         Ok(())
     }
 
@@ -644,6 +678,10 @@ impl TerminalInput {
                         selection = Some(link);
                     }
                     self.select(terminal, selection)?;
+                    return Ok(Vec::new());
+                }
+                if !reporting && input.button == Some(mouse::Button::Right) {
+                    self.select_under_right_click(terminal, surface, viewport)?;
                     return Ok(Vec::new());
                 }
                 if reporting {
@@ -1197,6 +1235,58 @@ mod tests {
             let text = triple_click(mods);
             assert_eq!(text.as_deref(), Some("out2a\nout2b"), "{mods:?}");
         }
+    }
+
+    fn right_press(column: u16, row: u16) -> PointerInput {
+        PointerInput {
+            button: Some(mouse::Button::Right),
+            ..pointer_at(PointerPhase::Press, column, row)
+        }
+    }
+
+    #[test]
+    fn a_right_click_selects_the_word_or_link_under_it() {
+        let mut terminal = new_terminal(20, 5).unwrap();
+        terminal.vt_write(b"one.two https://a.te");
+        let mut input = input_for_test();
+        let right_click = |input: &mut TerminalInput, column| {
+            let bytes = input.pointer(&terminal, right_press(column, 0)).unwrap();
+            assert!(bytes.is_empty());
+            selection_text(&terminal).unwrap()
+        };
+        assert_eq!(right_click(&mut input, 1).as_deref(), Some("one.two"));
+        // A word would stop at the `:`.
+        assert_eq!(right_click(&mut input, 12).as_deref(), Some("https://a.te"));
+        input.set_word_chars(&['\0', ' ', '.']).unwrap();
+        assert_eq!(right_click(&mut input, 1).as_deref(), Some("one"));
+    }
+
+    #[test]
+    fn a_right_click_inside_the_selection_keeps_it() {
+        let mut terminal = new_terminal(20, 5).unwrap();
+        terminal.vt_write(b"hello world");
+        let mut input = input_for_test();
+        select_hello(&terminal, &mut input);
+        input.selection_changed = false;
+        input.pointer(&terminal, right_press(2, 0)).unwrap();
+        assert!(!input.selection_changed);
+        assert_eq!(selection_text(&terminal).unwrap().as_deref(), Some("hello"));
+    }
+
+    #[test]
+    fn a_right_click_goes_to_a_tracking_program_unless_shift_is_held() {
+        let mut terminal = new_terminal(20, 5).unwrap();
+        terminal.vt_write(b"hello world\x1b[?1000h\x1b[?1006h");
+        let mut input = input_for_test();
+        let bytes = input.pointer(&terminal, right_press(1, 0)).unwrap();
+        assert_eq!(bytes, b"\x1b[<2;2;1M");
+        assert_eq!(selection_text(&terminal).unwrap(), None);
+        let shift = PointerInput {
+            mods: key::Mods::SHIFT,
+            ..right_press(1, 0)
+        };
+        assert!(input.pointer(&terminal, shift).unwrap().is_empty());
+        assert_eq!(selection_text(&terminal).unwrap().as_deref(), Some("hello"));
     }
 
     #[test]
