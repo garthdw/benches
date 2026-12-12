@@ -1415,12 +1415,26 @@ pub struct TerminalCompositor {
 }
 
 impl TerminalCompositor {
-    fn draw(
+    /// Uploads the glyphs finished since the last frame, before any slot compares its epoch.
+    fn receive_glyphs(&mut self, device: &wgpu::Device, queue: &wgpu::Queue) {
+        if let (Some(gpu), Some(loaded)) = (&mut self.gpu, &self.font) {
+            gpu.atlas.receive(
+                device,
+                queue,
+                &mut gpu.textures,
+                &loaded.font,
+                &loaded.rasterizer,
+                Wait::Ready,
+            );
+        }
+    }
+
+    /// Sizes the sessions of a slot's area and builds its quads if what it shows changed.
+    fn prepare(
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         source: &impl TerminalSource,
-        pass: &mut wgpu::RenderPass<'_>,
         site: &EffectSite<'_>,
     ) {
         let Some(gpu) = self.gpu.as_mut() else {
@@ -1454,14 +1468,6 @@ impl TerminalCompositor {
         else {
             return;
         };
-        gpu.atlas.receive(
-            device,
-            queue,
-            &mut gpu.textures,
-            font,
-            rasterizer,
-            Wait::Ready,
-        );
         gpu.ensure_pipeline(device, site.format);
         let slot = gpu
             .slots
@@ -1588,6 +1594,15 @@ impl TerminalCompositor {
         for draw in &slot.images {
             gpu.images.touch(draw.key);
         }
+    }
+
+    fn draw(&self, pass: &mut wgpu::RenderPass<'_>, site: &EffectSite<'_>) {
+        let Some(gpu) = &self.gpu else {
+            return;
+        };
+        let Some(slot) = gpu.slots.get(&site.mark) else {
+            return;
+        };
         let Some((_, cells, images)) = gpu
             .pipelines
             .iter()
@@ -1647,22 +1662,25 @@ impl<S: TerminalSource> Compositor<S> for TerminalCompositor {
         );
         let pointer = frame.rt.pointer();
         let source = &frame.rt.state;
-        frame
-            .ui
-            .draw_with(frame.encoder, frame.target, clear, &mut |pass, site| {
-                if let Some((x, y)) = pointer {
-                    let [left, top, width, height] =
-                        site.instance.rect.map(|edge| edge / site.scale);
-                    let (x, y) = (x - left, y - top);
-                    if (0.0..width).contains(&x) && (0.0..height).contains(&y) {
-                        source.place_pointer(site.mark, x, y);
-                    }
+        self.receive_glyphs(device, queue);
+        for site in &frame.ui.effect_sites() {
+            if let Some((x, y)) = pointer {
+                let [left, top, width, height] = site.instance.rect.map(|edge| edge / site.scale);
+                let (x, y) = (x - left, y - top);
+                if (0.0..width).contains(&x) && (0.0..height).contains(&y) {
+                    source.place_pointer(site.mark, x, y);
                 }
-                self.draw(device, queue, source, pass, site)
-            });
+            }
+            self.prepare(device, queue, source, site);
+        }
         if let Some(gpu) = self.gpu.as_mut() {
             gpu.images.sweep();
         }
+        frame
+            .ui
+            .draw_with(frame.encoder, frame.target, clear, &mut |pass, site| {
+                self.draw(pass, site)
+            });
     }
 }
 
