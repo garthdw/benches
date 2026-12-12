@@ -500,13 +500,13 @@ pub(crate) fn start_config(state: &mut State, (config, error): (Config, Option<a
 
 /// Rereads the config for every window. A config.toml that fails to parse changes nothing, and
 /// this window says why.
-pub(crate) fn reload_config(state: &mut State) {
+pub(crate) fn reload_config(state: &mut State, tx: &mut Tx) {
     let Some(paths) = &state.paths else { return };
     match Config::reload(paths, default_config()) {
         Ok(config) => {
             report_config_error(state, None);
             state.fleet.share_config(state.window, &config);
-            apply_config(state, config);
+            apply_config(state, config, tx);
             load_plugins(state);
         }
         Err(error) => report_config_error(state, Some(error)),
@@ -521,21 +521,21 @@ fn report_config_error(state: &mut State, error: Option<anyhow::Error>) {
     state.config_error = error.map(|error| format!("{error:#}"));
 }
 
-pub(crate) fn adopt_config(state: &mut State) -> bool {
+pub(crate) fn adopt_config(state: &mut State, tx: &mut Tx) -> bool {
     let config = state.fleet.take_config(state.window);
     let adopted = config.is_some();
     if let Some(config) = config {
-        apply_config(state, config);
+        apply_config(state, config, tx);
     }
     adopted
 }
 
 /// Running sessions take the theme and the like; the shell, tabs and folder apply to new tabs.
-fn apply_config(state: &mut State, config: Config) {
+fn apply_config(state: &mut State, config: Config, tx: &mut Tx) {
     for tab in state.workspace.tabs_mut() {
         tab.session.configure(&config);
     }
-    state.restart_notice = !state.transparent && config.background_opacity < 1.0;
+    tx.set_window_transparent(config.background_opacity < 1.0);
     state.config = config;
 }
 
@@ -568,10 +568,11 @@ mod tests {
     use super::*;
     use crate::app::open_tab;
     use crate::keymap::Command;
+    use crate::render::TerminalSource;
     use crate::scenes::fixture_tab;
     use crate::session::Session;
     use crate::test_support::*;
-    use crate::view::SIDEBAR_WIDTH;
+    use crate::view::{SIDEBAR_WIDTH, TERMINAL_MARK};
     use benches_core::protocol::Visibility;
     use libghostty_vt::effect::ClipboardLocation;
     use rune::{Key, Mods, Runtime};
@@ -663,30 +664,19 @@ mod tests {
     }
 
     #[test]
-    fn a_reload_asks_for_a_restart_while_an_opaque_window_wants_opacity() {
+    fn a_reloaded_opacity_applies_without_a_restart() {
         let mut runtime = workspace_runtime();
         let root = tempfile::tempdir().unwrap();
         let paths = Paths::under(root.path());
         std::fs::create_dir_all(&paths.dir).unwrap();
-        let write = |text: &str| std::fs::write(paths.dir.join("config.toml"), text).unwrap();
         runtime.state.paths = Some(paths.clone());
-
-        write("background-opacity = 0.8\n");
-        press_command(&mut runtime, Command::ReloadConfig);
-        assert!(runtime.find("restart-notice").is_some());
-        click(&mut runtime, "restart-notice-dismiss");
-        assert!(runtime.find("restart-notice").is_none());
-
-        press_command(&mut runtime, Command::ReloadConfig);
-        assert!(runtime.find("restart-notice").is_some());
-        write("background-opacity = 1\n");
-        press_command(&mut runtime, Command::ReloadConfig);
-        assert!(runtime.find("restart-notice").is_none());
-
-        runtime.state.transparent = true;
-        write("background-opacity = 0.8\n");
-        press_command(&mut runtime, Command::ReloadConfig);
-        assert!(runtime.find("restart-notice").is_none());
+        for opacity in [0.8, 1.0] {
+            let text = format!("background-opacity = {opacity}\n");
+            std::fs::write(paths.dir.join("config.toml"), text).unwrap();
+            press_command(&mut runtime, Command::ReloadConfig);
+            assert_eq!(runtime.state.background_alpha(TERMINAL_MARK), opacity);
+            assert!(runtime.find("banners").is_none());
+        }
     }
 
     #[test]
