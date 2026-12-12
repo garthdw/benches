@@ -23,6 +23,9 @@ pub enum Msg {
     PromptJump(isize),
     SelectAll,
     SelectLastOutput,
+    /// A `Paste` follows once the UI has read the clipboard; keys wait for it.
+    ExpectPaste,
+    /// Empty when the clipboard held no text.
     Paste {
         text: String,
         allow_unsafe: bool,
