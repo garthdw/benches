@@ -160,6 +160,10 @@ impl Fleet {
         next.is_some()
     }
 
+    pub fn has_window_besides(&self, window: WindowId) -> bool {
+        self.0.borrow().entries.keys().any(|id| *id != window)
+    }
+
     pub fn unregister(&self, window: WindowId) {
         let mut windows = self.0.borrow_mut();
         windows.entries.remove(&window);
@@ -307,9 +311,10 @@ const QUIT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
 
 /// Asks before quitting if a program runs in this window, bringing it forward to show the question.
 fn confirm_quit(state: &mut State) -> bool {
-    let asks = state.workspace.runs_program();
+    let running = state.workspace.running_names();
+    let asks = !running.is_empty();
     if asks {
-        push_confirm(&mut state.confirms, Confirm::Quit);
+        push_confirm(&mut state.confirms, Confirm::Quit { running });
         if let Some(session) = state.session() {
             state.fleet.reveal(session.id());
         }
@@ -929,7 +934,10 @@ mod tests {
         let mut quit = |reason| on_quit_request(&mut state, reason, &mut Tx::default());
         assert_eq!(quit(QuitReason::SessionEnd), QuitResponse::Quit);
         assert_eq!(quit(QuitReason::User), QuitResponse::Defer);
-        assert!(matches!(state.confirms[..], [Confirm::Quit]));
+        let [Confirm::Quit { running }] = &state.confirms[..] else {
+            panic!("the quit should ask once");
+        };
+        assert_eq!(running[..], ["claude (site)"]);
     }
 
     /// A torn-off window holding `roots`, each with a shell tab, and what the main window was

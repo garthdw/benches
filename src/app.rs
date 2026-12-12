@@ -486,10 +486,12 @@ pub(crate) enum Confirm {
         session: u64,
         program: Option<String>,
     },
-    /// A project's close, held whichever tab or project is focused until it is answered.
-    CloseProject { root: PathBuf },
-    /// Quitting the app, which ends every window's programs.
-    Quit,
+    /// A project's close, held whichever tab or project is focused until it is answered, and the
+    /// names of its tabs that run a program.
+    CloseProject { root: PathBuf, running: Vec<String> },
+    /// Quitting the app, which ends every window's programs, and the names of the tabs that run
+    /// one in this window.
+    Quit { running: Vec<String> },
 }
 
 impl Confirm {
@@ -499,7 +501,7 @@ impl Confirm {
             | Self::ClipboardWrite { session, .. }
             | Self::ClipboardRead { session, .. }
             | Self::Close { session, .. } => Some(*session),
-            Self::CloseProject { .. } | Self::Quit => None,
+            Self::CloseProject { .. } | Self::Quit { .. } => None,
         }
     }
 }
@@ -544,11 +546,12 @@ pub(crate) fn request_close_project(state: &mut State, index: usize) {
     let Some(project) = state.workspace.projects.get(index) else {
         return;
     };
-    if project.runs_program() {
-        let root = project.root.clone();
-        push_confirm(&mut state.confirms, Confirm::CloseProject { root });
-    } else {
+    let running = project.running_names();
+    if running.is_empty() {
         state.workspace.close_project(index);
+    } else {
+        let root = project.root.clone();
+        push_confirm(&mut state.confirms, Confirm::CloseProject { root, running });
     }
 }
 
@@ -612,8 +615,8 @@ pub(crate) fn resolve_confirm(state: &mut State, index: usize, confirmed: bool, 
             }
         }
         _ if !confirmed => {}
-        Confirm::Quit => tx.quit(),
-        Confirm::CloseProject { root } => {
+        Confirm::Quit { .. } => tx.quit(),
+        Confirm::CloseProject { root, .. } => {
             if let Some(index) = state.workspace.project_index(&root) {
                 state.workspace.close_project(index);
             }
@@ -772,8 +775,8 @@ pub(crate) fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     changed |= poll_history(state);
     changed |= poll_plugins(state);
     changed |= dismiss_confirms(state, |workspace, confirm| match confirm {
-        Confirm::CloseProject { root } => workspace.project_index(root).is_some(),
-        Confirm::Quit => true,
+        Confirm::CloseProject { root, .. } => workspace.project_index(root).is_some(),
+        Confirm::Quit { .. } => true,
         _ => confirm.session() == active,
     });
     let mut restarts = Vec::new();
@@ -2115,11 +2118,22 @@ mod tests {
     }
 
     #[test]
+    fn closing_a_project_lists_what_it_would_end() {
+        let mut state = command_tab_runtime().state;
+        request_close_project(&mut state, 0);
+        let [Confirm::CloseProject { running, .. }] = &state.confirms[..] else {
+            panic!("the close should ask once");
+        };
+        assert_eq!(running[..], ["claude"]);
+    }
+
+    #[test]
     fn enter_answers_the_newest_confirmation_first() {
         let mut runtime = command_tab_runtime();
         // Not a confirm for the closing tab's session, which poll drops once the tab is gone.
         let root = runtime.state.workspace.projects[0].root.clone();
-        runtime.state.confirms.push(Confirm::CloseProject { root });
+        let running = vec!["claude".to_owned()];
+        (runtime.state.confirms).push(Confirm::CloseProject { root, running });
         press_command(&mut runtime, Command::CloseTab);
         press(&mut runtime, Key::Enter, Mods::default());
         assert_eq!(tab_titles(&runtime), ["shell", "lazygit"]);

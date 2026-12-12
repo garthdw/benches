@@ -82,6 +82,15 @@ impl Tab {
         self.status == Status::Running && (self.command.is_some() || self.session.busy())
     }
 
+    /// Its label, or the program where the label would only name the shell.
+    fn running_name(&self) -> String {
+        let untitled_shell = self.command.is_none() && self.program_title.is_none();
+        (untitled_shell
+            .then(|| self.session.program_name())
+            .flatten())
+        .unwrap_or_else(|| self.label().to_owned())
+    }
+
     pub fn stop(&mut self) {
         if self.status == Status::Running {
             self.stopping = true;
@@ -214,8 +223,12 @@ impl Project {
         beside.map(|tab| tab.session.id())
     }
 
-    pub fn runs_program(&self) -> bool {
-        self.launched && self.tabs.iter().chain(&self.tray).any(Tab::runs_program)
+    /// Names each tab and tray process that runs a program.
+    pub fn running_names(&self) -> Vec<String> {
+        (self.tabs.iter().chain(&self.tray))
+            .filter(|tab| self.launched && tab.runs_program())
+            .map(Tab::running_name)
+            .collect()
     }
 
     pub fn tab(&self, slot: Slot) -> Option<&Tab> {
@@ -335,8 +348,14 @@ impl Workspace {
         self.projects.iter_mut().flat_map(Project::tabs_mut)
     }
 
-    pub fn runs_program(&self) -> bool {
-        self.projects.iter().any(Project::runs_program)
+    /// Names each tab and tray process that runs a program, with its project.
+    pub fn running_names(&self) -> Vec<String> {
+        (self.projects.iter())
+            .flat_map(|project| {
+                (project.running_names().into_iter())
+                    .map(move |name| format!("{name} ({})", project.name))
+            })
+            .collect()
     }
 
     pub fn project_index(&self, root: &std::path::Path) -> Option<usize> {
@@ -900,6 +919,7 @@ impl Workspace {
 mod tests {
     use super::*;
     use benches_core::grid::Grid;
+    use std::sync::Arc;
 
     fn tab(title: &str) -> Tab {
         Tab::new(title, Session::fixture(Grid::default()))
@@ -1064,10 +1084,27 @@ mod tests {
     #[test]
     fn a_project_runs_a_program_when_a_tab_or_tray_process_has_a_command() {
         let mut workspace = workspace();
-        assert!(!workspace.projects[0].runs_program());
+        assert!(workspace.projects[0].running_names().is_empty());
         workspace.projects[0].tray.push(tab("pnpm dev"));
         workspace.projects[0].tray[0].command = Some("pnpm dev".to_owned());
-        assert!(workspace.projects[0].runs_program());
+        assert_eq!(workspace.projects[0].running_names(), ["pnpm dev"]);
+    }
+
+    #[test]
+    fn an_untitled_shell_is_named_by_the_program_it_runs() {
+        let config = crate::app::default_config();
+        let root = std::path::Path::new("/tmp");
+        let session = Session::spawn(None, root, &config, Arc::new(|| {})).unwrap();
+        session.paste("sleep 30\n".to_owned(), true);
+        let mut workspace = Workspace::default();
+        workspace.add_project(Project::new(root.into(), vec![Tab::new("shell", session)]));
+        crate::test_support::wait_until(
+            std::time::Duration::from_secs(15),
+            || format!("running: {:?}", workspace.running_names()),
+            || (workspace.running_names() == ["sleep (tmp)"]).then_some(()),
+        );
+        workspace.projects[0].tabs[0].program_title = Some("napping".to_owned());
+        assert_eq!(workspace.running_names(), ["napping (tmp)"]);
     }
 
     #[test]
@@ -1078,9 +1115,9 @@ mod tests {
             full_disk_access_asked: false,
             projects: vec![saved_project("/", 0)],
         });
-        assert!(!workspace.projects[0].runs_program());
+        assert!(workspace.projects[0].running_names().is_empty());
         workspace.projects[0].launched = true;
-        assert!(workspace.projects[0].runs_program());
+        assert!(!workspace.projects[0].running_names().is_empty());
     }
 
     #[test]
