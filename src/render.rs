@@ -1429,16 +1429,17 @@ impl TerminalCompositor {
         }
     }
 
-    /// Sizes the sessions of a slot's area and builds its quads if what it shows changed.
+    /// Sizes the sessions of a slot's area and builds its quads if what it shows changed, which
+    /// it returns.
     fn prepare(
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         source: &impl TerminalSource,
         site: &EffectSite<'_>,
-    ) {
+    ) -> bool {
         let Some(gpu) = self.gpu.as_mut() else {
-            return;
+            return true;
         };
         let (config, size) = source.font();
         if self.font.as_ref().is_none_or(|loaded| {
@@ -1458,7 +1459,7 @@ impl TerminalCompositor {
                 }
                 Err(error) => {
                     eprintln!("benches: load font: {error:#}");
-                    return;
+                    return true;
                 }
             }
         }
@@ -1466,7 +1467,7 @@ impl TerminalCompositor {
             font, rasterizer, ..
         }) = &self.font
         else {
-            return;
+            return true;
         };
         gpu.ensure_pipeline(device, site.format);
         let slot = gpu
@@ -1494,7 +1495,8 @@ impl TerminalCompositor {
             site.srgb_blend,
             background_alpha,
         );
-        if slot.built != Some(built) {
+        let changed = slot.built != Some(built);
+        if changed {
             let wait = if rune::is_headless() {
                 Wait::All
             } else {
@@ -1594,6 +1596,7 @@ impl TerminalCompositor {
         for draw in &slot.images {
             gpu.images.touch(draw.key);
         }
+        changed
     }
 
     fn draw(&self, pass: &mut wgpu::RenderPass<'_>, site: &EffectSite<'_>) {
@@ -1642,6 +1645,10 @@ impl TerminalCompositor {
 }
 
 impl<S: TerminalSource> Compositor<S> for TerminalCompositor {
+    fn partial_frames(&self) -> bool {
+        true
+    }
+
     fn render(&mut self, frame: &mut Frame<'_, S>) {
         let key = frame.device_key();
         if self.gpu.as_ref().is_none_or(|gpu| gpu.key != key) {
@@ -1663,6 +1670,7 @@ impl<S: TerminalSource> Compositor<S> for TerminalCompositor {
         let pointer = frame.rt.pointer();
         let source = &frame.rt.state;
         self.receive_glyphs(device, queue);
+        let mut changed = false;
         for site in &frame.ui.effect_sites() {
             if let Some((x, y)) = pointer {
                 let [left, top, width, height] = site.instance.rect.map(|edge| edge / site.scale);
@@ -1671,7 +1679,10 @@ impl<S: TerminalSource> Compositor<S> for TerminalCompositor {
                     source.place_pointer(site.mark, x, y);
                 }
             }
-            self.prepare(device, queue, source, site);
+            changed |= self.prepare(device, queue, source, site);
+        }
+        if !changed {
+            frame.effects_unchanged();
         }
         if let Some(gpu) = self.gpu.as_mut() {
             gpu.images.sweep();
@@ -1688,6 +1699,60 @@ impl<S: TerminalSource> Compositor<S> for TerminalCompositor {
 mod tests {
     use super::*;
     use std::collections::HashSet;
+
+    use crate::app::State;
+    use crate::scenes::show_scene;
+    use crate::view::TERMINAL_MARK;
+
+    /// Headless runs never draw partial frames, so this checks what they rely on.
+    #[test]
+    fn a_slot_is_unchanged_until_its_session_or_size_is() {
+        let format = wgpu::TextureFormat::Bgra8Unorm;
+        let gpu = rune::render::Gpu::headless();
+        let (device, queue) = (&gpu.device, &gpu.queue);
+        let key = rune::render::Renderer::new(device, format).device_key();
+        let mut compositor = TerminalCompositor {
+            gpu: Some(Gpu::new(device, key)),
+            font: None,
+        };
+        let mut prepare = |state: &State, width: f32| {
+            let instance = rune::render::Instance {
+                rect: [0.0, 0.0, width, 400.0],
+                ..Zeroable::zeroed()
+            };
+            let site = EffectSite {
+                index: 0,
+                instance: &instance,
+                mark: TERMINAL_MARK,
+                data: [0.0; 4],
+                scale: 2.0,
+                opacity: 1.0,
+                slant: 0.0,
+                format,
+                origin: [0.0; 2],
+                size: [800, 400],
+                scissor: [0, 0, 800, 400],
+                in_layer: false,
+                srgb_blend: true,
+                backdrop: None,
+                fade_stops: [0.0; 2],
+            };
+            compositor.receive_glyphs(device, queue);
+            compositor.prepare(device, queue, state, &site)
+        };
+        let mut state = State::default();
+        show_scene(&mut state, b"one");
+        assert!(prepare(&state, 800.0));
+        // A slot drawn without all its glyphs stays changed until they land.
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while prepare(&state, 800.0) {
+            assert!(Instant::now() < deadline, "the slot never settled");
+        }
+        assert!(!prepare(&state, 800.0));
+        assert!(prepare(&state, 700.0), "another size");
+        show_scene(&mut state, b"one one");
+        assert!(prepare(&state, 700.0), "another session");
+    }
 
     #[test]
     fn an_unseen_glyph_is_queued_once_and_reported_missing() {
