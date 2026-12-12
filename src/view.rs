@@ -49,6 +49,7 @@ pub(crate) const SIDEBAR_WIDTH: f32 = 200.0;
 const TAB_STRIP_HEIGHT: f32 = 36.0;
 const TAB_MAX_WIDTH: f32 = 220.0;
 const CONFIRM_MAX_WIDTH: f32 = 360.0;
+const CONFIRM_MAX_NAMES: usize = 6;
 /// The collapsed sidebar: narrower than the traffic lights, which sit above its tabs.
 pub(crate) const RAIL_WIDTH: f32 = 44.0;
 const RAIL_TAB: f32 = 32.0;
@@ -577,9 +578,9 @@ pub(crate) fn keycap(theme: &tok::Theme, hint: impl IntoTextStr) -> El {
 /// Asks the newest of the pending confirms, which Enter and Escape answer.
 fn confirm_card(state: &State, theme: &tok::Theme) -> Option<El> {
     let index = state.confirms.len().checked_sub(1)?;
-    let running =
-        |program: Option<&str>| format!("{} is still running.", program.unwrap_or("A program"));
-    let (key, title, detail, action) = match state.confirms.get(index)? {
+    let still_running = || "Still running:".to_owned();
+    let confirm = state.confirms.get(index)?;
+    let (key, title, detail, action) = match confirm {
         Confirm::Paste { .. } => (
             "paste-confirm",
             "Paste this text?".to_owned(),
@@ -603,17 +604,24 @@ fn confirm_card(state: &State, theme: &tok::Theme) -> Option<El> {
             (
                 "close-confirm",
                 format!("Close {name}?"),
-                running(program.as_deref()),
+                format!(
+                    "{} is still running.",
+                    program.as_deref().unwrap_or("A program")
+                ),
                 danger_button(theme, "close-confirm-yes", "Close"),
             )
         }
-        Confirm::Quit => (
+        Confirm::Quit { .. } => (
             "quit-confirm",
             "Quit Benches?".to_owned(),
-            running(None),
+            if state.fleet.has_window_besides(state.window) {
+                "This ends the programs in every window. Still running in this one:".to_owned()
+            } else {
+                still_running()
+            },
             danger_button(theme, "quit-confirm-yes", "Quit"),
         ),
-        Confirm::CloseProject { root } => {
+        Confirm::CloseProject { root, .. } => {
             let name = state
                 .workspace
                 .project_index(root)
@@ -622,11 +630,16 @@ fn confirm_card(state: &State, theme: &tok::Theme) -> Option<El> {
             (
                 "close-confirm",
                 format!("Close {name}?"),
-                running(None),
+                still_running(),
                 danger_button(theme, "close-confirm-yes", "Close"),
             )
         }
     };
+    let names = match confirm {
+        Confirm::Quit { running } | Confirm::CloseProject { running, .. } => running.as_slice(),
+        _ => &[],
+    };
+    let unlisted = names.len().saturating_sub(CONFIRM_MAX_NAMES);
     let answer = |button: El, hint: String, confirmed: bool| {
         button
             .child(keycap(theme, hint))
@@ -653,6 +666,14 @@ fn confirm_card(state: &State, theme: &tok::Theme) -> Option<El> {
                 .truncate(),
         )
         .child(text(detail).color(theme.text_secondary))
+        .children(
+            (names.iter().take(CONFIRM_MAX_NAMES))
+                .map(|name| text(name.clone()).color(theme.text).truncate()),
+        )
+        .children(
+            (unlisted > 0)
+                .then(|| text(format!("and {unlisted} more")).color(theme.text_secondary)),
+        )
         .child(
             row()
                 .pt(8.0)

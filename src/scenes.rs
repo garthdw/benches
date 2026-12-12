@@ -338,7 +338,16 @@ pub(crate) const SCENES: &[Scene] = &[
     }),
     ("quit-confirm", |state| {
         show_workspace_scene(state);
-        state.confirms.push(Confirm::Quit);
+        for tab in state.workspace.tabs_mut() {
+            tab.command = Some(tab.title.clone());
+        }
+        for name in ["pnpm dev", "cargo watch"] {
+            let mut tab = fixture_tab(name, b"");
+            tab.command = Some(name.to_owned());
+            state.workspace.add_tray(tab);
+        }
+        let running = state.workspace.running_names();
+        state.confirms.push(Confirm::Quit { running });
     }),
     ("secure-input", |state| {
         let mut grid = fixture_grid(b"[sudo] password for me: ");
