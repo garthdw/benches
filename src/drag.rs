@@ -15,6 +15,7 @@ use crate::windows::{
     Destination, move_tab_to_new_window, move_to_new_window, send_project, send_tab, tab_strays,
     torn_off,
 };
+use crate::workspace::Slot;
 
 #[derive(Clone)]
 pub(crate) enum Item {
@@ -22,6 +23,8 @@ pub(crate) enum Item {
     Project(PathBuf),
     /// By its session.
     Tab(u64),
+    /// A tab held by the grip on its pane in a split.
+    Pane(u64),
 }
 
 /// What a drag carries between windows.
@@ -64,6 +67,7 @@ pub(crate) struct Arriving {
 /// Where this window's drop targets are.
 pub(crate) struct DropAreas {
     sidebar_width: f32,
+    strip: [f32; 4],
     pub(crate) projects: Rc<[Span]>,
     pub(crate) tabs: Rc<[Span]>,
     /// Each terminal shown, by session.
@@ -84,6 +88,7 @@ impl DropAreas {
         let tabs = state.workspace.project().map_or(0, |it| it.tabs.len());
         Self {
             sidebar_width,
+            strip: cx.layout("tab-strip").unwrap_or_default(),
             projects: List::Projects.spans(cx, state.workspace.projects.len()),
             tabs: List::Tabs.spans(cx, tabs),
             panes,
@@ -102,9 +107,9 @@ impl DropAreas {
                 let reorder = Reorder::new(List::Projects, index, point[1] - grab, &self.projects)?;
                 Some(Place::Reorder(reorder))
             }
-            (Item::Tab(session), _) => self
+            (Item::Tab(session) | Item::Pane(session), _) => self
                 .split(state, *session, point)
-                .or_else(|| self.beside_panes(state, *session, grab, point)),
+                .or_else(|| self.beside_panes(state, item, *session, grab, point)),
         }
     }
 
@@ -121,14 +126,16 @@ impl DropAreas {
     fn beside_panes(
         &self,
         state: &State,
+        item: &Item,
         session: u64,
         grab: Option<[f32; 2]>,
         point: [f32; 2],
     ) -> Option<Place> {
-        match grab {
-            None if point[0] < self.sidebar_width => Some(Place::Sidebar),
-            None => Some(Place::Strip),
-            Some([grab, _]) => {
+        match (item, grab) {
+            (_, None) if point[0] < self.sidebar_width => Some(Place::Sidebar),
+            (_, None) => Some(Place::Strip),
+            (Item::Pane(_), Some(_)) => Edge::nearest(point, self.strip).map(|_| Place::Strip),
+            (_, Some([grab, _])) => {
                 let index = state.workspace.project()?.position(session)?;
                 let reorder = Reorder::new(List::Tabs, index, point[0] - grab, &self.tabs)?;
                 Some(Place::Reorder(reorder))
@@ -230,11 +237,18 @@ fn drop_item(state: &mut State, areas: &DropAreas, item: &Item, point: PointerEv
                 move_to_new_window(state, index, state.desktop_point(point));
             }
         }
-        (Place::Split(pane, edge), Item::Tab(session)) => {
+        (Place::Split(pane, edge), Item::Tab(session) | Item::Pane(session)) => {
             let project = state.workspace.project();
             let partner = project.and_then(|project| project.split_partner(*session, pane));
             if let Some(partner) = partner {
                 state.workspace.split_tab(*session, partner, edge);
+                tx.instant();
+            }
+        }
+        (Place::Strip, Item::Pane(session)) => {
+            if let Some((_, Slot::Tab(index))) = state.workspace.locate(*session) {
+                state.workspace.unsplit_tab(index);
+                state.workspace.select_tab(index);
                 tx.instant();
             }
         }
@@ -244,7 +258,7 @@ fn drop_item(state: &mut State, areas: &DropAreas, item: &Item, point: PointerEv
 
 /// Asks the window `item` is in to send it here.
 fn take_in(state: &mut State, item: &Item, place: Place) {
-    if let (Place::Split(pane, edge), Item::Tab(session)) = (place, item) {
+    if let (Place::Split(pane, edge), Item::Tab(session) | Item::Pane(session)) = (place, item) {
         state.arriving = Some(Arriving {
             session: *session,
             pane,
@@ -271,7 +285,7 @@ fn finish(state: &mut State, outcome: PayloadDragOutcome, _: &mut Tx) {
     match (outcome, destination) {
         (PayloadDragOutcome::Dropped, Some(destination)) => match item {
             Item::Project(root) => send_project(state, &root, destination),
-            Item::Tab(session) => send_tab(state, session, destination),
+            Item::Tab(session) | Item::Pane(session) => send_tab(state, session, destination),
         },
         (PayloadDragOutcome::ReleasedOutside { screen }, _) => match item {
             Item::Project(root) => {
@@ -279,7 +293,7 @@ fn finish(state: &mut State, outcome: PayloadDragOutcome, _: &mut Tx) {
                     move_to_new_window(state, index, screen);
                 }
             }
-            Item::Tab(session) => {
+            Item::Tab(session) | Item::Pane(session) => {
                 if !tab_strays(state, screen) {
                     move_tab_to_new_window(state, session, screen);
                 }

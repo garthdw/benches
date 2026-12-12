@@ -87,6 +87,8 @@ pub(crate) struct State {
     /// Waiting confirmations, answered newest first; dismissed when keys move elsewhere.
     pub(crate) confirms: Vec<Confirm>,
     pub(crate) hovered_project: Option<usize>,
+    /// The split pane with the pointer near its top, which shows its grip, by session.
+    pub(crate) grip_shown: Option<u64>,
     pub(crate) dragging: Option<Dragging>,
     /// Where an item dragged over this window, from here or another window, would go.
     pub(crate) drop_place: Option<Place>,
@@ -137,6 +139,7 @@ impl Default for State {
             titled: Default::default(),
             confirms: Default::default(),
             hovered_project: Default::default(),
+            grip_shown: Default::default(),
             dragging: Default::default(),
             drop_place: Default::default(),
             arriving: Default::default(),
@@ -3417,6 +3420,103 @@ mod tests {
         assert_eq!(sessions(&runtime).len(), 3);
         drag_item(&mut runtime, "tab-1", (500.0, -30.0));
         assert_eq!(sessions(&runtime).len(), 2);
+    }
+
+    fn split_runtime() -> Runtime<State> {
+        let mut state = State::default();
+        show_split_scene(&mut state);
+        let mut runtime = runtime_with(state);
+        settle(&mut runtime);
+        runtime
+    }
+
+    /// Points near the top of the pane, beside its grip.
+    fn show_grip(runtime: &mut Runtime<State>, session: u64) {
+        let (rect, _) = runtime.presented(&format!("pane-{session}")).unwrap();
+        runtime.pointer_move(rect[0] + 10.0, rect[1] + rect[3] * 0.09);
+        runtime.frame(1.0 / 60.0);
+    }
+
+    fn drag_grip(runtime: &mut Runtime<State>, session: u64, to: (f32, f32)) {
+        show_grip(runtime, session);
+        drag_item(runtime, &format!("grip-{session}"), to);
+    }
+
+    #[test]
+    fn a_panes_grip_shows_only_while_the_pointer_is_near_its_top() {
+        let mut runtime = split_runtime();
+        let [first, second, _] = sessions(&runtime)[..] else {
+            panic!("three tabs");
+        };
+        let grips = |runtime: &Runtime<State>| {
+            [first, second].map(|session| runtime.find(&format!("grip-{session}")).is_some())
+        };
+        assert_eq!(grips(&runtime), [false, false]);
+        show_grip(&mut runtime, first);
+        assert_eq!(grips(&runtime), [true, false]);
+        show_grip(&mut runtime, second);
+        assert_eq!(grips(&runtime), [false, true]);
+        let (rect, _) = runtime.presented(&format!("pane-{second}")).unwrap();
+        runtime.pointer_move(rect[0] + 10.0, rect[1] + rect[3] * 0.12);
+        runtime.frame(1.0 / 60.0);
+        assert_eq!(grips(&runtime), [false, false]);
+    }
+
+    #[test]
+    fn pressing_beside_a_panes_grip_still_reaches_its_terminal() {
+        let mut runtime = split_runtime();
+        let active = |runtime: &Runtime<State>| runtime.state.session().map(Session::id);
+        let other = sessions(&runtime)
+            .into_iter()
+            .find(|session| active(&runtime) != Some(*session))
+            .unwrap();
+        show_grip(&mut runtime, other);
+        let (rect, _) = runtime.presented(&format!("pane-{other}")).unwrap();
+        let (x, y) = (rect[0] + 10.0, rect[1] + rect[3] * 0.09);
+        runtime.pointer_down(x, y);
+        runtime.pointer_up(x, y);
+        runtime.frame(2.0 / 60.0);
+        assert_eq!(active(&runtime), Some(other));
+    }
+
+    #[test]
+    fn dragging_a_panes_grip_to_the_strip_takes_it_out_of_the_split() {
+        let mut runtime = split_runtime();
+        let [first, second, third] = sessions(&runtime)[..] else {
+            panic!("three tabs");
+        };
+        drag_grip(&mut runtime, second, STRIP);
+        assert_eq!(runtime.state.grip_shown, None);
+        assert!(runtime.state.shown_split().is_none(), "shown alone");
+        assert_eq!(shown(&runtime), [second]);
+        assert_eq!(sessions(&runtime), [first, second, third]);
+        let split = &runtime.state.workspace.projects[0].splits[0];
+        assert_eq!(split.panes(), [first, third]);
+    }
+
+    #[test]
+    fn dragging_a_panes_grip_onto_another_pane_moves_it_there() {
+        let mut runtime = split_runtime();
+        let [first, second, third] = sessions(&runtime)[..] else {
+            panic!("three tabs");
+        };
+        let (x, _) = pane(&runtime, first);
+        drag_grip(&mut runtime, third, (x, 50.0));
+        let split = runtime.state.shown_split().unwrap();
+        assert_eq!(split.panes(), [third, first, second]);
+    }
+
+    #[test]
+    fn a_grip_dropped_on_its_own_pane_changes_nothing_and_a_click_gives_the_pane_the_keys() {
+        let mut runtime = split_runtime();
+        let first = sessions(&runtime)[0];
+        let before = runtime.state.shown_split().cloned();
+        let onto = pane(&runtime, first);
+        drag_grip(&mut runtime, first, onto);
+        assert_eq!(runtime.state.shown_split(), before.as_ref());
+        show_grip(&mut runtime, first);
+        click(&mut runtime, &format!("grip-{first}"));
+        assert_eq!(runtime.state.session().map(Session::id), Some(first));
     }
 
     #[test]

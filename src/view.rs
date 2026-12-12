@@ -37,6 +37,9 @@ pub(crate) const PANE_MARK: u32 = 4;
 const TRAY_BAR_HEIGHT: f32 = 34.0;
 /// Fixed, so the drawer's terminal keeps its size while the drawer slides.
 pub(crate) const DRAWER_HEIGHT: f32 = 300.0;
+const GRIP_HEIGHT: f32 = 10.0;
+/// The share of a pane's height, from its top, where the pointer shows its grip.
+const GRIP_AREA: f32 = 0.1;
 const OVERLAY_INSET: f32 = 40.0;
 const OVERLAY_PADDING: f32 = 6.0;
 const DOT: f32 = 7.0;
@@ -1058,7 +1061,47 @@ impl SplitView<'_> {
             .w_full()
             .h_full()
             .children(split_highlight(self.state, self.cx, session, &key))
+            .children(self.grip(session))
             .children(overlays)
+    }
+
+    /// Holds the pane's tab for a drag, as its pill in the strip does, while the pointer is near
+    /// the pane's top. It sits in the padding above the text.
+    fn grip(&self, session: u64) -> Option<El> {
+        let project = self.state.workspace.project()?;
+        let tab = project.tabs.get(project.position(session)?)?;
+        let bar = el()
+            .size(24.0, 3.0)
+            .radius(1.5)
+            .fill(self.theme.text_secondary.alpha(0.6));
+        let grip = reactive(self.theme, row())
+            .key(format!("grip-{session}"))
+            .role("button")
+            .label("Move tab")
+            .size(48.0, GRIP_HEIGHT)
+            .radius(GRIP_HEIGHT / 2.0)
+            .center()
+            .cursor(Cursor::Grab)
+            .child(bar)
+            .on_press(move |state: &mut State| state.workspace.reveal(session));
+        let grip = draggable(grip, Item::Pane(session), tab.label());
+        let shown = self.state.grip_shown == Some(session);
+        let near_top = row()
+            .key(format!("grip-area-{session}"))
+            .pin(Some(0.0), Some(0.0), Some(0.0), None)
+            .h_frac(GRIP_AREA)
+            .items_start()
+            .justify_center()
+            // Not a hit target, so the terminal under it keeps its presses and selection.
+            .on_hover_change(move |state: &mut State, inside, _: &mut Tx| {
+                if inside {
+                    state.grip_shown = Some(session);
+                } else if state.grip_shown == Some(session) {
+                    state.grip_shown = None;
+                }
+            })
+            .children(shown.then_some(grip));
+        Some(near_top)
     }
 }
 
