@@ -291,6 +291,25 @@ pub(crate) fn open_tab(state: &mut State, title: &str, command: Option<&str>, cw
     }
 }
 
+/// Moves the active project to `root`, taking the focused shell along if it waits at its prompt.
+/// Other tabs keep their folder. A project already at `root` is selected instead.
+pub(crate) fn move_project(state: &mut State, root: &Path) {
+    let moved = state.workspace.active;
+    state.workspace.change_root(root.to_owned());
+    if state.workspace.active == moved
+        && let Some((_, tab)) = state.workspace.focused_tab()
+        && tab.status == Status::Running
+        && !tab.runs_program()
+        && let Some(root) = root.to_str()
+    {
+        // Ctrl+U clears what was typed, and the leading space keeps the line out of the history
+        // of shells that skip such lines.
+        let quoted = root.replace('\'', r"'\''");
+        let line = format!("\x15 cd '{quoted}'\r");
+        tab.session.key(crate::input::raw_text(line));
+    }
+}
+
 /// Runs in the focused shell's folder, so a command typed for a subfolder works there.
 pub(crate) fn open_tray(state: &mut State, command: &str) {
     let cwd = state.session().and_then(Session::cwd);
@@ -2986,6 +3005,46 @@ mod tests {
         second.shell_request = None;
         second.frame(2.0 / 60.0);
         assert_eq!(second.shell_request, None);
+    }
+
+    #[test]
+    fn moving_a_project_takes_the_waiting_shell_along_but_leaves_a_program_alone() {
+        let parent = tempfile::tempdir().unwrap();
+        let parent = parent.path().canonicalize().unwrap();
+        let worktree = parent.join("it's a worktree");
+        std::fs::create_dir(&worktree).unwrap();
+        let mut runtime = runtime_with(State::default());
+        let state = &mut runtime.state;
+        state
+            .workspace
+            .add_project(Project::new(parent.clone(), Vec::new()));
+        open_tab(state, "shell", None, None);
+        frame_until(&mut runtime, "the shell's prompt", |runtime| {
+            let session = runtime.state.session().unwrap();
+            session.grid().lines().iter().any(|line| line.contains('$'))
+        });
+        let shell = runtime.state.session().unwrap();
+        shell.key(crate::input::raw_text("echo half-typed".to_owned()));
+        move_project(&mut runtime.state, &worktree);
+        assert_eq!(runtime.state.active_root().as_ref(), Some(&worktree));
+        frame_until(&mut runtime, "the shell to move", |runtime| {
+            runtime.state.session().and_then(Session::cwd).as_ref() == Some(&worktree)
+        });
+
+        open_tab(&mut runtime.state, "cat", Some("cat"), None);
+        move_project(&mut runtime.state, &parent);
+        assert_eq!(runtime.state.active_root(), Some(parent));
+        std::thread::sleep(Duration::from_millis(300));
+        runtime.frame(1000.0);
+        let session = runtime.state.session().unwrap();
+        assert!(
+            !session
+                .grid()
+                .lines()
+                .iter()
+                .any(|line| line.contains("cd "))
+        );
+        assert_eq!(session.cwd(), Some(worktree));
     }
 
     #[test]

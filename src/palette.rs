@@ -180,6 +180,7 @@ pub(crate) struct PageRow {
     /// these ranks below every row matching what it shows.
     pub(crate) keywords: Vec<String>,
     pub(crate) action: Action,
+    pub(crate) alternative: Option<RowAction>,
 }
 
 impl PageRow {
@@ -775,19 +776,22 @@ fn page_key(state: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
         Key::Escape => state.palette.open = false,
         Key::Up => state.palette.selected = state.palette.selected.min(last).saturating_sub(1),
         Key::Down => state.palette.selected = (state.palette.selected + 1).min(last),
-        Key::Enter => open_page_row(state, state.palette.selected.min(last), tx),
+        Key::Enter => {
+            open_page_row(state, state.palette.selected.min(last), event.mods.cmd, tx);
+        }
         _ => return false,
     }
     true
 }
 
-fn open_page_row(state: &mut State, index: usize, tx: &mut Tx) {
-    let Some(action) = state
-        .visible_rows()
-        .get(index)
-        .map(|visible| visible.row.action.clone())
-    else {
+fn open_page_row(state: &mut State, index: usize, alternative: bool, tx: &mut Tx) {
+    let rows = state.visible_rows();
+    let Some(row) = rows.get(index).map(|visible| visible.row) else {
         return;
+    };
+    let action = match &row.alternative {
+        Some(row_action) if alternative => row_action.action.clone(),
+        _ => row.action.clone(),
     };
     close_and_run(state, &action, tx);
 }
@@ -966,15 +970,24 @@ pub(crate) fn view(state: &State, theme: &tok::Theme, accent: Color) -> Option<E
                 .is_some()
                 .then(|| row_label("palette-0".to_owned(), &page.loading, Vec::new()).w_full());
             let page_rows = visible.iter().enumerate().map(|(index, visible)| {
+                let is_selected = index == selected;
                 let label_len = visible.row.label.len();
                 let spans = highlight(theme, accent, &visible.shown, label_len, &visible.positions);
-                let is_selected = index == selected;
-                let label =
-                    row_label(format!("palette-{index}-label"), &visible.shown, spans).children(
-                        enter_hint(theme, is_selected.then_some(return_key.as_str())),
-                    );
-                palette_row(theme, index, is_selected, label, None).on_press_tx(
-                    move |state: &mut State, tx: &mut Tx| open_page_row(state, index, tx),
+                let alternative = visible.row.alternative.as_ref();
+                let enter = if state.command_held && alternative.is_some() {
+                    &command_return
+                } else {
+                    &return_key
+                };
+                let label = row_label(format!("palette-{index}-label"), &visible.shown, spans)
+                    .children(enter_hint(theme, is_selected.then_some(enter.as_str())));
+                let hint = alternative
+                    .filter(|_| is_selected && !state.command_held)
+                    .map(|row_action| format!("{command_return} {}", row_action.hint));
+                palette_row(theme, index, is_selected, label, hint).on_press_tx(
+                    move |state: &mut State, tx: &mut Tx| {
+                        open_page_row(state, index, tx.mods().cmd, tx);
+                    },
                 )
             });
             placeholder.into_iter().chain(page_rows).collect()
@@ -1563,6 +1576,7 @@ mod tests {
             detail: None,
             keywords: Vec::new(),
             action: Action::Effects(label, vec![Effect::OpenProject { path }]),
+            alternative: None,
         }
     }
 
@@ -1683,6 +1697,7 @@ mod tests {
             detail: None,
             keywords: keywords.iter().map(|&word| word.to_owned()).collect(),
             action: Action::Run(label.to_owned()),
+            alternative: None,
         }
     }
 

@@ -7,7 +7,7 @@ use libghostty_vt::effect::ClipboardLocation;
 use crate::app::{Confirm, State};
 use anyhow::Context;
 
-use crate::palette::{Action, Page, PageRow};
+use crate::palette::{Action, Page, PageRow, RowAction};
 use crate::session::Session;
 use crate::workspace::{Project, Status, Tab};
 use benches_core::grid::{Grid, GridBuilder, Presentation, new_terminal};
@@ -273,6 +273,7 @@ pub(crate) const SCENES: &[Scene] = &[
             detail: detail.map(str::to_owned),
             keywords: keywords.iter().map(|&word| word.to_owned()).collect(),
             action: Action::Run(label.to_owned()),
+            alternative: None,
         };
         state.palette.page = Some(Page::loaded(vec![
             row("deploy", Some("production · 2m ago"), &[]),
@@ -293,6 +294,13 @@ pub(crate) const SCENES: &[Scene] = &[
                 label: label.clone(),
                 detail: None,
                 keywords: Vec::new(),
+                alternative: Some(RowAction {
+                    hint: "move this project here".to_owned(),
+                    action: Action::Effects(
+                        label.clone(),
+                        vec![Effect::MoveProject { path: path.clone() }],
+                    ),
+                }),
                 action: Action::Effects(label, vec![Effect::OpenProject { path }]),
             }
         };

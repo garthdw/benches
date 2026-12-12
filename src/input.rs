@@ -115,13 +115,18 @@ pub(crate) fn line_editing(event: &KeyEvent, platform: KeyPlatform) -> Option<Ke
         (Key::Right, false, true, false) => "\x1bf",
         _ => return None,
     };
-    Some(KeyInput {
+    Some(raw_text(text.to_owned()))
+}
+
+/// Text sent to the program as it is, whatever keyboard mode it asked for.
+pub(crate) fn raw_text(text: String) -> KeyInput {
+    KeyInput {
         key: Vt::Unidentified,
         mods: VtMods::empty(),
         consumed: VtMods::empty(),
-        text: Some(text.to_owned()),
+        text: Some(text),
         unshifted: '\0',
-    })
+    }
 }
 
 /// `None` for keys with no terminal meaning. The app's own shortcuts are taken before this,

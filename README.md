@@ -17,8 +17,9 @@ Ghostty config for its font and theme.
 - A command centre (`⌘P`) to switch tabs, open a folder found by a jump command such as `zoxide`, create
   a git worktree with [Worktrunk](https://github.com/max-sixty/worktrunk) (`wt <branch>`) or open
   one of the current project's (`wts [filter]`, or `⌘↵` on a jump folder), or run a `!command` in a
-  new tab, completed from your shell history. Worktrunk's rows come from a bundled plugin and appear
-  once `wt` is installed.
+  new tab, completed from your shell history. `⌘↵` on a worktree moves the current project and its
+  focused shell there instead. Worktrunk's rows come from a bundled plugin and appear once `wt` is
+  installed.
 - A git overlay (`⌘G`, `lazygit` by default).
 - Find in scrollback (`⌘F`), jump between prompts (`⌘↑`/`⌘↓`), and select the last command's output.
 - Ghostty's selection: double-click a word or a whole URL, triple-click a line or `⌘`-triple-click
