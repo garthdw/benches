@@ -5,8 +5,8 @@ description: Rune app structure as used by Benches - AppSpec, App hooks, the vie
 
 # Rune app structure
 
-Verified against Rune rev `3541595` (the pin in `Cargo.toml`). If the pin has moved, check anything you rely on.
-Source, when this isn't enough: `~/.cargo/git/checkouts/rune-c9b805e9ed8a3730/3541595/crates/rune`. Use the file map at the end.
+Verified against Rune rev `ea50a8f` (the pin in `Cargo.toml`). If the pin has moved, check anything you rely on.
+Source, when this isn't enough: `~/.cargo/git/checkouts/rune-c9b805e9ed8a3730/ea50a8f/crates/rune`. Use the file map at the end. Many builders are macro-generated, so `rg 'fn on_focus'` can miss one: search `docs/api-index.md` at the checkout's root, which lists every public `El`, `Cx`, `Tx`, `App` and `AppSpec` method with its source line.
 
 ## The loop
 
@@ -30,17 +30,17 @@ After any handler not marked `live_only`, `poll` runs again in the same frame be
 
 ## File map (under `crates/rune/`)
 
-Foundation, text, editing, GPU, image and media code lives in sibling crates (`rune-core`, `rune-text`, `rune-edit`, `rune-gpu`, `rune-image`, `rune-media`); `rune` re-exports what Benches uses.
+Foundation, text, editing, rendering, frame pacing, clipboard, image and media code lives in sibling crates (`rune-core`, `rune-text`, `rune-edit`, `rune-gpu`, `rune-paint`, `rune-render`, `rune-present`, `rune-transfer`, `rune-image`, `rune-media`); `rune` re-exports what Benches uses.
 
 | Topic | Path |
 |---|---|
 | `AppSpec`, CLI wiring | `src/tooling.rs`, `src/tooling/args.rs` |
 | `App` hooks | `src/app/{hooks,options,observability,quit_request,settle,run}.rs`, `src/quit/cleanup.rs` (`QuitCleanup`) (`src/app.rs` keeps `App` itself, `window`, `overlay`); `src/app/config.rs` (`RuntimeConfig`) hands them to every host; `src/window/{placement,geometry,keyboard_dispatch,pointer_dispatch}.rs`, `src/window/placement/visibility.rs` (off-screen saved positions) |
 | `Tx` | `src/el/tx.rs` (wakes, urgent frame, `hold_frame`), `src/el/tx/wake.rs` (`WakeKey`), `src/el/tx/{window,focus,keys,cold,press,scroll}.rs`; `KeyFallback` in `src/input/physical_input.rs`; `tx.copy` in `src/clipboard/tx.rs` |
-| `Live`, `LiveText`, `Waker`, `tok`, `Tracked`/`TrackedToken`, `Derived` | `../rune-core/src/{live,lib,tok,tracked,derived}.rs` |
-| Live wakes | `src/runtime/motion/live_latch.rs`; `latch_live` calls in `src/runtime/frame.rs`, `src/runtime/frame/motion.rs` |
+| `Live`, `LiveText`, `Waker`, `tok`, `Tracked`/`TrackedToken`, `Selector` | `../rune-core/src/{live,lib,tok,tracked,selector}.rs` |
+| Live wakes | `src/runtime/motion/live_latch.rs`, `src/runtime/motion/live_latch/latch.rs`; `latch_live` calls in `src/runtime/frame/{step,motion}.rs` |
 | `TextEdit`, `KeyEvent`, `Ime` | `../rune-edit/src/` |
-| `El` builders and handlers | `src/el.rs`, `src/el/{layout,layout_watch,handlers,drop,focus,scroll,pixel_snap}.rs`; `on_wheel` in `src/input/canvas_input.rs` |
+| `El` builders and handlers | `src/el.rs`, `src/el/{layout,layout_watch,handlers,drop,focus,scroll,pixel_snap}.rs`, `src/el/handlers/{press_drag,into_press}.rs`; `on_wheel` in `src/input/canvas_input.rs` |
 | `Cx` | `src/runtime/cx.rs`; `layout_size` in `src/runtime/layout_read.rs` |
 | `App::layout_seed`, `LayoutSeed` | `src/runtime/layout_seed.rs` |
 | `WindowHandle`, `WindowSpec`, `open_window` | `src/window/handle.rs` (`outer_size`, `set_outer_frame`, `zoom` in `src/window/handle/frame.rs`), `src/window/spec.rs`, `src/window/spec/erased.rs` |

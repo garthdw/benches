@@ -1654,19 +1654,8 @@ impl<S: TerminalSource> Compositor<S> for TerminalCompositor {
         if self.gpu.as_ref().is_none_or(|gpu| gpu.key != key) {
             self.gpu = Some(Gpu::new(frame.device, key));
         }
-        let (device, queue, size, clear) = (
-            frame.device,
-            frame.queue,
-            frame.size,
-            frame.rt.clear_color(),
-        );
-        frame.ui.prepare(
-            device,
-            queue,
-            &mut frame.rt.text.atlas,
-            &frame.rt.instances,
-            size,
-        );
+        frame.prepare_ui();
+        let (device, queue, clear) = (frame.device, frame.queue, frame.rt.clear_color());
         let pointer = frame.rt.pointer();
         let source = &frame.rt.state;
         self.receive_glyphs(device, queue);

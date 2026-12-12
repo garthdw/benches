@@ -7,7 +7,7 @@ use libghostty_vt::effect::ClipboardLocation;
 use rune::{
     App, AppSpec, Chrome, ClipboardContent, ColorScheme, FileDialogOptions, Ime, Key, KeyEvent,
     KeyboardDispatch, Live, MenuItem, Mods, PointerDispatch, PopupItem, PopupMenu, Tx, Waker,
-    WindowOptions, WindowPlacement,
+    WindowPlacement,
 };
 
 use crate::drag::{Arriving, Dragging, Place};
@@ -1116,10 +1116,7 @@ pub(crate) fn window_app(
             configure(&mut state);
             state
         })
-        .window_options(WindowOptions {
-            transparent,
-            ..WindowOptions::default()
-        })
+        .transparent(transparent)
         // The UI is always dark, so native menus shouldn't follow a light system.
         .color_scheme(ColorScheme::Dark)
         // Otherwise macOS moves the window when a tab is dragged.

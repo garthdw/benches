@@ -6,9 +6,9 @@ use libghostty_vt::mouse;
 use rune::color::srgb_decode;
 use rune::tok;
 use rune::{
-    Color, Cursor, Cx, Drag, El, Icon, ImePurpose, Phase, PointerButton, PointerEvent, PopupItem,
-    PopupMenu, PressActivation, Span, SystemMaterial, Tx, WheelEvent, WindowBackdrop, col, effect,
-    el, icon, row, text,
+    Color, Cursor, Cx, Drag, El, Icon, ImePurpose, IntoTextStr, Phase, PointerButton, PointerEvent,
+    PopupItem, PopupMenu, PressActivation, Span, SystemMaterial, Tx, WheelEvent, WindowBackdrop,
+    col, effect, el, icon, row, text,
 };
 
 use crate::app::{
@@ -536,7 +536,7 @@ fn tab_strip(
         .on_press(|state: &mut State| state.sidebar_hidden = !state.sidebar_hidden);
     let new_tab = state.workspace.project().map(|_| {
         pill(theme, "new-tab".to_owned(), "+", false, None)
-            .on_press_tx(|state: &mut State, tx: &mut Tx| run_command(state, Command::NewShell, tx))
+            .on_press(|state: &mut State, tx: &mut Tx| run_command(state, Command::NewShell, tx))
     });
     row()
         .key("tab-strip")
@@ -562,7 +562,7 @@ fn tab_strip(
         .children(drag::drop_highlight(state, cx, Place::Strip))
 }
 
-pub(crate) fn keycap(theme: &tok::Theme, hint: impl Into<String>) -> El {
+pub(crate) fn keycap(theme: &tok::Theme, hint: impl IntoTextStr) -> El {
     el().px(5.0)
         .py(0.5)
         .radius(4.0)
@@ -630,7 +630,7 @@ fn confirm_card(state: &State, theme: &tok::Theme) -> Option<El> {
     let answer = |button: El, hint: String, confirmed: bool| {
         button
             .child(keycap(theme, hint))
-            .on_press_tx(move |state: &mut State, tx: &mut Tx| {
+            .on_press(move |state: &mut State, tx: &mut Tx| {
                 resolve_confirm(state, index, confirmed, tx);
             })
     };
@@ -866,7 +866,7 @@ fn tray_bar(project: &Project, theme: &tok::Theme, accent: Color, opacity: f32) 
             .children(chips)
             .child(
                 pill(theme, "tray-new".to_owned(), "+", false, None)
-                    .on_press_tx(|state: &mut State, tx: &mut Tx| open_palette(state, tx)),
+                    .on_press(|state: &mut State, tx: &mut Tx| open_palette(state, tx)),
             )
     })
 }

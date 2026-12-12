@@ -984,7 +984,7 @@ pub(crate) fn view(state: &State, theme: &tok::Theme, accent: Color) -> Option<E
                 let hint = alternative
                     .filter(|_| is_selected && !state.command_held)
                     .map(|row_action| format!("{command_return} {}", row_action.hint));
-                palette_row(theme, index, is_selected, label, hint).on_press_tx(
+                palette_row(theme, index, is_selected, label, hint).on_press(
                     move |state: &mut State, tx: &mut Tx| {
                         open_page_row(state, index, tx.mods().cmd, tx);
                     },
@@ -1030,7 +1030,7 @@ pub(crate) fn view(state: &State, theme: &tok::Theme, accent: Color) -> Option<E
                     let spans = highlight(theme, accent, &label, label.len(), &positions);
                     let label =
                         row_label(format!("palette-{index}-label"), &label, spans).child(shortcuts);
-                    palette_row(theme, index, is_selected, label, alternative).on_press_tx(
+                    palette_row(theme, index, is_selected, label, alternative).on_press(
                         move |state: &mut State, tx: &mut Tx| {
                             run_palette(state, index, tx.mods().cmd, tx)
                         },
