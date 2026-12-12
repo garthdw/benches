@@ -438,6 +438,11 @@ impl Session {
         self.send(Msg::Copy);
     }
 
+    /// Holds keys back until `paste` brings the text, or for half a second.
+    pub fn expect_paste(&self) {
+        self.send(Msg::ExpectPaste);
+    }
+
     pub fn paste(&self, text: String, allow_unsafe: bool) {
         self.send(Msg::Paste { text, allow_unsafe });
     }
@@ -665,6 +670,14 @@ mod tests {
         session.paste("echo pasted-ok".to_owned(), false);
         type_line(&session, "");
         wait_for_line(&session, "pasted-ok");
+    }
+
+    #[test]
+    fn a_paste_that_never_arrives_lets_keys_through() {
+        let session = spawn_shell();
+        session.expect_paste();
+        type_line(&session, "echo typed-ok");
+        wait_for_line(&session, "typed-ok");
     }
 
     #[test]

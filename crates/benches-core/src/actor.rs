@@ -1,4 +1,5 @@
 use std::cell::RefCell;
+use std::collections::VecDeque;
 use std::io;
 use std::os::fd::{AsRawFd, OwnedFd};
 use std::path::PathBuf;
@@ -29,7 +30,7 @@ use crate::grid::{
 use crate::link::reported_directory;
 use crate::protocol::{Event, Msg, Visibility};
 use crate::search::Searcher;
-use crate::terminal_input::{PointerPhase, TerminalInput, open_link, selection_text};
+use crate::terminal_input::{KeyInput, PointerPhase, TerminalInput, open_link, selection_text};
 use crate::{LogErr, Waker};
 
 /// How long the size must hold before the program sees it, as each SIGWINCH makes inline TUIs reprint.
@@ -37,6 +38,7 @@ const RESIZE_SETTLE: Duration = Duration::from_millis(100);
 /// Later than `RESIZE_SETTLE`, so background tabs' programs reprint after the shown one has.
 const BACKGROUND_RESIZE_SETTLE: Duration = Duration::from_millis(400);
 const HOLD_TIMEOUT: Duration = Duration::from_secs(1);
+const PASTE_WAIT: Duration = Duration::from_millis(500);
 const BLINK: Duration = Duration::from_millis(530);
 /// Ghostty's interval for watching the terminal modes that mark a password prompt.
 const PASSWORD_POLL: Duration = Duration::from_millis(200);
@@ -226,6 +228,7 @@ impl Actor {
         let mut scrollbar_hovered = false;
         let mut mods = key::Mods::empty();
         let mut resize = ResizeDebounce::default();
+        let mut pastes = PasteQueue::default();
         let mut dirty = true;
         // libghostty keeps no timer for animated images; this clock and the due time drive it.
         let animation_epoch = Instant::now();
@@ -244,6 +247,7 @@ impl Actor {
             let wait = [
                 input.next_autoscroll,
                 resize.due,
+                pastes.due,
                 fade.next_change(now),
                 animation_due.filter(|_| visibility == Visibility::Shown),
                 titles.due(visibility).filter(|_| title_changed),
@@ -255,6 +259,7 @@ impl Actor {
             .flatten()
             .fold(publisher_deadline, Instant::min)
             .saturating_duration_since(now);
+            let mut keys = Vec::new();
             select! {
                 recv(self.output) -> bytes => match bytes {
                     Ok(bytes) => {
@@ -320,16 +325,7 @@ impl Actor {
                     }
                 },
                 recv(self.commands) -> command => match command {
-                    Ok(Msg::Key(key)) => {
-                        if let Some(encoded) = input.key(&mut terminal, key).log_err("encode key")
-                            && !encoded.is_empty()
-                        {
-                            self.input.send(encoded).log_err("queue key input");
-                            publisher.borrow_mut().restart_blink(Instant::now());
-                            // Publishing before the echo would make the echo wait for the next frame.
-                            echo_due = Some(Instant::now() + ECHO_WAIT);
-                        }
-                    }
+                    Ok(Msg::Key(key)) => keys.extend(pastes.hold(key)),
                     Ok(Msg::Pointer(pointer)) => {
                         let selected = input.selecting && pointer.phase == PointerPhase::Release;
                         if let Some(Some(url)) =
@@ -352,6 +348,7 @@ impl Actor {
                             self.emit(Event::ContextMenu { selected });
                         }
                         if TerminalInput::keeps_press(&terminal, pointer, mouse::Button::Middle).log_err("handle middle click") == Some(true) {
+                            pastes.expect(Instant::now());
                             self.emit(Event::PastePrimary);
                         }
                         mods = pointer.mods;
@@ -413,17 +410,21 @@ impl Actor {
                             self.input.send(report).log_err("queue focus report");
                         }
                     }
+                    Ok(Msg::ExpectPaste) => pastes.expect(Instant::now()),
                     Ok(Msg::Paste { text, allow_unsafe }) => {
-                        match SessionEffects::paste(&mut terminal, &text, allow_unsafe).log_err("paste") {
-                            Some(true) => {
-                                publisher.borrow_mut().restart_blink(Instant::now());
-                                dirty = true;
+                        if !text.is_empty() {
+                            match SessionEffects::paste(&mut terminal, &text, allow_unsafe).log_err("paste") {
+                                Some(true) => {
+                                    publisher.borrow_mut().restart_blink(Instant::now());
+                                    dirty = true;
+                                }
+                                Some(false) => {
+                                    self.emit(Event::PasteRejected(text));
+                                }
+                                None => {}
                             }
-                            Some(false) => {
-                                self.emit(Event::PasteRejected(text));
-                            }
-                            None => {}
                         }
+                        keys = pastes.arrived(Instant::now());
                     }
                     Ok(Msg::Search(query)) => {
                         searcher.set(&mut terminal, &query).log_err("search");
@@ -474,6 +475,17 @@ impl Actor {
                     Err(_) => return Ok(()),
                 },
                 default(wait) => {}
+            }
+            keys.extend(pastes.take_overdue(Instant::now()));
+            for key in keys {
+                if let Some(encoded) = input.key(&mut terminal, key).log_err("encode key")
+                    && !encoded.is_empty()
+                {
+                    self.input.send(encoded).log_err("queue key input");
+                    publisher.borrow_mut().restart_blink(Instant::now());
+                    // Publishing before the echo would make the echo wait for the next frame.
+                    echo_due = Some(Instant::now() + ECHO_WAIT);
+                }
             }
             if echo_due.is_some_and(|due| Instant::now() >= due) {
                 echo_due = None;
@@ -575,6 +587,49 @@ impl Actor {
                 echo_due = None;
             }
         }
+    }
+}
+
+/// Holds the keys typed while the UI reads the clipboard for a paste, so they reach the program
+/// after its text.
+#[derive(Default)]
+struct PasteQueue {
+    /// The keys typed after each paste still being read, oldest paste first.
+    waiting: VecDeque<Vec<KeyInput>>,
+    /// When to stop waiting, as another app can be slow to hand over its clipboard.
+    due: Option<Instant>,
+}
+
+impl PasteQueue {
+    fn expect(&mut self, now: Instant) {
+        self.waiting.push_back(Vec::new());
+        self.due.get_or_insert(now + PASTE_WAIT);
+    }
+
+    /// Keeps the key if a paste is on its way, else hands it back to send.
+    fn hold(&mut self, key: KeyInput) -> Option<KeyInput> {
+        match self.waiting.back_mut() {
+            Some(keys) => {
+                keys.push(key);
+                None
+            }
+            None => Some(key),
+        }
+    }
+
+    /// The keys typed between the oldest paste, which has arrived, and the next one.
+    fn arrived(&mut self, now: Instant) -> Vec<KeyInput> {
+        let keys = self.waiting.pop_front().unwrap_or_default();
+        self.due = (!self.waiting.is_empty()).then(|| now + PASTE_WAIT);
+        keys
+    }
+
+    /// Every held key, once the oldest paste has taken too long.
+    fn take_overdue(&mut self, now: Instant) -> Vec<KeyInput> {
+        if self.due.take_if(|due| now >= *due).is_none() {
+            return Vec::new();
+        }
+        self.waiting.drain(..).flatten().collect()
     }
 }
 

@@ -803,10 +803,8 @@ pub(crate) fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
                 Event::PastePrimary => {
                     let session = tab.session.id();
                     tx.read_primary_selection(move |state: &mut State, text, _| {
-                        if let Some(text) = text
-                            && let Some(session) = state.workspace.session_by_id(session)
-                        {
-                            session.paste(text, false);
+                        if let Some(session) = state.workspace.session_by_id(session) {
+                            session.paste(text.unwrap_or_default(), false);
                         }
                     });
                 }
@@ -958,12 +956,12 @@ pub(crate) fn modifiers_changed(state: &mut State, mods: Mods) -> bool {
 }
 
 /// Pastes the clipboard's text into the session once the clipboard answers.
-fn paste_clipboard(tx: &mut Tx, session: u64) {
+fn paste_clipboard(tx: &mut Tx, session: &Session) {
+    session.expect_paste();
+    let session = session.id();
     tx.read_clipboard(
         move |state: &mut State, content: &ClipboardContent, _: &mut Tx| {
-            if let Some(session) = state.workspace.session_by_id(session)
-                && !content.text().is_empty()
-            {
+            if let Some(session) = state.workspace.session_by_id(session) {
                 session.paste(content.text().to_owned(), false);
             }
         },
@@ -983,7 +981,7 @@ fn open_terminal_menu(tx: &mut Tx, session: u64, at: (f32, f32), selected: bool)
         };
         match picked {
             Some("copy") => found.copy(),
-            Some("paste") => paste_clipboard(tx, session),
+            Some("paste") => paste_clipboard(tx, found),
             Some("select-all") => found.select_all(),
             _ => {}
         }
@@ -1019,7 +1017,7 @@ pub(crate) fn on_key(state: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     }
     if pressed(PASTE.here(), event, tx) {
         if let Some(session) = state.session() {
-            paste_clipboard(tx, session.id());
+            paste_clipboard(tx, session);
         }
         return true;
     }
@@ -1652,32 +1650,66 @@ mod tests {
         );
     }
 
-    #[test]
-    fn a_middle_click_pastes_the_primary_selection() {
-        let mut state = State::default();
-        state
-            .workspace
-            .add_project(Project::new("/tmp".into(), vec![]));
-        open_tab(&mut state, "shell", Some("cat"), None);
-        let mut runtime = runtime_with(state);
-        let clipboard = rune::clipboard::memory();
-        clipboard.set_primary_text("picked");
-        runtime.use_clipboard(&clipboard);
-        let (x, y) = runtime.find("terminal").unwrap();
-        runtime.button_down(x, y, PointerButton::Middle);
-        runtime.button_up(x, y, PointerButton::Middle);
+    /// A tab running `cat`, so the tty echoes what reaches it, with a clipboard to paste from.
+    fn echoing() -> (Runtime<State>, rune::clipboard::MemoryClipboard) {
+        let (mut runtime, clipboard) = printed("sh -c 'echo ready; exec cat'", "ready");
+        runtime.state.workspace.set_window_focused(true);
+        (runtime, clipboard)
+    }
+
+    fn type_text(runtime: &mut Runtime<State>, text: &str) {
+        // Delivers the input queued before it, which `update` would otherwise overtake.
+        runtime.frame(1.0 / 60.0);
+        runtime.update(|state, tx| {
+            on_ime(state, &Ime::Commit(text.to_owned()), tx);
+        });
+    }
+
+    fn wait_for_echo(runtime: &mut Runtime<State>, want: &str) {
+        let screen = std::cell::RefCell::new(Vec::new());
         wait_until(
             Duration::from_secs(5),
-            || "the selection never reached the program".to_owned(),
+            || format!("{want:?} was never echoed: {:#?}", screen.borrow()),
             || {
                 runtime.frame(1.0 / 60.0);
-                let lines = runtime.state.session()?.grid().lines();
-                lines
+                *screen.borrow_mut() = runtime.state.session()?.grid().lines();
+                screen
+                    .borrow()
                     .iter()
-                    .any(|line| line.trim_end() == "picked")
+                    .any(|line| line.trim_end() == want)
                     .then_some(())
             },
         );
+    }
+
+    #[test]
+    fn a_middle_click_pastes_the_primary_selection_before_keys_typed_after_it() {
+        let (mut runtime, clipboard) = echoing();
+        clipboard.set_primary_text("picked");
+        let (x, y) = runtime.find("terminal").unwrap();
+        runtime.button_down(x, y, PointerButton::Middle);
+        runtime.button_up(x, y, PointerButton::Middle);
+        type_text(&mut runtime, "x");
+        wait_for_echo(&mut runtime, "pickedx");
+    }
+
+    #[test]
+    fn keys_typed_after_a_paste_follow_its_text() {
+        let (mut runtime, clipboard) = echoing();
+        clipboard.set_text("first");
+        runtime.key(chord_event(PASTE.here()));
+        type_text(&mut runtime, "x");
+        runtime.key(chord_event(PASTE.here()));
+        type_text(&mut runtime, "y");
+        wait_for_echo(&mut runtime, "firstxfirsty");
+    }
+
+    #[test]
+    fn pasting_an_empty_clipboard_lets_keys_through() {
+        let (mut runtime, _clipboard) = echoing();
+        runtime.key(chord_event(PASTE.here()));
+        type_text(&mut runtime, "x");
+        wait_for_echo(&mut runtime, "x");
     }
 
     /// A tab whose program asks for SGR mouse reports, which the tty echoes as `^[[<b;col;rowM`.
