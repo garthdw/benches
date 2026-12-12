@@ -136,6 +136,16 @@ impl Project {
         )
     }
 
+    /// Puts its tabs under `root`, so that they join the project there. Each still starts again
+    /// in the folder it had.
+    pub fn move_to(&mut self, root: PathBuf) {
+        let old = std::mem::replace(&mut self.root, root);
+        for tab in self.tabs_mut() {
+            tab.cwd.get_or_insert_with(|| old.clone());
+        }
+        self.name = Self::name_of(&self.root);
+    }
+
     pub fn tabs(&self) -> impl Iterator<Item = &Tab> {
         self.tabs.iter().chain(&self.tray).chain(&self.overlay)
     }
@@ -172,7 +182,7 @@ impl Project {
         self.split_of(self.active_tab()?.session.id())
     }
 
-    fn position(&self, session: u64) -> Option<usize> {
+    pub fn position(&self, session: u64) -> Option<usize> {
         self.tabs.iter().position(|tab| tab.session.id() == session)
     }
 

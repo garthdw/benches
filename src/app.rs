@@ -7,9 +7,10 @@ use libghostty_vt::effect::ClipboardLocation;
 use rune::{
     App, AppSpec, Chrome, ClipboardContent, ColorScheme, FileDialogOptions, Ime, Key, KeyEvent,
     KeyboardDispatch, Live, MenuItem, Mods, PointerDispatch, PopupItem, PopupMenu, Tx, Waker,
-    WindowOptions,
+    WindowOptions, WindowPlacement,
 };
 
+use crate::drag::{Arriving, Dragging, Place};
 use crate::find::{Find, open_find, poll_find};
 use crate::input::caret_rect;
 use crate::keymap::{COPY, Command, PASTE, pressed, shortcut};
@@ -18,7 +19,6 @@ use crate::palette::{
 };
 use crate::plugins::poll_plugins;
 use crate::render::TerminalSource;
-use crate::reorder::Dragged;
 use crate::secure_input::SecureInput;
 use crate::session::{Attention, Retarget, Session};
 use crate::split::{DIVIDER, Layout};
@@ -87,7 +87,12 @@ pub(crate) struct State {
     /// Waiting confirmations, answered newest first; dismissed when keys move elsewhere.
     pub(crate) confirms: Vec<Confirm>,
     pub(crate) hovered_project: Option<usize>,
-    pub(crate) dragged: Option<Dragged>,
+    pub(crate) dragging: Option<Dragging>,
+    /// Where an item dragged over this window, from here or another window, would go.
+    pub(crate) drop_place: Option<Place>,
+    pub(crate) arriving: Option<Arriving>,
+    /// Where the window is on the desktop, which Wayland and tests don't say.
+    pub(crate) placement: Option<WindowPlacement>,
     pub(crate) preedit: String,
     /// Where the caret is, kept out of the view so that a moving cursor doesn't rebuild it.
     pub(crate) caret: Live<[f32; 2]>,
@@ -132,7 +137,10 @@ impl Default for State {
             titled: Default::default(),
             confirms: Default::default(),
             hovered_project: Default::default(),
-            dragged: Default::default(),
+            dragging: Default::default(),
+            drop_place: Default::default(),
+            arriving: Default::default(),
+            placement: Default::default(),
             preedit: Default::default(),
             caret: Live::new([0.0; 2]),
             caret_size: Default::default(),
@@ -172,6 +180,14 @@ impl State {
     /// Any window but the main one, which closes once its projects are gone.
     pub(crate) fn is_torn_off(&self) -> bool {
         self.window != MAIN_WINDOW
+    }
+
+    /// A point of this window in desktop pixels, where known.
+    pub(crate) fn desktop_point(&self, [x, y]: [f32; 2]) -> Option<(i32, i32)> {
+        let placement = self.placement?;
+        let (left, top) = placement.content_position;
+        let pixels = |points: f32| (f64::from(points) * placement.scale).round() as i32;
+        Some((left + pixels(x), top + pixels(y)))
     }
 
     pub(crate) fn font_size(&self) -> f64 {
@@ -693,9 +709,8 @@ pub(crate) fn run_command(state: &mut State, command: Command, tx: &mut Tx) {
         }
         Command::ChangeFolder => pick_folder(tx, None, true),
         Command::MoveTabToNewWindow => {
-            let tab = state.workspace.project().map(|project| project.active_tab);
-            if let Some(index) = tab {
-                move_tab_to_new_window(state, index, None);
+            if let Some(session) = state.workspace.active_session().map(Session::id) {
+                move_tab_to_new_window(state, session, None);
             }
         }
         Command::MoveToNewWindow => move_to_new_window(state, state.workspace.active, None),
@@ -1122,6 +1137,10 @@ pub(crate) fn window_app(
             }
         })
         .menu_item(reload_menu_item())
+        .on_placement(|state, placement, _| {
+            state.placement = Some(placement);
+            false
+        })
         .on_quit_request_with_reason(on_quit_request)
         .on_quit(on_quit)
         .on_close_request(on_close_request)
@@ -2011,7 +2030,7 @@ mod tests {
         runtime.pointer_up(x, y);
         runtime.frame(3.0 / 60.0);
         assert_eq!(runtime.cursor(), Cursor::Default);
-        assert!(runtime.state.dragged.is_none());
+        assert!(runtime.state.dragging.is_none());
     }
 
     #[test]
@@ -3138,7 +3157,7 @@ mod tests {
         runtime.pointer_up(900.0, y);
         runtime.frame(2.0 / 60.0);
         assert_eq!(order(&runtime), before);
-        assert!(runtime.state.dragged.is_none());
+        assert!(runtime.state.dragging.is_none());
 
         drag_item(&mut runtime, "tab-0", (900.0, y));
         let mut after = before;
@@ -3265,12 +3284,147 @@ mod tests {
         assert_eq!(project.active_tab().unwrap().session.id(), before[1]);
     }
 
+    /// Drags `key` out of `from` and lets go at `to` in `into`, as Rune routes the pointer to
+    /// the window under it.
+    fn drag_between(
+        from: &mut Runtime<State>,
+        key: &str,
+        into: &mut Runtime<State>,
+        to: (f32, f32),
+    ) {
+        carry_into(from, key, into, to);
+        into.pointer_up(to.0, to.1);
+        into.frame(3.0 / 60.0);
+        from.frame(3.0 / 60.0);
+        into.frame(4.0 / 60.0);
+    }
+
+    fn carry_into(from: &mut Runtime<State>, key: &str, into: &mut Runtime<State>, to: (f32, f32)) {
+        let (x, y) = from.find(key).unwrap();
+        from.pointer_down(x, y);
+        from.pointer_move(x + 20.0, y + 10.0);
+        from.frame(1.0 / 60.0);
+        from.pointer_leave();
+        from.frame(2.0 / 60.0);
+        into.pointer_move(to.0, to.1);
+        into.frame(2.0 / 60.0);
+    }
+
+    /// The scene's window and another showing `/usr`, with one tab.
+    fn two_windows() -> (Runtime<State>, Runtime<State>) {
+        let main = workspace_runtime();
+        let fleet = &main.state.fleet;
+        let tabs = vec![fixture_tab("shell", b"$ ")];
+        let window = fleet.reserve_window();
+        fleet.send(window, Project::new("/usr".into(), tabs));
+        let mut second = second_window(fleet, window);
+        settle(&mut second);
+        (main, second)
+    }
+
+    const STRIP: (f32, f32) = (SIDEBAR_WIDTH + 500.0, 18.0);
+
+    #[test]
+    fn a_tab_dropped_on_another_windows_strip_joins_the_project_shown_there() {
+        let (mut main, mut second) = two_windows();
+        let (before, there) = (sessions(&main), sessions(&second));
+        let root = main.state.active_root();
+        drag_between(&mut main, "tab-1", &mut second, STRIP);
+        assert_eq!(sessions(&main), [before[0], before[2]]);
+        assert_eq!(sessions(&second), [there[0], before[1]]);
+        assert_eq!(second.state.workspace.projects.len(), 1);
+        assert_eq!(second.state.session().map(Session::id), Some(before[1]));
+        let moved = second.state.workspace.active_tab().unwrap();
+        assert_eq!(moved.cwd, root, "it restarts where it was");
+        assert!(main.state.dragging.is_none());
+        assert!(second.state.drop_place.is_none());
+    }
+
+    #[test]
+    fn a_tab_dropped_on_another_windows_terminal_splits_it() {
+        let (mut main, mut second) = two_windows();
+        let (moved, there) = (sessions(&main)[1], sessions(&second)[0]);
+        carry_into(&mut main, "tab-1", &mut second, (930.0, 320.0));
+        assert!(second.find("drop-highlight").is_some());
+        assert!(second.find("dragged").is_some());
+        second.pointer_up(930.0, 320.0);
+        second.frame(3.0 / 60.0);
+        main.frame(3.0 / 60.0);
+        second.frame(4.0 / 60.0);
+        let split = second.state.shown_split().unwrap();
+        assert_eq!(split.panes(), [there, moved]);
+        assert_eq!(shown(&second), [there, moved]);
+        assert!(second.find("dragged").is_none());
+    }
+
+    #[test]
+    fn a_tab_dropped_on_another_windows_sidebar_keeps_its_own_folder() {
+        let (mut main, mut second) = two_windows();
+        let (moved, root) = (sessions(&main)[1], main.state.active_root());
+        drag_between(&mut main, "tab-1", &mut second, (60.0, 400.0));
+        assert_eq!(second.state.workspace.projects.len(), 2);
+        assert_eq!(second.state.active_root(), root);
+        assert_eq!(second.state.session().map(Session::id), Some(moved));
+    }
+
+    #[test]
+    fn a_project_dropped_on_another_window_moves_there() {
+        let (mut main, mut second) = two_windows();
+        let root = main.state.workspace.projects[1].root.clone();
+        drag_between(&mut main, "project-1", &mut second, (600.0, 300.0));
+        assert_eq!(main.state.workspace.projects.len(), 1);
+        assert_eq!(second.state.workspace.projects.len(), 2);
+        assert_eq!(second.state.active_root(), Some(root));
+    }
+
+    #[test]
+    fn a_windows_last_tab_dropped_on_another_closes_it() {
+        let (mut main, mut second) = two_windows();
+        let (moved, there) = (sessions(&second)[0], sessions(&main)[0]);
+        drag_between(&mut second, "tab-0", &mut main, (930.0, 320.0));
+        assert_eq!(main.state.shown_split().unwrap().panes(), [there, moved]);
+        assert!(second.state.workspace.projects.is_empty());
+        second.frame(5.0 / 60.0);
+        assert_eq!(second.shell_request, Some(rune::Shell::Close));
+    }
+
+    #[test]
+    fn escape_over_another_window_leaves_the_tab_where_it_was() {
+        let (mut main, mut second) = two_windows();
+        let before = sessions(&main);
+        carry_into(&mut main, "tab-1", &mut second, (930.0, 320.0));
+        press(&mut second, Key::Escape, Mods::default());
+        second.pointer_up(930.0, 320.0);
+        second.frame(3.0 / 60.0);
+        main.frame(3.0 / 60.0);
+        assert_eq!(sessions(&main), before);
+        assert_eq!(sessions(&second).len(), 1);
+        assert!(main.state.dragging.is_none());
+        assert!(second.find("drop-highlight").is_none());
+    }
+
+    #[test]
+    fn a_tab_let_go_just_past_the_windows_edge_stays() {
+        let mut runtime = workspace_runtime();
+        runtime.set_window_pixels(Some((100, 100)));
+        runtime.state.placement = Some(WindowPlacement {
+            content_position: (100, 100),
+            content_size: (1920, 1280),
+            scale: 2.0,
+            ..WindowPlacement::default()
+        });
+        drag_item(&mut runtime, "tab-1", (500.0, -10.0));
+        assert_eq!(sessions(&runtime).len(), 3);
+        drag_item(&mut runtime, "tab-1", (500.0, -30.0));
+        assert_eq!(sessions(&runtime).len(), 2);
+    }
+
     #[test]
     fn a_torn_off_tab_comes_back_to_its_project() {
         let mut main = workspace_state();
         let project = &main.workspace.projects[0];
         let (tabs, moved) = (project.tabs.len(), project.tabs[0].session.id());
-        move_tab_to_new_window(&mut main, 0, None);
+        move_tab_to_new_window(&mut main, moved, None);
         main.workspace.select_project(1);
         let mut second = second_window(&main.fleet, 1);
         assert_eq!(second.state.session().map(Session::id), Some(moved));

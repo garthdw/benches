@@ -1,4 +1,5 @@
 mod app;
+mod drag;
 mod find;
 mod input;
 mod jump;

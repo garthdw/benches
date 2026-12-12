@@ -27,7 +27,7 @@ Ghostty config for its font and theme.
   Right-click selects the word or link under the pointer and offers Copy, Paste and Select All.
 - A notification when a long command finishes in a tab you aren't looking at.
 - On macOS, secure keyboard entry turns on by itself while a program reads a password.
-- Drag tabs and projects to reorder them, or out into a window of their own and merge them back.
+- Drag tabs and projects to reorder them, out into a window of their own, or into another window.
 - Split view: drop a tab on an edge of a terminal to show both, and drag the divider to resize them.
 - Kitty graphics, OSC 52 clipboard, hyperlinks, and Nerd Font icons sized like Ghostty sizes them.
 

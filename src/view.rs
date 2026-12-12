@@ -15,17 +15,16 @@ use crate::app::{
     Confirm, State, answer_full_disk_access, open_project, request_close_project, resolve_confirm,
     run_command, tray_action,
 };
+use crate::drag::{self, DropAreas, Item, Place, draggable};
 use crate::find;
 use crate::input::{self, focus_on_press, pointer_phase, send_pointer};
 use crate::keymap::{Command, chord_hint};
 use crate::palette::{self, open_palette};
 use crate::render;
-use crate::reorder::{List, Span as ItemSpan};
+use crate::reorder::List;
 use crate::session::{Attention, Session};
-use crate::split::{Axis, DIVIDER, Edge, Layout};
-use crate::windows::{
-    move_tab_to_new_window, move_to_main_window, move_to_new_window, tab_torn_off, torn_off,
-};
+use crate::split::{Axis, DIVIDER, Layout};
+use crate::windows::{move_tab_to_new_window, move_to_main_window, move_to_new_window};
 use crate::workspace::{Project, Slot, Status, Tab, Workspace};
 use benches_core::protocol::{Progress, ProgressKind};
 use benches_core::terminal_input::{Hover, PointerPhase, WheelInput};
@@ -343,9 +342,14 @@ fn sidebar_metrics(state: &State) -> (bool, f32, f32) {
     }
 }
 
-fn sidebar(state: &State, cx: &Cx<State>, theme: &tok::Theme, accent: Color) -> El {
+fn sidebar(
+    state: &State,
+    cx: &Cx<State>,
+    theme: &tok::Theme,
+    accent: Color,
+    areas: &DropAreas,
+) -> El {
     let (rail, sidebar_width, sidebar_padding) = sidebar_metrics(state);
-    let spans = List::Projects.spans(cx, state.workspace.projects.len());
     let projects = state
         .workspace
         .projects
@@ -394,9 +398,10 @@ fn sidebar(state: &State, cx: &Cx<State>, theme: &tok::Theme, accent: Color) -> 
                         .on_press(move |state: &mut State| request_close_project(state, index))
                 }))
             };
-            let spans = spans.clone();
-            List::Projects
-                .place(project_tab, state, theme, index, &spans)
+            let project_tab =
+                List::Projects.place(project_tab, state, theme, index, &areas.projects);
+            let item = Item::Project(project.root.clone());
+            draggable(project_tab, item, &project.name)
                 .on_hover_change(move |state: &mut State, hovered, _: &mut Tx| {
                     if hovered {
                         state.hovered_project = Some(index);
@@ -405,14 +410,6 @@ fn sidebar(state: &State, cx: &Cx<State>, theme: &tok::Theme, accent: Color) -> 
                     }
                 })
                 .on_press(move |state: &mut State| state.workspace.select_project(index))
-                .on_drag(move |state: &mut State, drag: &mut Drag, tx: &mut Tx| {
-                    let torn_off = torn_off(drag.window_point(), sidebar_width);
-                    let travel = if torn_off { 0.0 } else { drag.dy };
-                    List::Projects.drag(state, index, travel, &spans, drag, tx);
-                    if drag.phase == Phase::Up && !drag.cancelled() && torn_off {
-                        move_to_new_window(state, index, drag.screen_point());
-                    }
-                })
                 .on_secondary_press(move |state: &mut State, _, tx: &mut Tx| {
                     let to_main = state
                         .is_torn_off()
@@ -457,78 +454,7 @@ fn sidebar(state: &State, cx: &Cx<State>, theme: &tok::Theme, accent: Color) -> 
                 .window_drag(),
         )
         .children(projects)
-}
-
-/// Where a dragged tab can be dropped besides its strip.
-struct DropAreas {
-    window: [f32; 4],
-    /// Each terminal shown, by session.
-    panes: Vec<(u64, [f32; 4])>,
-}
-
-impl DropAreas {
-    fn new(state: &State, cx: &Cx<State>) -> Self {
-        let pane = |session: u64, key: &str| Some((session, cx.layout(key)?));
-        let panes = match state.shown_split() {
-            Some(split) => (split.panes().into_iter())
-                .filter_map(|session| pane(session, &pane_key(session)))
-                .collect(),
-            None => (state.workspace.active_session().into_iter())
-                .filter_map(|session| pane(session.id(), "terminal"))
-                .collect(),
-        };
-        Self {
-            window: cx.layout("window").unwrap_or_default(),
-            panes,
-        }
-    }
-
-    /// The pane at `point` that the tab running `dragged` would split, and its nearest edge.
-    fn split(&self, state: &State, dragged: u64, point: [f32; 2]) -> Option<(u64, Edge)> {
-        let mut panes = self.panes.iter();
-        let (pane, edge) =
-            panes.find_map(|(pane, rect)| Some((*pane, Edge::nearest(point, *rect)?)))?;
-        let project = state.workspace.project()?;
-        project.split_partner(dragged, pane).map(|_| (pane, edge))
-    }
-}
-
-/// Follows tab `index`, dragged along its strip to reorder it, over a terminal to split it, or
-/// out of the window for a window of its own.
-fn drag_tab(
-    state: &mut State,
-    index: usize,
-    spans: &[ItemSpan],
-    areas: &DropAreas,
-    drag: &Drag,
-    tx: &mut Tx,
-) {
-    let project = state.workspace.project();
-    let Some(dragged) = project.and_then(|project| Some(project.tabs.get(index)?.session.id()))
-    else {
-        return;
-    };
-    let point = drag.window_point();
-    let split = areas.split(state, dragged, point);
-    let torn_off = tab_torn_off(point, areas.window);
-    let in_strip = split.is_none() && !torn_off;
-    let travel = if in_strip { drag.dx } else { 0.0 };
-    List::Tabs.drag(state, index, travel, spans, drag, tx);
-    if let Some(dragged) = &mut state.dragged {
-        dragged.split = split;
-    }
-    if drag.phase != Phase::Up || drag.cancelled() {
-        return;
-    }
-    if torn_off {
-        move_tab_to_new_window(state, index, drag.screen_point());
-    } else if let Some((pane, edge)) = split
-        && let Some(project) = state.workspace.project()
-        && let Some(partner) = project.split_partner(dragged, pane)
-    {
-        state.workspace.split_tab(dragged, partner, edge);
-        tx.instant();
-    }
+        .children(drag::drop_highlight(state, cx, Place::Sidebar))
 }
 
 fn tab_menu(state: &State, index: usize) -> Option<PopupMenu> {
@@ -541,25 +467,29 @@ fn tab_menu(state: &State, index: usize) -> Option<PopupMenu> {
     (!items.is_empty()).then(|| PopupMenu::new().items(items))
 }
 
-fn tab_strip(state: &State, cx: &Cx<State>, theme: &tok::Theme, accent: Color) -> El {
+fn tab_strip(
+    state: &State,
+    cx: &Cx<State>,
+    theme: &tok::Theme,
+    accent: Color,
+    areas: &DropAreas,
+) -> El {
     let (_, sidebar_width, _) = sidebar_metrics(state);
-    let areas = Rc::new(DropAreas::new(state, cx));
     let tabs = state.workspace.project().map_or_else(Vec::new, |project| {
-        let spans = List::Tabs.spans(cx, project.tabs.len());
         let split = project.shown_split();
         project
             .tabs
             .iter()
             .enumerate()
             .map(|(index, tab)| {
-                let (spans, areas) = (spans.clone(), areas.clone());
                 let session = tab.session.id();
                 let active = index == project.active_tab;
                 let key = List::Tabs.key(index);
+                let label = tab.label();
                 let pill = pill(
                     theme,
                     key.clone(),
-                    tab.label(),
+                    label,
                     active,
                     attention_dot(accent, tab.session.attention()),
                 )
@@ -570,12 +500,9 @@ fn tab_strip(state: &State, cx: &Cx<State>, theme: &tok::Theme, accent: Color) -
                 } else {
                     pill
                 };
-                List::Tabs
-                    .place(tab, state, theme, index, &spans)
+                let tab = List::Tabs.place(tab, state, theme, index, &areas.tabs);
+                draggable(tab, Item::Tab(session), label)
                     .on_press(move |state: &mut State| state.workspace.select_tab(index))
-                    .on_drag(move |state: &mut State, drag: &mut Drag, tx: &mut Tx| {
-                        drag_tab(state, index, &spans, &areas, drag, tx);
-                    })
                     .on_secondary_press(move |state: &mut State, _, tx: &mut Tx| {
                         let Some(menu) = tab_menu(state, index) else {
                             return;
@@ -588,7 +515,7 @@ fn tab_strip(state: &State, cx: &Cx<State>, theme: &tok::Theme, accent: Color) -
                             state.workspace.select_project(project);
                             match picked {
                                 Some("unsplit") => state.workspace.unsplit_tab(index),
-                                Some("move") => move_tab_to_new_window(state, index, None),
+                                Some("move") => move_tab_to_new_window(state, session, None),
                                 _ => {}
                             }
                         });
@@ -629,6 +556,7 @@ fn tab_strip(state: &State, cx: &Cx<State>, theme: &tok::Theme, accent: Color) -
                     .color(theme.text_secondary),
             )
         }))
+        .children(drag::drop_highlight(state, cx, Place::Strip))
 }
 
 pub(crate) fn keycap(theme: &tok::Theme, hint: impl Into<String>) -> El {
@@ -1039,7 +967,7 @@ fn overlay_layer(state: &State, theme: &tok::Theme, overlays: Vec<El>) -> El {
         )
 }
 
-fn pane_key(session: u64) -> String {
+pub(crate) fn pane_key(session: u64) -> String {
     format!("pane-{session}")
 }
 
@@ -1129,14 +1057,16 @@ impl SplitView<'_> {
         terminal_surface(mark, &key, self.state, Pane::Split(session))
             .w_full()
             .h_full()
-            .children(drop_highlight(self.state, self.cx, session, &key))
+            .children(split_highlight(self.state, self.cx, session, &key))
             .children(overlays)
     }
 }
 
 /// Covers the half of the terminal keyed `key` that the dragged tab would take.
-fn drop_highlight(state: &State, cx: &Cx<State>, session: u64, key: &str) -> Option<El> {
-    let (pane, edge) = state.dragged.as_ref()?.split?;
+fn split_highlight(state: &State, cx: &Cx<State>, session: u64, key: &str) -> Option<El> {
+    let Some(Place::Split(pane, edge)) = state.drop_place else {
+        return None;
+    };
     if pane != session {
         return None;
     }
@@ -1177,7 +1107,7 @@ fn terminal_area(
         None => {
             let session = state.workspace.active_session().map_or(0, Session::id);
             terminal_surface(TERMINAL_MARK, key, state, Pane::Tab)
-                .children(drop_highlight(state, cx, session, key))
+                .children(split_highlight(state, cx, session, key))
                 .children(focused)
         }
     };
@@ -1187,6 +1117,7 @@ fn terminal_area(
 pub(crate) fn view(state: &State, cx: &mut Cx<State>) -> El {
     let theme = chrome_theme(state.config.theme.background);
     let accent = cx.accent();
+    let areas = Rc::new(DropAreas::new(state, cx, sidebar_metrics(state).1));
     let mut overlays = Vec::new();
     if state.workspace.projects.is_empty() {
         overlays.push(
@@ -1257,7 +1188,7 @@ pub(crate) fn view(state: &State, cx: &mut Cx<State>) -> El {
         .h_full()
         .grow(1.0)
         .min_w(0.0)
-        .child(tab_strip(state, cx, &theme, accent))
+        .child(tab_strip(state, cx, &theme, accent, &areas))
         .child(terminal_area(state, cx, &theme, tab_overlays, overlays))
         .children(tray_bar)
         .children(drawer)
@@ -1281,20 +1212,22 @@ pub(crate) fn view(state: &State, cx: &mut Cx<State>) -> El {
     } else {
         root
     };
-    root.child(
-        el().key("repaint")
-            .absolute(0.0, 0.0)
-            .size(0.0, 0.0)
-            .live_opacity(&state.repaint.live),
-    )
-    .on_drop_files(|state: &mut State, paths: &[PathBuf], _: &mut Tx| {
-        for path in paths.iter().filter(|path| path.is_dir()) {
-            open_project(state, path.clone());
-        }
-    })
-    .child(sidebar(state, cx, &theme, accent))
-    .child(terminal)
-    .children(palette)
+    let root = root
+        .child(
+            el().key("repaint")
+                .absolute(0.0, 0.0)
+                .size(0.0, 0.0)
+                .live_opacity(&state.repaint.live),
+        )
+        .on_drop_files(|state: &mut State, paths: &[PathBuf], _: &mut Tx| {
+            for path in paths.iter().filter(|path| path.is_dir()) {
+                open_project(state, path.clone());
+            }
+        })
+        .child(sidebar(state, cx, &theme, accent, &areas))
+        .child(terminal)
+        .children(palette);
+    drag::drop_target(root, state, cx, &theme, areas)
 }
 
 pub(crate) fn window_title(workspace: &Workspace) -> String {
