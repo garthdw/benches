@@ -7,7 +7,8 @@ use std::process::{Command, Output, Stdio};
 
 use anyhow::{Context, Result, anyhow, bail};
 use benches_plugin::{
-    Answer, Effect, Enter, Request, Response, Row, Subject, abbreviate_home, strip_escapes,
+    Alternative, Answer, Effect, Enter, Request, Response, Row, Subject, abbreviate_home,
+    strip_escapes,
 };
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
@@ -70,7 +71,7 @@ fn open_project(path: PathBuf) -> Effect {
     Effect::OpenProject { path }
 }
 
-/// A worktree's branch and path, which Enter opens as a project. A folder that isn't a
+/// A worktree's branch and path, which Enter opens as a project and ⌘↵ moves the current project to. A folder that isn't a
 /// repository has none, and nor does one `wt` fails on.
 fn rows(program: &Path, root: &Path) -> Vec<Row> {
     let worktrees = worktrees(program, root).unwrap_or_else(|error| {
@@ -88,6 +89,12 @@ fn rows(program: &Path, root: &Path) -> Vec<Row> {
             detail: None,
             keywords: Vec::new(),
             data: None,
+            alt: Some(Alternative {
+                hint: "move this project here".to_owned(),
+                enter: Enter::Effects(vec![Effect::MoveProject {
+                    path: worktree.path.clone(),
+                }]),
+            }),
             enter: Enter::Effects(vec![open_project(worktree.path)]),
         })
         .collect()
@@ -254,6 +261,12 @@ mod tests {
         assert_eq!(
             rows[1].enter,
             Enter::Effects(vec![open_project(PathBuf::from("/dev/site.feature"))])
+        );
+        assert_eq!(
+            rows[1].alt.as_ref().map(|alt| &alt.enter),
+            Some(&Enter::Effects(vec![Effect::MoveProject {
+                path: PathBuf::from("/dev/site.feature")
+            }]))
         );
         assert_eq!(
             labels(answer),

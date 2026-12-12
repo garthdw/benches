@@ -33,7 +33,7 @@ A plugin adds **contributions** to the palette; the host owns the rows and runs 
 - **Subject**: a typed row the host owns, passed to plugins as context: `folder{path}`, `project{index,root,name}`, `tab`, `tray`.
 - **Page**: a sub-list pushed by an invoke that returns rows, filtered on its visible labels as the user types (see [Filtering pages](#filtering-pages)); Esc pops. Generalises `WorktreeChoice`.
 - **Busy**: a long-running invoke showing the manifest's `busy` text, cancelled with Esc. Generalises `Creation`.
-- **Effect**: what the host does with a result: `open_project{path}`, `open_tab{title,command?,cwd?}`, `open_tray{command}`, `switch_project{root}`, `run_command{id}`, `fill{text}`, `open_url{url}`, `error{message}`, `close`.
+- **Effect**: what the host does with a result: `open_project{path}`, `open_tab{title,command?,cwd?}`, `open_tray{command}`, `switch_project{root}`, `move_project{path}`, `run_command{id}`, `fill{text}`, `open_url{url}`, `error{message}`, `close`.
 
 ### Filtering pages
 
@@ -121,7 +121,7 @@ Plugin to host:
 {"id":9,"rows":[{"label":"main  ~/dev/site","data":{"path":"/dev/site"},"enter":[{"open_project":{"path":"/dev/site"}}]}]}
 ```
 
-A row's `enter` (and later an `alt` for ⌘↵) is either an inline effect list (no round trip) or `{"invoke":"<contribution>"}`, with the row's `data` echoed back. A row's invoke runs as the call that showed it did, busy or as a page, with its timeout. Today's `fallback_to_root` moves into the plugin: `list` on a folder that isn't a repository returns `open_project` on that folder instead of rows.
+A row's `enter`, and the `enter` of its optional `alt` (`{"hint":…,"enter":…}`, run by ⌘↵), is either an inline effect list (no round trip) or `{"invoke":"<contribution>"}`, with the row's `data` echoed back. A row's invoke runs as the call that showed it did, busy or as a page, with its timeout. Today's `fallback_to_root` moves into the plugin: `list` on a folder that isn't a repository returns `open_project` on that folder instead of rows.
 
 ## Process model
 

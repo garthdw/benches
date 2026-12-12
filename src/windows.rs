@@ -1,6 +1,6 @@
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, mpsc};
 
@@ -9,8 +9,9 @@ use rune::{CloseResponse, QuitReason, QuitResponse, Tx, Waker, WindowSpec};
 use crate::app::{
     Confirm, State, default_config, dismiss_confirms, push_confirm, save_layout, window_app,
 };
+use crate::drag::Arriving;
 use crate::plugins::load_plugins;
-use crate::workspace::{Project, SavedWorkspace};
+use crate::workspace::{Project, SavedWorkspace, Slot};
 use benches_core::LogErr;
 use benches_core::config::{Config, Paths};
 use benches_core::plugins::{self, Plugin};
@@ -32,6 +33,15 @@ struct Windows {
     saved: BTreeMap<WindowId, SavedWorkspace>,
     wakers: Wakers,
     plugins: Plugins,
+    /// Where the item just dropped goes, until the window it came from sends it there.
+    destination: Option<Destination>,
+}
+
+/// Where an item dragged into another window goes.
+pub(crate) struct Destination {
+    pub(crate) window: WindowId,
+    /// The folder of the project it joins there, unless it stays with its own.
+    pub(crate) root: Option<PathBuf>,
 }
 
 /// Each window's waker, shared with threads that wake every window once they're done.
@@ -143,6 +153,15 @@ impl Fleet {
         windows.wakers.lock().remove(&window);
     }
 
+    /// Asks whichever window's item was just dropped to send it to `destination`.
+    pub(crate) fn ask_for_dropped(&self, destination: Destination) {
+        self.0.borrow_mut().destination = Some(destination);
+    }
+
+    pub(crate) fn take_destination(&self) -> Option<Destination> {
+        self.0.borrow_mut().destination.take()
+    }
+
     pub fn send(&self, window: WindowId, project: Project) {
         let waker = {
             let mut windows = self.0.borrow_mut();
@@ -160,16 +179,16 @@ impl Fleet {
     }
 
     /// Records `window`'s layout at quit. Once the main window's is in, answers its layout with
-    /// the other windows' projects after its own, so whichever window quits last saves them all.
+    /// the other windows' projects after its own or joined to them, so whichever window quits last saves them all.
     /// Torn-off windows are not restored: their projects come back in the main window.
     pub fn deposit(&self, window: WindowId, layout: SavedWorkspace) -> Option<SavedWorkspace> {
         let mut windows = self.0.borrow_mut();
         windows.saved.insert(window, layout);
         let mut merged = windows.saved.get(&MAIN_WINDOW)?.clone();
         let others = windows.saved.iter().filter(|(id, _)| **id != MAIN_WINDOW);
-        merged
-            .projects
-            .extend(others.flat_map(|(_, layout)| layout.projects.clone()));
+        for project in others.flat_map(|(_, layout)| &layout.projects) {
+            merged.add_project(project);
+        }
         Some(merged)
     }
 
@@ -269,6 +288,7 @@ impl Fleet {
 }
 
 const TEAR_OFF_DISTANCE: f32 = 48.0;
+const TAB_TEAR_OFF_DISTANCE: f32 = 16.0;
 /// Longer than `terminate`'s grace before it kills, so stubborn processes are killed too.
 const QUIT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
 
@@ -322,7 +342,7 @@ pub(crate) fn on_close(state: &mut State, tx: &mut Tx) {
 
 fn merge_into_main(state: &mut State) {
     while let Some(project) = release_project(state, 0) {
-        hand_to_main(state, project);
+        hand_to(state, MAIN_WINDOW, project);
     }
     state.fleet.unregister(state.window);
 }
@@ -339,9 +359,26 @@ pub(crate) fn move_to_new_window(state: &mut State, index: usize, position: Opti
     if state.workspace.projects.len() < 2 {
         return;
     }
-    let Some(project) = release_project(state, index) else {
+    if let Some(project) = release_project(state, index) {
+        open_in_new_window(state, project, position);
+    }
+}
+
+/// Hands the tab running `session` to a new window, unless that would leave this one empty.
+pub(crate) fn move_tab_to_new_window(
+    state: &mut State,
+    session: u64,
+    position: Option<(i32, i32)>,
+) {
+    if !state.workspace.can_move_tab() {
         return;
-    };
+    }
+    if let Some(project) = release_tab(state, session) {
+        open_in_new_window(state, project, position);
+    }
+}
+
+fn open_in_new_window(state: &State, project: Project, position: Option<(i32, i32)>) {
     let window = state.fleet.reserve_window();
     state.fleet.send(window, project);
     let (config, paths) = (state.config.clone(), state.paths.clone());
@@ -360,34 +397,89 @@ pub(crate) fn move_to_new_window(state: &mut State, index: usize, position: Opti
 /// window this takes a window's last project too, as the emptied window then closes.
 pub(crate) fn move_to_main_window(state: &mut State, index: usize) {
     if let Some(project) = release_project(state, index) {
-        hand_to_main(state, project);
+        hand_to(state, MAIN_WINDOW, project);
     }
 }
 
-/// Sends `project`, still running, to the main window and brings that window forward on it.
-fn hand_to_main(state: &State, project: Project) {
+/// Hands the project in folder `root` to the window it was dropped in.
+pub(crate) fn send_project(state: &mut State, root: &Path, destination: Destination) {
+    let index = state.workspace.project_index(root);
+    if let Some(project) = index.and_then(|index| release_project(state, index)) {
+        hand_to(state, destination.window, project);
+    }
+}
+
+/// Hands the tab running `session` to the window it was dropped in.
+pub(crate) fn send_tab(state: &mut State, session: u64, destination: Destination) {
+    let Some(mut project) = release_tab(state, session) else {
+        return;
+    };
+    if let Some(root) = destination.root {
+        project.move_to(root);
+    }
+    hand_to(state, destination.window, project);
+}
+
+/// Sends `project`, still running, to `window` and brings that window forward on it.
+fn hand_to(state: &State, window: WindowId, project: Project) {
     let session = project.active_tab().map(|tab| tab.session.id());
-    state.fleet.send(MAIN_WINDOW, project);
+    state.fleet.send(window, project);
     if let Some(session) = session {
         state.fleet.reveal(session);
     }
 }
 
-/// Takes project `index` out of this window. Its sessions' pending confirms go first, refusing
-/// their clipboard reads while the sessions are still here to answer, so no program waits on one.
+/// Takes the tab running `session` out of this window, in a project for the same folder. A
+/// project's only tab takes the project along.
+fn release_tab(state: &mut State, session: u64) -> Option<Project> {
+    let (index, Slot::Tab(tab)) = state.workspace.locate(session)? else {
+        return None;
+    };
+    let project = state.workspace.projects.get(index)?;
+    if project.tabs.len() < 2 {
+        return release_project(state, index);
+    }
+    let root = project.root.clone();
+    release_confirms(state, &[session]);
+    state.workspace.select_project(index);
+    let tab = state.workspace.take_tab(tab)?;
+    Some(Project::new(root, vec![tab]))
+}
+
+/// Takes project `index` out of this window.
 fn release_project(state: &mut State, index: usize) -> Option<Project> {
     let project = state.workspace.projects.get(index)?;
     let sessions: Vec<u64> = project.tabs().map(|tab| tab.session.id()).collect();
+    release_confirms(state, &sessions);
+    state.workspace.take_project(index)
+}
+
+/// Drops the pending confirms of `sessions` before they leave this window, refusing their
+/// clipboard reads while they are still here to answer, so no program waits on one.
+fn release_confirms(state: &mut State, sessions: &[u64]) {
     dismiss_confirms(state, |_, confirm| {
         !(confirm.session()).is_some_and(|session| sessions.contains(&session))
     });
-    state.workspace.take_project(index)
 }
 
 /// Whether a project dragged from the sidebar was let go far enough outside it, or off the
 /// window's top or left edge, to leave for a window of its own.
 pub(crate) fn torn_off([x, y]: [f32; 2], sidebar_width: f32) -> bool {
     x < 0.0 || y < 0.0 || x > sidebar_width + TEAR_OFF_DISTANCE
+}
+
+/// Whether a tab let go at desktop point `screen` is still near the window. The strip runs along
+/// the window's top, so a drag along it may stray past the edge.
+pub(crate) fn tab_strays(state: &State, screen: Option<(i32, i32)>) -> bool {
+    let (Some((x, y)), Some(placement)) = (screen, state.placement) else {
+        return false;
+    };
+    let slack = (f64::from(TAB_TEAR_OFF_DISTANCE) * placement.scale).round() as i32;
+    let near = |at: i32, start: i32, length: u32| {
+        (start - slack..=start + length as i32 + slack).contains(&at)
+    };
+    let ((left, top), (width, height)) = (placement.content_position, placement.content_size);
+    near(x, left, width) && near(y, top, height)
 }
 
 /// The config at launch, read before any window opens, as it decides whether they are
@@ -456,7 +548,17 @@ pub(crate) fn adopt_projects(state: &mut State) -> bool {
         for retarget in project.tabs_mut().filter_map(|tab| tab.retarget.as_ref()) {
             retarget.set(waker.clone());
         }
-        state.workspace.add_project(project);
+        let arrived =
+            (state.arriving).take_if(|arriving| project.position(arriving.session).is_some());
+        state.workspace.adopt_project(project);
+        if let Some(Arriving {
+            session,
+            pane,
+            edge,
+        }) = arrived
+        {
+            state.workspace.split_tab(session, pane, edge);
+        }
     }
     adopted
 }
@@ -474,7 +576,6 @@ mod tests {
     use libghostty_vt::effect::ClipboardLocation;
     use rune::{Key, Mods, Runtime};
     use std::cell::Cell;
-    use std::path::Path;
     use std::sync::atomic::Ordering;
 
     #[test]

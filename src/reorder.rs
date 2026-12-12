@@ -2,9 +2,10 @@
 
 use std::rc::Rc;
 
-use rune::{Anim, Cursor, Cx, Drag, El, Phase, Spring, Tx, tok};
+use rune::{Anim, Cursor, Cx, El, Spring, Tx, tok};
 
 use crate::app::State;
+use crate::drag::Place;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum List {
@@ -12,10 +13,42 @@ pub(crate) enum List {
     Tabs,
 }
 
-pub(crate) struct Dragged {
+/// An item on its way along its list.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) struct Reorder {
     list: List,
     index: usize,
     travel: f32,
+    target: usize,
+}
+
+impl Reorder {
+    /// Item `index` dragged until it starts at `start` along the list.
+    pub(crate) fn new(list: List, index: usize, start: f32, spans: &[Span]) -> Option<Self> {
+        let travel = start - spans.get(index)?.start;
+        Some(Self {
+            list,
+            index,
+            travel,
+            target: target(spans, index, travel),
+        })
+    }
+
+    pub(crate) fn drop(self, state: &mut State, tx: &mut Tx) {
+        if self.target == self.index {
+            return;
+        }
+        match self.list {
+            List::Projects => {
+                state.workspace.move_project(self.index, self.target);
+                state.hovered_project = None;
+            }
+            List::Tabs => state.workspace.move_tab(self.index, self.target),
+        }
+        // Keys follow places, so animating would slide and fade each place's old item.
+        tx.instant();
+        tx.color_motion(Spring::NONE);
+    }
 }
 
 /// Where an item is laid out along its list's axis.
@@ -67,8 +100,9 @@ impl List {
         index: usize,
         spans: &[Span],
     ) -> El {
-        let Some(dragged) = state.dragged.as_ref().filter(|drag| drag.list == self) else {
-            return item.cursor(Cursor::Default);
+        let dragged = match state.drop_place {
+            Some(Place::Reorder(reorder)) if reorder.list == self => reorder,
+            _ => return item.cursor(Cursor::Default),
         };
         let offset = offset(spans, dragged.index, dragged.travel, index);
         let item = match self {
@@ -83,40 +117,6 @@ impl List {
                 .raise()
         } else {
             item
-        }
-    }
-
-    /// Follows a drag that has taken item `index` `travel` points along the list, and moves the
-    /// item once it is let go.
-    pub(crate) fn drag(
-        self,
-        state: &mut State,
-        index: usize,
-        travel: f32,
-        spans: &[Span],
-        drag: &Drag,
-        tx: &mut Tx,
-    ) {
-        state.dragged = (drag.phase == Phase::Move).then_some(Dragged {
-            list: self,
-            index,
-            travel,
-        });
-        if drag.phase == Phase::Move {
-            tx.animated();
-        }
-        let target = target(spans, index, travel);
-        if drag.phase == Phase::Up && !drag.cancelled() && target != index {
-            match self {
-                List::Projects => {
-                    state.workspace.move_project(index, target);
-                    state.hovered_project = None;
-                }
-                List::Tabs => state.workspace.move_tab(index, target),
-            }
-            // Keys follow places, so animating would slide and fade each place's old item.
-            tx.instant();
-            tx.color_motion(Spring::NONE);
         }
     }
 }

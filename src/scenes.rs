@@ -7,8 +7,9 @@ use libghostty_vt::effect::ClipboardLocation;
 use crate::app::{Confirm, State};
 use anyhow::Context;
 
-use crate::palette::{Action, Page, PageRow};
+use crate::palette::{Action, Page, PageRow, RowAction};
 use crate::session::Session;
+use crate::split::Edge;
 use crate::workspace::{Project, Status, Tab};
 use benches_core::grid::{Grid, GridBuilder, Presentation, new_terminal};
 use benches_core::protocol::{Progress, ProgressKind};
@@ -158,6 +159,16 @@ pub(crate) fn add_scene_tray(state: &mut State) {
     }
 }
 
+/// The first tab beside the other two, one above the other.
+pub(crate) fn show_split_scene(state: &mut State) {
+    show_workspace_scene(state);
+    let tabs = &state.workspace.projects[0].tabs;
+    let [first, second, third] = [0, 1, 2].map(|index| tabs[index].session.id());
+    state.workspace.split_tab(second, first, Edge::Right);
+    state.workspace.split_tab(third, second, Edge::Bottom);
+    state.workspace.set_window_focused(true);
+}
+
 fn show_tray_scene(state: &mut State) {
     show_workspace_scene(state);
     add_scene_tray(state);
@@ -273,6 +284,7 @@ pub(crate) const SCENES: &[Scene] = &[
             detail: detail.map(str::to_owned),
             keywords: keywords.iter().map(|&word| word.to_owned()).collect(),
             action: Action::Run(label.to_owned()),
+            alternative: None,
         };
         state.palette.page = Some(Page::loaded(vec![
             row("deploy", Some("production · 2m ago"), &[]),
@@ -293,6 +305,13 @@ pub(crate) const SCENES: &[Scene] = &[
                 label: label.clone(),
                 detail: None,
                 keywords: Vec::new(),
+                alternative: Some(RowAction {
+                    hint: "move this project here".to_owned(),
+                    action: Action::Effects(
+                        label.clone(),
+                        vec![Effect::MoveProject { path: path.clone() }],
+                    ),
+                }),
                 action: Action::Effects(label, vec![Effect::OpenProject { path }]),
             }
         };
@@ -301,6 +320,7 @@ pub(crate) const SCENES: &[Scene] = &[
             row("redesign", "/Users/me/dev/site.redesign"),
         ]));
     }),
+    ("split", show_split_scene),
     ("tray", show_tray_scene),
     ("progress", show_progress_scene),
     ("lazygit", show_lazygit_scene),

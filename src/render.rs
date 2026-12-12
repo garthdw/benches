@@ -19,7 +19,7 @@ use rune::render::EffectSite;
 
 use crate::session::Session;
 use benches_core::LogErr;
-use benches_core::grid::{Cell, Grid, Metrics, Scrollbar, Surface};
+use benches_core::grid::{Cell, Grid, Metrics, Scrollbar};
 use benches_core::images::{Image, Placement};
 use benches_font::constraint::{Constraint, is_graphics_element, is_symbol};
 use benches_font::sprite::TiledUnderline;
@@ -1388,8 +1388,8 @@ fn quad_buffer(device: &wgpu::Device, size: u64) -> wgpu::Buffer {
 pub trait TerminalSource: 'static {
     /// The configured font and the size to draw it at, which zoom changes.
     fn font(&self) -> (&benches_core::config::FontConfig, f64);
-    /// Resizes every session sharing the area of effect `mark` to `surface`.
-    fn resize(&self, mark: u32, surface: Surface);
+    /// Resizes every session sharing the area of effect `mark`, `size` pixels wide and high.
+    fn resize(&self, mark: u32, size: (f32, f32), metrics: Metrics);
     /// Says where in the area of effect `mark` the pointer is, in points.
     fn place_pointer(&self, mark: u32, x: f32, y: f32);
     /// The session to draw in the area of effect `mark`.
@@ -1475,8 +1475,7 @@ impl TerminalCompositor {
             padding: PADDING_POINTS * site.scale,
             scale: site.scale,
         };
-        let surface = Surface::fit((rect[2], rect[3]), metrics);
-        source.resize(site.mark, surface);
+        source.resize(site.mark, (rect[2], rect[3]), metrics);
         let session = source.drawn_session(site.mark);
 
         let grid = session.map_or_else(Default::default, Session::grid);

@@ -17,8 +17,9 @@ Ghostty config for its font and theme.
 - A command centre (`⌘P`) to switch tabs, open a folder found by a jump command such as `zoxide`, create
   a git worktree with [Worktrunk](https://github.com/max-sixty/worktrunk) (`wt <branch>`) or open
   one of the current project's (`wts [filter]`, or `⌘↵` on a jump folder), or run a `!command` in a
-  new tab, completed from your shell history. Worktrunk's rows come from a bundled plugin and appear
-  once `wt` is installed.
+  new tab, completed from your shell history. `⌘↵` on a worktree moves the current project and its
+  focused shell there instead. Worktrunk's rows come from a bundled plugin and appear once `wt` is
+  installed.
 - A git overlay (`⌘G`, `lazygit` by default).
 - Find in scrollback (`⌘F`), jump between prompts (`⌘↑`/`⌘↓`), and select the last command's output.
 - Ghostty's selection: double-click a word or a whole URL, triple-click a line or `⌘`-triple-click
@@ -26,7 +27,8 @@ Ghostty config for its font and theme.
   Right-click selects the word or link under the pointer and offers Copy, Paste and Select All.
 - A notification when a long command finishes in a tab you aren't looking at.
 - On macOS, secure keyboard entry turns on by itself while a program reads a password.
-- Drag tabs and projects to reorder them, or tear a project off into its own window and merge it back.
+- Drag tabs and projects to reorder them, out into a window of their own, or into another window.
+- Split view: drop a tab on an edge of a terminal to show both, and drag the divider to resize them. Drag the grip that shows near the top of a pane to move it, or onto the tab strip to take it out of the split.
 - Kitty graphics, OSC 52 clipboard, hyperlinks, and Nerd Font icons sized like Ghostty sizes them.
 
 | | |

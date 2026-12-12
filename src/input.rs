@@ -6,6 +6,7 @@ use rune::{
 
 use crate::app::State;
 use crate::session::Session;
+use crate::view::Pane;
 use benches_core::grid::Grid;
 use benches_core::terminal_input::{KeyInput, PointerInput, PointerPhase};
 
@@ -115,13 +116,18 @@ pub(crate) fn line_editing(event: &KeyEvent, platform: KeyPlatform) -> Option<Ke
         (Key::Right, false, true, false) => "\x1bf",
         _ => return None,
     };
-    Some(KeyInput {
+    Some(raw_text(text.to_owned()))
+}
+
+/// Text sent to the program as it is, whatever keyboard mode it asked for.
+pub(crate) fn raw_text(text: String) -> KeyInput {
+    KeyInput {
         key: Vt::Unidentified,
         mods: VtMods::empty(),
         consumed: VtMods::empty(),
-        text: Some(text.to_owned()),
+        text: Some(text),
         unshifted: '\0',
-    })
+    }
 }
 
 /// `None` for keys with no terminal meaning. The app's own shortcuts are taken before this,
@@ -213,24 +219,17 @@ pub(crate) fn pointer_phase(phase: Phase) -> PointerPhase {
     }
 }
 
-/// Pressing the drawer's terminal gives it the keys, and pressing the tab's takes them back.
-/// The overlay (`None`) always has them while shown.
-pub(crate) fn focus_on_press(
-    state: &mut State,
-    drawer: Option<bool>,
-    phase: PointerPhase,
-    tx: &mut Tx,
-) {
-    if phase == PointerPhase::Press
-        && let Some(drawer) = drawer
-        && state
-            .workspace
-            .project()
-            .is_some_and(|project| project.drawer_focused != drawer)
-    {
-        state.workspace.focus_drawer(drawer);
-    } else {
-        tx.live_only();
+/// Pressing a terminal that doesn't have the keys gives it them.
+pub(crate) fn focus_on_press(state: &mut State, pane: Pane, phase: PointerPhase, tx: &mut Tx) {
+    let pressed = pane
+        .session(&state.workspace)
+        .map(Session::id)
+        .filter(|_| phase == PointerPhase::Press);
+    match pressed {
+        Some(session) if state.session().map(Session::id) != Some(session) => {
+            state.workspace.reveal(session);
+        }
+        _ => tx.live_only(),
     }
 }
 

@@ -1,4 +1,5 @@
 mod app;
+mod drag;
 mod find;
 mod input;
 mod jump;
@@ -10,6 +11,7 @@ mod reorder;
 mod scenes;
 mod secure_input;
 mod session;
+mod split;
 #[cfg(test)]
 mod test_support;
 mod view;

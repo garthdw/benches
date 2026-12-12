@@ -193,9 +193,20 @@ pub struct Row {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub data: Option<Value>,
     pub enter: Enter,
+    /// What ⌘↵ does, when it does something else.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub alt: Option<Alternative>,
 }
 
-/// What Enter on a page row does.
+/// A row's second action.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+pub struct Alternative {
+    /// Shown after the chord below the selected row.
+    pub hint: String,
+    pub enter: Enter,
+}
+
+/// What picking a page row does.
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 #[serde(untagged)]
 pub enum Enter {
@@ -220,6 +231,10 @@ pub enum Effect {
     },
     SwitchProject {
         root: PathBuf,
+    },
+    /// Moves the active project to `path`, and the focused shell with it if it is at its prompt.
+    MoveProject {
+        path: PathBuf,
     },
     /// A built-in command by its id, such as `new_shell`.
     RunCommand {

@@ -7,9 +7,10 @@ use libghostty_vt::effect::ClipboardLocation;
 use rune::{
     App, AppSpec, Chrome, ClipboardContent, ColorScheme, FileDialogOptions, Ime, Key, KeyEvent,
     KeyboardDispatch, Live, MenuItem, Mods, PointerDispatch, PopupItem, PopupMenu, Tx, Waker,
-    WindowOptions,
+    WindowOptions, WindowPlacement,
 };
 
+use crate::drag::{Arriving, Dragging, Place};
 use crate::find::{Find, open_find, poll_find};
 use crate::input::caret_rect;
 use crate::keymap::{COPY, Command, PASTE, pressed, shortcut};
@@ -18,20 +19,20 @@ use crate::palette::{
 };
 use crate::plugins::poll_plugins;
 use crate::render::TerminalSource;
-use crate::reorder::Dragged;
 use crate::secure_input::SecureInput;
 use crate::session::{Attention, Retarget, Session};
-use crate::view::{DRAWER_MARK, OVERLAY_MARK, TERMINAL_MARK, view, window_title};
+use crate::split::{DIVIDER, Layout};
+use crate::view::{DRAWER_MARK, OVERLAY_MARK, PANE_MARK, TERMINAL_MARK, view, window_title};
 use crate::windows::{
-    Fleet, MAIN_WINDOW, WindowId, adopt_config, adopt_projects, move_to_main_window,
-    move_to_new_window, on_close, on_close_request, on_quit, on_quit_request, quit_waits,
-    reload_config,
+    Fleet, MAIN_WINDOW, WindowId, adopt_config, adopt_projects, move_tab_to_new_window,
+    move_to_main_window, move_to_new_window, on_close, on_close_request, on_quit, on_quit_request,
+    quit_waits, reload_config,
 };
 use crate::workspace::{Project, SavedWorkspace, Slot, Status, Tab, Workspace};
 use anyhow::Context;
 use benches_core::LogErr;
 use benches_core::config;
-use benches_core::grid::{ECHO_WAIT, Grid, Surface};
+use benches_core::grid::{ECHO_WAIT, Grid, Metrics, Surface};
 use benches_core::protocol::{Event, Visibility};
 use benches_platform::Link;
 use benches_platform::notify::{self, Notification};
@@ -76,8 +77,9 @@ pub(crate) struct State {
     pub(crate) restart_notice: bool,
     pub(crate) workspace: Workspace,
     pub(crate) started: bool,
-    /// Session id and scrollbar presence last built for the tab, the drawer and the overlay.
-    pub(crate) drawn: [(u64, bool); 3],
+    /// Session id and scrollbar presence last built for the tab or its split's panes, the drawer
+    /// and the overlay.
+    pub(crate) drawn: Vec<(u64, bool)>,
     /// Sessions showing an attention dot, as the actors raise it without an event.
     pub(crate) alerting: Vec<u64>,
     /// The project name the window title was last set for; `Some(None)` is the title with no project.
@@ -85,7 +87,14 @@ pub(crate) struct State {
     /// Waiting confirmations, answered newest first; dismissed when keys move elsewhere.
     pub(crate) confirms: Vec<Confirm>,
     pub(crate) hovered_project: Option<usize>,
-    pub(crate) dragged: Option<Dragged>,
+    /// The split pane with the pointer near its top, which shows its grip, by session.
+    pub(crate) grip_shown: Option<u64>,
+    pub(crate) dragging: Option<Dragging>,
+    /// Where an item dragged over this window, from here or another window, would go.
+    pub(crate) drop_place: Option<Place>,
+    pub(crate) arriving: Option<Arriving>,
+    /// Where the window is on the desktop, which Wayland and tests don't say.
+    pub(crate) placement: Option<WindowPlacement>,
     pub(crate) preedit: String,
     /// Where the caret is, kept out of the view so that a moving cursor doesn't rebuild it.
     pub(crate) caret: Live<[f32; 2]>,
@@ -130,7 +139,11 @@ impl Default for State {
             titled: Default::default(),
             confirms: Default::default(),
             hovered_project: Default::default(),
-            dragged: Default::default(),
+            grip_shown: Default::default(),
+            dragging: Default::default(),
+            drop_place: Default::default(),
+            arriving: Default::default(),
+            placement: Default::default(),
             preedit: Default::default(),
             caret: Live::new([0.0; 2]),
             caret_size: Default::default(),
@@ -172,6 +185,14 @@ impl State {
         self.window != MAIN_WINDOW
     }
 
+    /// A point of this window in desktop pixels, where known.
+    pub(crate) fn desktop_point(&self, [x, y]: [f32; 2]) -> Option<(i32, i32)> {
+        let placement = self.placement?;
+        let (left, top) = placement.content_position;
+        let pixels = |points: f32| (f64::from(points) * placement.scale).round() as i32;
+        Some((left + pixels(x), top + pixels(y)))
+    }
+
     pub(crate) fn font_size(&self) -> f64 {
         (self.config.font.size + self.font_zoom).clamp(MIN_FONT_SIZE, MAX_FONT_SIZE)
     }
@@ -196,9 +217,10 @@ impl TerminalSource for State {
         (&self.config.font, self.font_size())
     }
 
-    fn resize(&self, mark: u32, surface: Surface) {
+    fn resize(&self, mark: u32, size: (f32, f32), metrics: Metrics) {
         // Hidden tabs share the visible area, as closed tray processes share the drawer's, so they are sized too.
         let workspace = &self.workspace;
+        let surface = Surface::fit(size, metrics);
         match mark {
             OVERLAY_MARK => workspace
                 .overlay_sessions()
@@ -206,9 +228,19 @@ impl TerminalSource for State {
             DRAWER_MARK => workspace
                 .tray_sessions()
                 .for_each(|session| session.resize(surface)),
-            _ => workspace
-                .tab_sessions()
-                .for_each(|session| session.resize(surface)),
+            TERMINAL_MARK => {
+                for project in &workspace.projects {
+                    for session in project.tabs.iter().map(|tab| &tab.session) {
+                        let id = session.id();
+                        let pane = project
+                            .split_of(id)
+                            .and_then(|split| split.pane_size(id, size, DIVIDER * metrics.scale));
+                        session.resize(pane.map_or(surface, |size| Surface::fit(size, metrics)));
+                    }
+                }
+            }
+            // The whole area's mark sizes a split's panes, the hidden splits' too.
+            _ => {}
         }
     }
 
@@ -222,11 +254,13 @@ impl TerminalSource for State {
         self.window_waker()
     }
 
-    /// The drawer and overlay terminals sit on opaque panels, so only the tab's shows through.
+    /// The drawer and overlay terminals sit on opaque panels, so only the tabs' show through.
+    /// A split's panes draw their own backgrounds over the area they share.
     fn background_alpha(&self, mark: u32) -> f32 {
         match mark {
-            TERMINAL_MARK => self.background_opacity(),
-            _ => 1.0,
+            OVERLAY_MARK | DRAWER_MARK => 1.0,
+            TERMINAL_MARK if self.shown_split().is_some() => 0.0,
+            _ => self.background_opacity(),
         }
     }
 
@@ -239,7 +273,13 @@ impl TerminalSource for State {
                 // Not `drawer_session`, which is gone once closing starts, so the drawer slides out showing its process.
                 .and_then(|project| project.tray.get(project.drawer))
                 .map(|tab| &tab.session),
-            _ => workspace.active_session(),
+            TERMINAL_MARK => workspace
+                .active_session()
+                .filter(|_| self.shown_split().is_none()),
+            _ => {
+                let pane = mark.checked_sub(PANE_MARK)? as usize;
+                workspace.session_by_id(*self.shown_split()?.panes().get(pane)?)
+            }
         }
     }
 }
@@ -248,6 +288,10 @@ const MIN_FONT_SIZE: f64 = 6.0;
 const MAX_FONT_SIZE: f64 = 72.0;
 
 impl State {
+    pub(crate) fn shown_split(&self) -> Option<&Layout<u64>> {
+        self.workspace.project()?.shown_split()
+    }
+
     /// The session keys go to.
     pub(crate) fn session(&self) -> Option<&Session> {
         self.workspace.focused_session()
@@ -288,6 +332,25 @@ pub(crate) fn open_tab(state: &mut State, title: &str, command: Option<&str>, cw
     if let Some(root) = state.active_root() {
         let tab = state.spawn_tab(title, command, cwd.unwrap_or(&root));
         state.workspace.add_tab(tab);
+    }
+}
+
+/// Moves the active project to `root`, taking the focused shell along if it waits at its prompt.
+/// Other tabs keep their folder. A project already at `root` is selected instead.
+pub(crate) fn move_project(state: &mut State, root: &Path) {
+    let moved = state.workspace.active;
+    state.workspace.change_root(root.to_owned());
+    if state.workspace.active == moved
+        && let Some((_, tab)) = state.workspace.focused_tab()
+        && tab.status == Status::Running
+        && !tab.runs_program()
+        && let Some(root) = root.to_str()
+    {
+        // Ctrl+U clears what was typed, and the leading space keeps the line out of the history
+        // of shells that skip such lines.
+        let quoted = root.replace('\'', r"'\''");
+        let line = format!("\x15 cd '{quoted}'\r");
+        tab.session.key(crate::input::raw_text(line));
     }
 }
 
@@ -340,7 +403,12 @@ fn launch_active(state: &mut State) {
         return;
     }
     project.launched = true;
-    for index in 0..project.tabs.len() {
+    // Tabs another window handed over may already run beside the restored ones.
+    let waiting: Vec<usize> = (project.tabs.iter().enumerate())
+        .filter(|(_, tab)| tab.awaits_launch())
+        .map(|(index, _)| index)
+        .collect();
+    for index in waiting {
         respawn(state, active, Slot::Tab(index));
     }
 }
@@ -643,6 +711,11 @@ pub(crate) fn run_command(state: &mut State, command: Command, tx: &mut Tx) {
             pick_folder(tx, Some(state.config.working_directory.clone()), false)
         }
         Command::ChangeFolder => pick_folder(tx, None, true),
+        Command::MoveTabToNewWindow => {
+            if let Some(session) = state.workspace.active_session().map(Session::id) {
+                move_tab_to_new_window(state, session, None);
+            }
+        }
         Command::MoveToNewWindow => move_to_new_window(state, state.workspace.active, None),
         Command::MoveToMainWindow => move_to_main_window(state, state.workspace.active),
         Command::MergeIntoMain => tx.close_window(),
@@ -837,11 +910,16 @@ pub(crate) fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
             (session.id(), session.grid().scrollbar.is_some())
         })
     };
-    let drawn = [
-        drawn(state.workspace.active_session()),
-        drawn(state.workspace.drawer_session()),
-        drawn(state.workspace.overlay_session()),
-    ];
+    let panes = state.shown_split().map_or_else(Vec::new, Layout::panes);
+    let drawn: Vec<_> = [
+        state.workspace.active_session(),
+        state.workspace.drawer_session(),
+        state.workspace.overlay_session(),
+    ]
+    .into_iter()
+    .chain((panes.into_iter()).map(|pane| state.workspace.session_by_id(pane)))
+    .map(drawn)
+    .collect();
     changed |= drawn != state.drawn;
     state.drawn = drawn;
     let alerting = || {
@@ -1062,6 +1140,10 @@ pub(crate) fn window_app(
             }
         })
         .menu_item(reload_menu_item())
+        .on_placement(|state, placement, _| {
+            state.placement = Some(placement);
+            false
+        })
         .on_quit_request_with_reason(on_quit_request)
         .on_quit(on_quit)
         .on_close_request(on_close_request)
@@ -1100,7 +1182,6 @@ mod tests {
     use crate::test_support::*;
     use crate::view::{DRAWER_HEIGHT, RAIL_WIDTH, SIDEBAR_WIDTH};
     use crate::workspace;
-    use benches_core::grid::Metrics;
     use benches_core::protocol::{Progress, ProgressKind};
     use benches_core::terminal_input::Hover;
     use benches_core::test_support::TEST_SURFACE;
@@ -1952,7 +2033,7 @@ mod tests {
         runtime.pointer_up(x, y);
         runtime.frame(3.0 / 60.0);
         assert_eq!(runtime.cursor(), Cursor::Default);
-        assert!(runtime.state.dragged.is_none());
+        assert!(runtime.state.dragging.is_none());
     }
 
     #[test]
@@ -2668,6 +2749,7 @@ mod tests {
         workspace::SavedProject {
             root: root.into(),
             active_tab: 0,
+            splits: Vec::new(),
             tabs: vec![workspace::SavedTab {
                 title: "sleep".to_owned(),
                 command: Some("sleep 100".to_owned()),
@@ -2989,6 +3071,46 @@ mod tests {
     }
 
     #[test]
+    fn moving_a_project_takes_the_waiting_shell_along_but_leaves_a_program_alone() {
+        let parent = tempfile::tempdir().unwrap();
+        let parent = parent.path().canonicalize().unwrap();
+        let worktree = parent.join("it's a worktree");
+        std::fs::create_dir(&worktree).unwrap();
+        let mut runtime = runtime_with(State::default());
+        let state = &mut runtime.state;
+        state
+            .workspace
+            .add_project(Project::new(parent.clone(), Vec::new()));
+        open_tab(state, "shell", None, None);
+        frame_until(&mut runtime, "the shell's prompt", |runtime| {
+            let session = runtime.state.session().unwrap();
+            session.grid().lines().iter().any(|line| line.contains('$'))
+        });
+        let shell = runtime.state.session().unwrap();
+        shell.key(crate::input::raw_text("echo half-typed".to_owned()));
+        move_project(&mut runtime.state, &worktree);
+        assert_eq!(runtime.state.active_root().as_ref(), Some(&worktree));
+        frame_until(&mut runtime, "the shell to move", |runtime| {
+            runtime.state.session().and_then(Session::cwd).as_ref() == Some(&worktree)
+        });
+
+        open_tab(&mut runtime.state, "cat", Some("cat"), None);
+        move_project(&mut runtime.state, &parent);
+        assert_eq!(runtime.state.active_root(), Some(parent));
+        std::thread::sleep(Duration::from_millis(300));
+        runtime.frame(1000.0);
+        let session = runtime.state.session().unwrap();
+        assert!(
+            !session
+                .grid()
+                .lines()
+                .iter()
+                .any(|line| line.contains("cd "))
+        );
+        assert_eq!(session.cwd(), Some(worktree));
+    }
+
+    #[test]
     fn the_main_window_stays_open_with_no_projects() {
         let mut main = second_window(&Fleet::default(), MAIN_WINDOW);
         main.frame(2.0 / 60.0);
@@ -3038,12 +3160,401 @@ mod tests {
         runtime.pointer_up(900.0, y);
         runtime.frame(2.0 / 60.0);
         assert_eq!(order(&runtime), before);
-        assert!(runtime.state.dragged.is_none());
+        assert!(runtime.state.dragging.is_none());
 
         drag_item(&mut runtime, "tab-0", (900.0, y));
         let mut after = before;
         after.rotate_left(1);
         assert_eq!(order(&runtime), after);
+    }
+
+    fn sessions(runtime: &Runtime<State>) -> Vec<u64> {
+        let tabs = &runtime.state.workspace.projects[0].tabs;
+        tabs.iter().map(|tab| tab.session.id()).collect()
+    }
+
+    fn shown(runtime: &Runtime<State>) -> Vec<u64> {
+        (runtime.state.workspace.sessions())
+            .filter(|session| session.visibility() == Visibility::Shown)
+            .map(Session::id)
+            .collect()
+    }
+
+    #[test]
+    fn dropping_a_tab_on_a_terminal_splits_it_and_dropping_it_again_moves_it() {
+        let mut runtime = workspace_runtime();
+        let [first, second, third] = sessions(&runtime)[..] else {
+            panic!("three tabs");
+        };
+        drag_item(&mut runtime, "tab-2", (930.0, 320.0));
+        assert_eq!(sessions(&runtime), [first, third, second]);
+        assert_eq!(runtime.state.shown_split().unwrap().panes(), [first, third]);
+        assert_eq!(shown(&runtime), [first, third]);
+        assert_eq!(runtime.state.session().map(Session::id), Some(third));
+
+        settle(&mut runtime);
+        let (left, right) = (pane(&runtime, first), pane(&runtime, third));
+        assert!(left.0 < right.0, "{left:?} {right:?}");
+        drag_item(&mut runtime, "tab-1", (left.0, 60.0));
+        assert_eq!(runtime.state.shown_split().unwrap().panes(), [third, first]);
+        settle(&mut runtime);
+        let (top, bottom) = (pane(&runtime, third), pane(&runtime, first));
+        assert!(top.1 < bottom.1, "{top:?} {bottom:?}");
+    }
+
+    fn pane(runtime: &Runtime<State>, session: u64) -> (f32, f32) {
+        runtime.find(&format!("pane-{session}")).unwrap()
+    }
+
+    #[test]
+    fn the_active_tab_dropped_on_its_own_terminal_splits_with_the_tab_beside_it() {
+        let mut runtime = workspace_runtime();
+        let before = sessions(&runtime);
+        drag_item(&mut runtime, "tab-0", (930.0, 320.0));
+        let split = runtime.state.shown_split().unwrap();
+        assert_eq!(split.panes(), [before[1], before[0]]);
+    }
+
+    #[test]
+    fn escape_ends_a_drag_over_a_terminal_without_splitting_it() {
+        let mut runtime = workspace_runtime();
+        let (x, y) = runtime.find("tab-2").unwrap();
+        runtime.pointer_down(x, y);
+        runtime.pointer_move(900.0, 300.0);
+        runtime.pointer_move(930.0, 320.0);
+        runtime.frame(1.0 / 60.0);
+        assert!(runtime.find("drop-highlight").is_some());
+        press(&mut runtime, Key::Escape, Mods::default());
+        runtime.pointer_up(930.0, 320.0);
+        runtime.frame(2.0 / 60.0);
+        assert!(runtime.find("drop-highlight").is_none());
+        assert!(runtime.state.shown_split().is_none());
+    }
+
+    #[test]
+    fn pressing_a_split_pane_gives_it_the_keys_and_its_divider_resizes_it() {
+        let mut state = State::default();
+        show_split_scene(&mut state);
+        let mut runtime = runtime_with(state);
+        settle(&mut runtime);
+        let [first, second, third] = sessions(&runtime)[..] else {
+            panic!("three tabs");
+        };
+        assert_eq!(shown(&runtime), [first, second, third]);
+        assert_eq!(runtime.state.session().map(Session::id), Some(third));
+        let (x, y) = pane(&runtime, first);
+        runtime.pointer_down(x, y);
+        runtime.pointer_up(x, y);
+        runtime.frame(3.0);
+        assert_eq!(runtime.state.session().map(Session::id), Some(first));
+        assert_eq!(shown(&runtime), [first, second, third]);
+
+        drag_item(&mut runtime, "divider-0", (SIDEBAR_WIDTH + 190.0, 300.0));
+        settle(&mut runtime);
+        let split = runtime.state.shown_split().unwrap();
+        let size = split.pane_size(first, (760.0, 600.0), DIVIDER).unwrap();
+        assert!((size.0 - 190.0).abs() < 4.0, "{size:?}");
+        let [.., width, _] = runtime.presented(&format!("pane-{first}")).unwrap().0;
+        assert!(
+            (size.0 - width).abs() < 0.5,
+            "{width} drawn, {size:?} sized"
+        );
+    }
+
+    #[test]
+    fn closing_a_split_tab_shows_the_other_alone() {
+        let mut runtime = workspace_runtime();
+        let before = sessions(&runtime);
+        drag_item(&mut runtime, "tab-2", (930.0, 320.0));
+        press_command(&mut runtime, Command::CloseTab);
+        assert!(runtime.state.shown_split().is_none());
+        assert_eq!(runtime.state.session().map(Session::id), Some(before[0]));
+        assert!(runtime.state.workspace.projects[0].splits.is_empty());
+    }
+
+    #[test]
+    fn dragging_a_tab_out_of_the_window_gives_it_a_window_of_its_own() {
+        let mut runtime = workspace_runtime();
+        let before = sessions(&runtime);
+        let root = runtime.state.active_root().unwrap();
+        drag_item(&mut runtime, "tab-1", (400.0, 700.0));
+        assert_eq!(sessions(&runtime), [before[0], before[2]]);
+        let moved = runtime.state.fleet.take(1);
+        let [project] = &moved[..] else {
+            panic!("{} projects", moved.len());
+        };
+        assert_eq!(project.root, root);
+        assert_eq!(project.active_tab().unwrap().session.id(), before[1]);
+    }
+
+    /// Drags `key` out of `from` and lets go at `to` in `into`, as Rune routes the pointer to
+    /// the window under it.
+    fn drag_between(
+        from: &mut Runtime<State>,
+        key: &str,
+        into: &mut Runtime<State>,
+        to: (f32, f32),
+    ) {
+        carry_into(from, key, into, to);
+        into.pointer_up(to.0, to.1);
+        into.frame(3.0 / 60.0);
+        from.frame(3.0 / 60.0);
+        into.frame(4.0 / 60.0);
+    }
+
+    fn carry_into(from: &mut Runtime<State>, key: &str, into: &mut Runtime<State>, to: (f32, f32)) {
+        let (x, y) = from.find(key).unwrap();
+        from.pointer_down(x, y);
+        from.pointer_move(x + 20.0, y + 10.0);
+        from.frame(1.0 / 60.0);
+        from.pointer_leave();
+        from.frame(2.0 / 60.0);
+        into.pointer_move(to.0, to.1);
+        into.frame(2.0 / 60.0);
+    }
+
+    /// The scene's window and another showing `/usr`, with one tab.
+    fn two_windows() -> (Runtime<State>, Runtime<State>) {
+        let main = workspace_runtime();
+        let fleet = &main.state.fleet;
+        let tabs = vec![fixture_tab("shell", b"$ ")];
+        let window = fleet.reserve_window();
+        fleet.send(window, Project::new("/usr".into(), tabs));
+        let mut second = second_window(fleet, window);
+        settle(&mut second);
+        (main, second)
+    }
+
+    const STRIP: (f32, f32) = (SIDEBAR_WIDTH + 500.0, 18.0);
+
+    #[test]
+    fn a_tab_dropped_on_another_windows_strip_joins_the_project_shown_there() {
+        let (mut main, mut second) = two_windows();
+        let (before, there) = (sessions(&main), sessions(&second));
+        let root = main.state.active_root();
+        drag_between(&mut main, "tab-1", &mut second, STRIP);
+        assert_eq!(sessions(&main), [before[0], before[2]]);
+        assert_eq!(sessions(&second), [there[0], before[1]]);
+        assert_eq!(second.state.workspace.projects.len(), 1);
+        assert_eq!(second.state.session().map(Session::id), Some(before[1]));
+        let moved = second.state.workspace.active_tab().unwrap();
+        assert_eq!(moved.cwd, root, "it restarts where it was");
+        assert!(main.state.dragging.is_none());
+        assert!(second.state.drop_place.is_none());
+    }
+
+    #[test]
+    fn a_tab_dropped_on_another_windows_terminal_splits_it() {
+        let (mut main, mut second) = two_windows();
+        let (moved, there) = (sessions(&main)[1], sessions(&second)[0]);
+        carry_into(&mut main, "tab-1", &mut second, (930.0, 320.0));
+        assert!(second.find("drop-highlight").is_some());
+        assert!(second.find("dragged").is_some());
+        second.pointer_up(930.0, 320.0);
+        second.frame(3.0 / 60.0);
+        main.frame(3.0 / 60.0);
+        second.frame(4.0 / 60.0);
+        let split = second.state.shown_split().unwrap();
+        assert_eq!(split.panes(), [there, moved]);
+        assert_eq!(shown(&second), [there, moved]);
+        assert!(second.find("dragged").is_none());
+    }
+
+    #[test]
+    fn a_tab_dropped_on_another_windows_sidebar_keeps_its_own_folder() {
+        let (mut main, mut second) = two_windows();
+        let (moved, root) = (sessions(&main)[1], main.state.active_root());
+        drag_between(&mut main, "tab-1", &mut second, (60.0, 400.0));
+        assert_eq!(second.state.workspace.projects.len(), 2);
+        assert_eq!(second.state.active_root(), root);
+        assert_eq!(second.state.session().map(Session::id), Some(moved));
+    }
+
+    #[test]
+    fn a_project_dropped_on_another_window_moves_there() {
+        let (mut main, mut second) = two_windows();
+        let root = main.state.workspace.projects[1].root.clone();
+        drag_between(&mut main, "project-1", &mut second, (600.0, 300.0));
+        assert_eq!(main.state.workspace.projects.len(), 1);
+        assert_eq!(second.state.workspace.projects.len(), 2);
+        assert_eq!(second.state.active_root(), Some(root));
+    }
+
+    #[test]
+    fn a_windows_last_tab_dropped_on_another_closes_it() {
+        let (mut main, mut second) = two_windows();
+        let (moved, there) = (sessions(&second)[0], sessions(&main)[0]);
+        drag_between(&mut second, "tab-0", &mut main, (930.0, 320.0));
+        assert_eq!(main.state.shown_split().unwrap().panes(), [there, moved]);
+        assert!(second.state.workspace.projects.is_empty());
+        second.frame(5.0 / 60.0);
+        assert_eq!(second.shell_request, Some(rune::Shell::Close));
+    }
+
+    #[test]
+    fn escape_over_another_window_leaves_the_tab_where_it_was() {
+        let (mut main, mut second) = two_windows();
+        let before = sessions(&main);
+        carry_into(&mut main, "tab-1", &mut second, (930.0, 320.0));
+        press(&mut second, Key::Escape, Mods::default());
+        second.pointer_up(930.0, 320.0);
+        second.frame(3.0 / 60.0);
+        main.frame(3.0 / 60.0);
+        assert_eq!(sessions(&main), before);
+        assert_eq!(sessions(&second).len(), 1);
+        assert!(main.state.dragging.is_none());
+        assert!(second.find("drop-highlight").is_none());
+    }
+
+    #[test]
+    fn a_tab_let_go_just_past_the_windows_edge_stays() {
+        let mut runtime = workspace_runtime();
+        runtime.set_window_pixels(Some((100, 100)));
+        runtime.state.placement = Some(WindowPlacement {
+            content_position: (100, 100),
+            content_size: (1920, 1280),
+            scale: 2.0,
+            ..WindowPlacement::default()
+        });
+        drag_item(&mut runtime, "tab-1", (500.0, -10.0));
+        assert_eq!(sessions(&runtime).len(), 3);
+        drag_item(&mut runtime, "tab-1", (500.0, -30.0));
+        assert_eq!(sessions(&runtime).len(), 2);
+    }
+
+    fn split_runtime() -> Runtime<State> {
+        let mut state = State::default();
+        show_split_scene(&mut state);
+        let mut runtime = runtime_with(state);
+        settle(&mut runtime);
+        runtime
+    }
+
+    /// Points near the top of the pane, beside its grip.
+    fn show_grip(runtime: &mut Runtime<State>, session: u64) {
+        let (rect, _) = runtime.presented(&format!("pane-{session}")).unwrap();
+        runtime.pointer_move(rect[0] + 10.0, rect[1] + rect[3] * 0.09);
+        runtime.frame(1.0 / 60.0);
+    }
+
+    fn drag_grip(runtime: &mut Runtime<State>, session: u64, to: (f32, f32)) {
+        show_grip(runtime, session);
+        drag_item(runtime, &format!("grip-{session}"), to);
+    }
+
+    #[test]
+    fn a_panes_grip_shows_only_while_the_pointer_is_near_its_top() {
+        let mut runtime = split_runtime();
+        let [first, second, _] = sessions(&runtime)[..] else {
+            panic!("three tabs");
+        };
+        let grips = |runtime: &Runtime<State>| {
+            [first, second].map(|session| runtime.find(&format!("grip-{session}")).is_some())
+        };
+        assert_eq!(grips(&runtime), [false, false]);
+        show_grip(&mut runtime, first);
+        assert_eq!(grips(&runtime), [true, false]);
+        show_grip(&mut runtime, second);
+        assert_eq!(grips(&runtime), [false, true]);
+        let (rect, _) = runtime.presented(&format!("pane-{second}")).unwrap();
+        runtime.pointer_move(rect[0] + 10.0, rect[1] + rect[3] * 0.12);
+        runtime.frame(1.0 / 60.0);
+        assert_eq!(grips(&runtime), [false, false]);
+    }
+
+    #[test]
+    fn pressing_beside_a_panes_grip_still_reaches_its_terminal() {
+        let mut runtime = split_runtime();
+        let active = |runtime: &Runtime<State>| runtime.state.session().map(Session::id);
+        let other = sessions(&runtime)
+            .into_iter()
+            .find(|session| active(&runtime) != Some(*session))
+            .unwrap();
+        show_grip(&mut runtime, other);
+        let (rect, _) = runtime.presented(&format!("pane-{other}")).unwrap();
+        let (x, y) = (rect[0] + 10.0, rect[1] + rect[3] * 0.09);
+        runtime.pointer_down(x, y);
+        runtime.pointer_up(x, y);
+        runtime.frame(2.0 / 60.0);
+        assert_eq!(active(&runtime), Some(other));
+    }
+
+    #[test]
+    fn dragging_a_panes_grip_to_the_strip_takes_it_out_of_the_split() {
+        let mut runtime = split_runtime();
+        let [first, second, third] = sessions(&runtime)[..] else {
+            panic!("three tabs");
+        };
+        drag_grip(&mut runtime, second, STRIP);
+        assert_eq!(runtime.state.grip_shown, None);
+        assert!(runtime.state.shown_split().is_none(), "shown alone");
+        assert_eq!(shown(&runtime), [second]);
+        assert_eq!(sessions(&runtime), [first, second, third]);
+        let split = &runtime.state.workspace.projects[0].splits[0];
+        assert_eq!(split.panes(), [first, third]);
+    }
+
+    #[test]
+    fn dragging_a_panes_grip_onto_another_pane_moves_it_there() {
+        let mut runtime = split_runtime();
+        let [first, second, third] = sessions(&runtime)[..] else {
+            panic!("three tabs");
+        };
+        let (x, _) = pane(&runtime, first);
+        drag_grip(&mut runtime, third, (x, 50.0));
+        let split = runtime.state.shown_split().unwrap();
+        assert_eq!(split.panes(), [third, first, second]);
+    }
+
+    #[test]
+    fn a_grip_dropped_on_its_own_pane_changes_nothing_and_a_click_gives_the_pane_the_keys() {
+        let mut runtime = split_runtime();
+        let first = sessions(&runtime)[0];
+        let before = runtime.state.shown_split().cloned();
+        let onto = pane(&runtime, first);
+        drag_grip(&mut runtime, first, onto);
+        assert_eq!(runtime.state.shown_split(), before.as_ref());
+        show_grip(&mut runtime, first);
+        click(&mut runtime, &format!("grip-{first}"));
+        assert_eq!(runtime.state.session().map(Session::id), Some(first));
+    }
+
+    #[test]
+    fn a_torn_off_tab_comes_back_to_its_project() {
+        let mut main = workspace_state();
+        let project = &main.workspace.projects[0];
+        let (tabs, moved) = (project.tabs.len(), project.tabs[0].session.id());
+        move_tab_to_new_window(&mut main, moved, None);
+        main.workspace.select_project(1);
+        let mut second = second_window(&main.fleet, 1);
+        assert_eq!(second.state.session().map(Session::id), Some(moved));
+        move_to_main_window(&mut second.state, 0);
+        assert!(adopt_projects(&mut main));
+        assert_eq!(main.workspace.projects.len(), 2);
+        assert_eq!(main.workspace.projects[0].tabs.len(), tabs);
+        assert_eq!(main.session().map(Session::id), Some(moved));
+    }
+
+    #[test]
+    fn a_tab_merged_into_a_project_yet_to_launch_keeps_its_process() {
+        let mut state = State {
+            started: true,
+            ..State::default()
+        };
+        let root = tempfile::tempdir().unwrap();
+        let saved = SavedWorkspace {
+            projects: vec![saved_project(root.path().to_str().unwrap())],
+            ..SavedWorkspace::default()
+        };
+        state.workspace = Workspace::restore(saved);
+        let running = state.spawn_tab("running", Some("sleep 100"), root.path());
+        let session = running.session.id();
+        (state.workspace).adopt_project(Project::new(root.path().to_owned(), vec![running]));
+        launch_active(&mut state);
+        let tabs = &state.workspace.projects[0].tabs;
+        assert_eq!(tabs.len(), 2);
+        assert!(tabs.iter().all(|tab| !tab.awaits_launch()));
+        assert_eq!(tabs[1].session.id(), session);
     }
 
     #[test]

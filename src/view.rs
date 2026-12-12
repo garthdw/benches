@@ -1,4 +1,5 @@
 use std::path::PathBuf;
+use std::rc::Rc;
 
 use libghostty_vt::color::Rgb;
 use libghostty_vt::mouse;
@@ -14,6 +15,7 @@ use crate::app::{
     Confirm, State, answer_full_disk_access, open_project, request_close_project, resolve_confirm,
     run_command, tray_action,
 };
+use crate::drag::{self, DropAreas, Item, Place, draggable};
 use crate::find;
 use crate::input::{self, focus_on_press, pointer_phase, send_pointer};
 use crate::keymap::{Command, chord_hint};
@@ -21,17 +23,23 @@ use crate::palette::{self, open_palette};
 use crate::render;
 use crate::reorder::List;
 use crate::session::{Attention, Session};
-use crate::windows::{move_to_main_window, move_to_new_window, torn_off};
-use crate::workspace::{Project, Status, Tab, Workspace};
+use crate::split::{Axis, DIVIDER, Layout};
+use crate::windows::{move_tab_to_new_window, move_to_main_window, move_to_new_window};
+use crate::workspace::{Project, Slot, Status, Tab, Workspace};
 use benches_core::protocol::{Progress, ProgressKind};
 use benches_core::terminal_input::{Hover, PointerPhase, WheelInput};
 
 pub(crate) const TERMINAL_MARK: u32 = 1;
 pub(crate) const DRAWER_MARK: u32 = 2;
 pub(crate) const OVERLAY_MARK: u32 = 3;
+/// A split's first pane, with the rest after it. `TERMINAL_MARK` is then the area they share.
+pub(crate) const PANE_MARK: u32 = 4;
 const TRAY_BAR_HEIGHT: f32 = 34.0;
 /// Fixed, so the drawer's terminal keeps its size while the drawer slides.
 pub(crate) const DRAWER_HEIGHT: f32 = 300.0;
+const GRIP_HEIGHT: f32 = 10.0;
+/// The share of a pane's height, from its top, where the pointer shows its grip.
+const GRIP_AREA: f32 = 0.1;
 const OVERLAY_INSET: f32 = 40.0;
 const OVERLAY_PADDING: f32 = 6.0;
 const DOT: f32 = 7.0;
@@ -89,44 +97,53 @@ fn dot(color: Color) -> El {
     el().size(DOT, DOT).radius(DOT / 2.0).fill(color)
 }
 
+/// A terminal on screen.
+#[derive(Clone, Copy)]
+pub(crate) enum Pane {
+    /// The active tab, when it isn't split.
+    Tab,
+    /// The tab running this session, in the shown split.
+    Split(u64),
+    Drawer,
+    Overlay,
+}
+
+impl Pane {
+    pub(crate) fn session(self, workspace: &Workspace) -> Option<&Session> {
+        match self {
+            Pane::Tab => workspace.active_session(),
+            Pane::Split(session) => workspace.session_by_id(session),
+            Pane::Drawer => workspace.drawer_session(),
+            Pane::Overlay => workspace.overlay_session(),
+        }
+    }
+}
+
 /// The right padding, where the thumb is drawn, while there is history to scroll.
-fn scrollbar_strip(
-    key: &str,
-    drawer: Option<bool>,
-    pick: fn(&Workspace) -> Option<&Session>,
-) -> El {
+fn scrollbar_strip(key: &str, pane: Pane) -> El {
     el().key(format!("{key}-scrollbar"))
         .pin(None, Some(0.0), Some(0.0), Some(0.0))
         .w(render::PADDING_POINTS)
         .cursor(Cursor::Default)
         .on_hover_change(move |state: &mut State, hovered, tx: &mut Tx| {
-            if let Some(session) = pick(&state.workspace) {
+            if let Some(session) = pane.session(&state.workspace) {
                 session.hover_scrollbar(hovered);
             }
             tx.live_only();
         })
         .on_drag(move |state: &mut State, drag: &mut Drag, tx: &mut Tx| {
             let phase = pointer_phase(drag.phase);
-            focus_on_press(state, drawer, phase, tx);
-            if let Some(session) = pick(&state.workspace) {
+            focus_on_press(state, pane, phase, tx);
+            if let Some(session) = pane.session(&state.workspace) {
                 session.drag_scrollbar(phase, drag.y);
             }
         })
 }
 
-/// A terminal drawn into `mark`, taking pointer input for the session `pick` returns.
-/// Pressing it sends keys to it, so the drawer and the tab each take focus by click.
-fn terminal_surface(
-    mark: u32,
-    key: &str,
-    state: &State,
-    pick: fn(&Workspace) -> Option<&Session>,
-) -> El {
-    let drawer = match mark {
-        OVERLAY_MARK => None,
-        _ => Some(mark == DRAWER_MARK),
-    };
-    let session = pick(&state.workspace);
+/// A terminal drawn into `mark`, taking pointer input for the session `pane` shows.
+/// Pressing it sends keys to it, so the drawer and each tab take focus by click.
+fn terminal_surface(mark: u32, key: &str, state: &State, pane: Pane) -> El {
+    let session = pane.session(&state.workspace);
     let scrollable = session.is_some_and(|session| session.grid().scrollbar.is_some());
     let hover = session.map_or(Hover::Text, Session::hover);
     let cursor = match hover {
@@ -141,14 +158,14 @@ fn terminal_surface(
         // macOS makes Ctrl+click a right click, but a program tracking the mouse expects a
         // left click with Ctrl, as other terminals send.
         .control_click_presses()
-        .children(scrollable.then(|| scrollbar_strip(key, drawer, pick)))
+        .children(scrollable.then(|| scrollbar_strip(key, pane)))
         .on_drag(move |state: &mut State, drag: &mut Drag, tx: &mut Tx| {
             let phase = pointer_phase(drag.phase);
             let button = match tx.button() {
                 PointerButton::Middle => mouse::Button::Middle,
                 _ => mouse::Button::Left,
             };
-            focus_on_press(state, drawer, phase, tx);
+            focus_on_press(state, pane, phase, tx);
             if focusing_click(tx) {
                 return;
             }
@@ -157,14 +174,14 @@ fn terminal_surface(
                 PointerPhase::Press => drag.press_mods(),
                 _ => tx.mods(),
             };
-            let session = pick(&state.workspace);
+            let session = pane.session(&state.workspace);
             send_pointer(session, phase, Some(button), drag.x, drag.y, mods);
         })
         .on_secondary_press_local(move |state: &mut State, event: PointerEvent, tx: &mut Tx| {
             if focusing_click(tx) {
                 return;
             }
-            let session = pick(&state.workspace);
+            let session = pane.session(&state.workspace);
             // Rune reports the right button once, with no separate release.
             for phase in [PointerPhase::Press, PointerPhase::Release] {
                 let button = Some(mouse::Button::Right);
@@ -174,7 +191,7 @@ fn terminal_surface(
                 session.map(|session| (session.id(), (event.window_x, event.window_y)));
         })
         .on_wheel(move |state: &mut State, event: WheelEvent, tx: &mut Tx| {
-            if let Some(session) = pick(&state.workspace) {
+            if let Some(session) = pane.session(&state.workspace) {
                 session.wheel(WheelInput {
                     // Off macOS, Rune turns a Shift+wheel horizontal; a terminal only scrolls.
                     dy: event.unrouted_dy.unwrap_or(event.dy),
@@ -191,7 +208,7 @@ fn terminal_surface(
         return surface;
     }
     surface.on_pointer_move_local(move |state: &mut State, event: PointerEvent, tx: &mut Tx| {
-        let session = pick(&state.workspace);
+        let session = pane.session(&state.workspace);
         send_pointer(
             session,
             PointerPhase::Move,
@@ -328,9 +345,14 @@ fn sidebar_metrics(state: &State) -> (bool, f32, f32) {
     }
 }
 
-fn sidebar(state: &State, cx: &Cx<State>, theme: &tok::Theme, accent: Color) -> El {
+fn sidebar(
+    state: &State,
+    cx: &Cx<State>,
+    theme: &tok::Theme,
+    accent: Color,
+    areas: &DropAreas,
+) -> El {
     let (rail, sidebar_width, sidebar_padding) = sidebar_metrics(state);
-    let spans = List::Projects.spans(cx, state.workspace.projects.len());
     let projects = state
         .workspace
         .projects
@@ -379,9 +401,10 @@ fn sidebar(state: &State, cx: &Cx<State>, theme: &tok::Theme, accent: Color) -> 
                         .on_press(move |state: &mut State| request_close_project(state, index))
                 }))
             };
-            let spans = spans.clone();
-            List::Projects
-                .place(project_tab, state, theme, index, &spans)
+            let project_tab =
+                List::Projects.place(project_tab, state, theme, index, &areas.projects);
+            let item = Item::Project(project.root.clone());
+            draggable(project_tab, item, &project.name)
                 .on_hover_change(move |state: &mut State, hovered, _: &mut Tx| {
                     if hovered {
                         state.hovered_project = Some(index);
@@ -390,14 +413,6 @@ fn sidebar(state: &State, cx: &Cx<State>, theme: &tok::Theme, accent: Color) -> 
                     }
                 })
                 .on_press(move |state: &mut State| state.workspace.select_project(index))
-                .on_drag(move |state: &mut State, drag: &mut Drag, tx: &mut Tx| {
-                    let torn_off = torn_off(drag.window_point(), sidebar_width);
-                    let travel = if torn_off { 0.0 } else { drag.dy };
-                    List::Projects.drag(state, index, travel, &spans, drag, tx);
-                    if drag.phase == Phase::Up && !drag.cancelled() && torn_off {
-                        move_to_new_window(state, index, drag.screen_point());
-                    }
-                })
                 .on_secondary_press(move |state: &mut State, _, tx: &mut Tx| {
                     let to_main = state
                         .is_torn_off()
@@ -442,32 +457,71 @@ fn sidebar(state: &State, cx: &Cx<State>, theme: &tok::Theme, accent: Color) -> 
                 .window_drag(),
         )
         .children(projects)
+        .children(drag::drop_highlight(state, cx, Place::Sidebar))
 }
 
-fn tab_strip(state: &State, cx: &Cx<State>, theme: &tok::Theme, accent: Color) -> El {
+fn tab_menu(state: &State, index: usize) -> Option<PopupMenu> {
+    let project = state.workspace.project()?;
+    let session = project.tabs.get(index)?.session.id();
+    let split = (project.split_of(session)).map(|_| PopupItem::new("unsplit", "Remove from split"));
+    let to_new =
+        (state.workspace.can_move_tab()).then(|| PopupItem::new("move", "Move to new window"));
+    let items: Vec<_> = split.into_iter().chain(to_new).collect();
+    (!items.is_empty()).then(|| PopupMenu::new().items(items))
+}
+
+fn tab_strip(
+    state: &State,
+    cx: &Cx<State>,
+    theme: &tok::Theme,
+    accent: Color,
+    areas: &DropAreas,
+) -> El {
     let (_, sidebar_width, _) = sidebar_metrics(state);
     let tabs = state.workspace.project().map_or_else(Vec::new, |project| {
-        let spans = List::Tabs.spans(cx, project.tabs.len());
+        let split = project.shown_split();
         project
             .tabs
             .iter()
             .enumerate()
             .map(|(index, tab)| {
-                let spans = spans.clone();
-                let tab = pill(
+                let session = tab.session.id();
+                let active = index == project.active_tab;
+                let key = List::Tabs.key(index);
+                let label = tab.label();
+                let pill = pill(
                     theme,
-                    List::Tabs.key(index),
-                    tab.label(),
-                    index == project.active_tab,
+                    key.clone(),
+                    label,
+                    active,
                     attention_dot(accent, tab.session.attention()),
                 )
                 .children(progress_bar(theme, accent, tab.progress))
                 .max_w(TAB_MAX_WIDTH);
-                List::Tabs
-                    .place(tab, state, theme, index, &spans)
+                let tab = if !active && split.is_some_and(|split| split.contains(session)) {
+                    pill.fill(theme.control_track)
+                } else {
+                    pill
+                };
+                let tab = List::Tabs.place(tab, state, theme, index, &areas.tabs);
+                draggable(tab, Item::Tab(session), label)
                     .on_press(move |state: &mut State| state.workspace.select_tab(index))
-                    .on_drag(move |state: &mut State, drag: &mut Drag, tx: &mut Tx| {
-                        List::Tabs.drag(state, index, drag.dx, &spans, drag, tx);
+                    .on_secondary_press(move |state: &mut State, _, tx: &mut Tx| {
+                        let Some(menu) = tab_menu(state, index) else {
+                            return;
+                        };
+                        tx.popup_menu(menu, &key, move |state: &mut State, picked, _| {
+                            let Some((project, Slot::Tab(index))) = state.workspace.locate(session)
+                            else {
+                                return;
+                            };
+                            state.workspace.select_project(project);
+                            match picked {
+                                Some("unsplit") => state.workspace.unsplit_tab(index),
+                                Some("move") => move_tab_to_new_window(state, session, None),
+                                _ => {}
+                            }
+                        });
                     })
             })
             .collect()
@@ -505,6 +559,7 @@ fn tab_strip(state: &State, cx: &Cx<State>, theme: &tok::Theme, accent: Color) -
                     .color(theme.text_secondary),
             )
         }))
+        .children(drag::drop_highlight(state, cx, Place::Strip))
 }
 
 pub(crate) fn keycap(theme: &tok::Theme, hint: impl Into<String>) -> El {
@@ -875,16 +930,11 @@ fn drawer(
                 .border(1.0, theme.card_border)
                 .children(header)
                 .child(
-                    terminal_surface(
-                        DRAWER_MARK,
-                        "drawer-terminal",
-                        state,
-                        Workspace::drawer_session,
-                    )
-                    .w_full()
-                    .grow(1.0)
-                    .min_h(0.0)
-                    .children(overlays),
+                    terminal_surface(DRAWER_MARK, "drawer-terminal", state, Pane::Drawer)
+                        .w_full()
+                        .grow(1.0)
+                        .min_h(0.0)
+                        .children(overlays),
                 ),
         )
 }
@@ -911,23 +961,206 @@ fn overlay_layer(state: &State, theme: &tok::Theme, overlays: Vec<El>) -> El {
                 // Keeps clicks inside the panel from reaching the layer, which hides it.
                 .on_press(|_: &mut State| {})
                 .child(
-                    terminal_surface(
-                        OVERLAY_MARK,
-                        "overlay-terminal",
-                        state,
-                        Workspace::overlay_session,
-                    )
-                    .w_full()
-                    .grow(1.0)
-                    .min_h(0.0)
-                    .children(overlays),
+                    terminal_surface(OVERLAY_MARK, "overlay-terminal", state, Pane::Overlay)
+                        .w_full()
+                        .grow(1.0)
+                        .min_h(0.0)
+                        .children(overlays),
                 ),
         )
+}
+
+pub(crate) fn pane_key(session: u64) -> String {
+    format!("pane-{session}")
+}
+
+/// Builds a split's panes and the dividers between them, counting both as it goes.
+struct SplitView<'a> {
+    state: &'a State,
+    cx: &'a Cx<State>,
+    theme: &'a tok::Theme,
+    panes: u32,
+    dividers: usize,
+    /// What goes over the pane with the keys.
+    overlays: Vec<El>,
+}
+
+impl SplitView<'_> {
+    fn build(&mut self, layout: &Layout<u64>) -> El {
+        let (axis, share, first, second) = match layout {
+            Layout::Pane(session) => return self.pane(*session),
+            Layout::Split {
+                axis,
+                share,
+                first,
+                second,
+            } => (*axis, *share, first, second),
+        };
+        let index = self.dividers;
+        self.dividers += 1;
+        let key = format!("split-{index}");
+        let area = self.cx.layout(&key);
+        let side = |child: El, share: f32| match axis {
+            Axis::Row => row().w(0.0).min_w(0.0).h_full().grow(share).child(child),
+            Axis::Column => col().h(0.0).min_h(0.0).w_full().grow(share).child(child),
+        };
+        let first = side(self.build(first), share);
+        let second = side(self.build(second), 1.0 - share);
+        let (split, divider, line, cursor) = match axis {
+            Axis::Row => (
+                row(),
+                row().w(DIVIDER).h_full(),
+                el().w(1.0).h_full(),
+                Cursor::ResizeColumn,
+            ),
+            Axis::Column => (
+                col(),
+                col().h(DIVIDER).w_full(),
+                el().h(1.0).w_full(),
+                Cursor::ResizeRow,
+            ),
+        };
+        let divider = divider
+            .key(format!("divider-{index}"))
+            .center()
+            .fill(self.theme.bg.alpha(self.state.background_opacity()))
+            .cursor(cursor)
+            .child(line.fill(self.theme.indicator))
+            .on_drag(move |state: &mut State, drag: &mut Drag, tx: &mut Tx| {
+                let (Some([left, top, width, height]), Phase::Move) = (area, drag.phase) else {
+                    return;
+                };
+                let [x, y] = drag.window_point();
+                let share = match axis {
+                    Axis::Row => (x - left) / width,
+                    Axis::Column => (y - top) / height,
+                };
+                state.workspace.set_split_share(index, share);
+                tx.instant();
+            });
+        split
+            .key(key)
+            .w_full()
+            .h_full()
+            .child(first)
+            .child(divider)
+            .child(second)
+    }
+
+    fn pane(&mut self, session: u64) -> El {
+        let mark = PANE_MARK + self.panes;
+        self.panes += 1;
+        let active = self.state.workspace.active_session().map(Session::id);
+        let overlays = if active == Some(session) {
+            std::mem::take(&mut self.overlays)
+        } else {
+            Vec::new()
+        };
+        let key = pane_key(session);
+        terminal_surface(mark, &key, self.state, Pane::Split(session))
+            .w_full()
+            .h_full()
+            .children(split_highlight(self.state, self.cx, session, &key))
+            .children(self.grip(session))
+            .children(overlays)
+    }
+
+    /// Holds the pane's tab for a drag, as its pill in the strip does, while the pointer is near
+    /// the pane's top. It sits in the padding above the text.
+    fn grip(&self, session: u64) -> Option<El> {
+        let project = self.state.workspace.project()?;
+        let tab = project.tabs.get(project.position(session)?)?;
+        let bar = el()
+            .size(24.0, 3.0)
+            .radius(1.5)
+            .fill(self.theme.text_secondary.alpha(0.6));
+        let grip = reactive(self.theme, row())
+            .key(format!("grip-{session}"))
+            .role("button")
+            .label("Move tab")
+            .size(48.0, GRIP_HEIGHT)
+            .radius(GRIP_HEIGHT / 2.0)
+            .center()
+            .cursor(Cursor::Grab)
+            .child(bar)
+            .on_press(move |state: &mut State| state.workspace.reveal(session));
+        let grip = draggable(grip, Item::Pane(session), tab.label());
+        let shown = self.state.grip_shown == Some(session);
+        let near_top = row()
+            .key(format!("grip-area-{session}"))
+            .pin(Some(0.0), Some(0.0), Some(0.0), None)
+            .h_frac(GRIP_AREA)
+            .items_start()
+            .justify_center()
+            // Not a hit target, so the terminal under it keeps its presses and selection.
+            .on_hover_change(move |state: &mut State, inside, _: &mut Tx| {
+                if inside {
+                    state.grip_shown = Some(session);
+                } else if state.grip_shown == Some(session) {
+                    state.grip_shown = None;
+                }
+            })
+            .children(shown.then_some(grip));
+        Some(near_top)
+    }
+}
+
+/// Covers the half of the terminal keyed `key` that the dragged tab would take.
+fn split_highlight(state: &State, cx: &Cx<State>, session: u64, key: &str) -> Option<El> {
+    let Some(Place::Split(pane, edge)) = state.drop_place else {
+        return None;
+    };
+    if pane != session {
+        return None;
+    }
+    let [left, top, width, height] = edge.half(cx.layout_size(key)?);
+    Some(
+        el().key("drop-highlight")
+            .absolute(left, top)
+            .size(width, height)
+            .fill(cx.accent().alpha(0.2)),
+    )
+}
+
+/// The active tab's terminal, or those of the split it is in, under `overlays`. Those in
+/// `focused` go over the terminal with the keys.
+fn terminal_area(
+    state: &State,
+    cx: &Cx<State>,
+    theme: &tok::Theme,
+    focused: Vec<El>,
+    overlays: Vec<El>,
+) -> El {
+    let key = "terminal";
+    let area = match state.shown_split() {
+        Some(split) => {
+            let mut view = SplitView {
+                state,
+                cx,
+                theme,
+                panes: 0,
+                dividers: 0,
+                overlays: focused,
+            };
+            effect(TERMINAL_MARK).key(key).child(
+                el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+                    .child(view.build(split)),
+            )
+        }
+        None => {
+            let session = state.workspace.active_session().map_or(0, Session::id);
+            terminal_surface(TERMINAL_MARK, key, state, Pane::Tab)
+                .children(split_highlight(state, cx, session, key))
+                .children(focused)
+        }
+    };
+    area.w_full().grow(1.0).min_h(0.0).children(overlays)
 }
 
 pub(crate) fn view(state: &State, cx: &mut Cx<State>) -> El {
     let theme = chrome_theme(state.config.theme.background);
     let accent = cx.accent();
+    let areas = Rc::new(DropAreas::new(state, cx, sidebar_metrics(state).1));
     let mut overlays = Vec::new();
     if state.workspace.projects.is_empty() {
         overlays.push(
@@ -977,6 +1210,7 @@ pub(crate) fn view(state: &State, cx: &mut Cx<State>) -> El {
     let focus_overlays = focus_overlays(state, &theme);
     let project = state.workspace.project();
     let drawer_focused = project.is_some_and(|project| project.drawer_focused);
+    let mut tab_overlays = Vec::new();
     let mut drawer_overlays = Vec::new();
     let mut overlay_overlays = Vec::new();
     if project.is_some_and(|project| project.overlay_open) {
@@ -984,7 +1218,7 @@ pub(crate) fn view(state: &State, cx: &mut Cx<State>) -> El {
     } else if drawer_focused {
         drawer_overlays = focus_overlays;
     } else {
-        overlays.extend(focus_overlays);
+        tab_overlays = focus_overlays;
     }
     let opacity = state.background_opacity();
     let tray_bar = project.and_then(|project| tray_bar(project, &theme, accent, opacity));
@@ -997,24 +1231,22 @@ pub(crate) fn view(state: &State, cx: &mut Cx<State>) -> El {
         .h_full()
         .grow(1.0)
         .min_w(0.0)
-        .child(tab_strip(state, cx, &theme, accent))
-        .child(
-            terminal_surface(TERMINAL_MARK, "terminal", state, Workspace::active_session)
-                .w_full()
-                .grow(1.0)
-                .min_h(0.0)
-                .children(overlays),
-        )
+        .child(tab_strip(state, cx, &theme, accent, &areas))
+        .child(terminal_area(state, cx, &theme, tab_overlays, overlays))
         .children(tray_bar)
         .children(drawer)
         .children(overlay);
     let palette = palette::view(state, &theme, accent);
     // Each surface fills itself, so a translucent root would stack its alpha under theirs.
-    let root = row().w_full().h_full().fill(if opacity < 1.0 {
-        Color::TRANSPARENT
-    } else {
-        theme.bg
-    });
+    let root = row()
+        .key("window")
+        .w_full()
+        .h_full()
+        .fill(if opacity < 1.0 {
+            Color::TRANSPARENT
+        } else {
+            theme.bg
+        });
     // Without a native blur, Rune would cover the window with its near-opaque fallback tint.
     let native_blur = (cfg!(target_os = "macos") && !rune::is_headless())
         || cx.window_backdrop_supported(WindowBackdrop::Blur);
@@ -1023,20 +1255,22 @@ pub(crate) fn view(state: &State, cx: &mut Cx<State>) -> El {
     } else {
         root
     };
-    root.child(
-        el().key("repaint")
-            .absolute(0.0, 0.0)
-            .size(0.0, 0.0)
-            .live_opacity(&state.repaint.live),
-    )
-    .on_drop_files(|state: &mut State, paths: &[PathBuf], _: &mut Tx| {
-        for path in paths.iter().filter(|path| path.is_dir()) {
-            open_project(state, path.clone());
-        }
-    })
-    .child(sidebar(state, cx, &theme, accent))
-    .child(terminal)
-    .children(palette)
+    let root = root
+        .child(
+            el().key("repaint")
+                .absolute(0.0, 0.0)
+                .size(0.0, 0.0)
+                .live_opacity(&state.repaint.live),
+        )
+        .on_drop_files(|state: &mut State, paths: &[PathBuf], _: &mut Tx| {
+            for path in paths.iter().filter(|path| path.is_dir()) {
+                open_project(state, path.clone());
+            }
+        })
+        .child(sidebar(state, cx, &theme, accent, &areas))
+        .child(terminal)
+        .children(palette);
+    drag::drop_target(root, state, cx, &theme, areas)
 }
 
 pub(crate) fn window_title(workspace: &Workspace) -> String {

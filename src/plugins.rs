@@ -16,7 +16,7 @@ use benches_plugin::{
 use rune::Tx;
 use serde_json::Value;
 
-use crate::app::{State, open_project, open_tab, open_tray, run_command};
+use crate::app::{State, move_project, open_project, open_tab, open_tray, run_command};
 use crate::keymap::Command;
 use crate::palette::{
     Action, CancelOnDrop, Outcome, Page, PageRow, RowAction, open_page, open_palette_with,
@@ -280,21 +280,25 @@ fn outcome(answer: Answer, call: &PluginCall) -> Result<Outcome> {
 
 /// A row of a page `call` answered, whose own invoke goes to the same plugin.
 fn page_row(row: Row, call: &PluginCall) -> PageRow {
-    let action = match row.enter {
+    let action = |enter| match enter {
         Enter::Effects(effects) => Action::Effects(row.label.clone(), effects),
         Enter::Invoke { invoke } => Action::Plugin(PluginCall {
             contribution: invoke,
             label: row.label.clone(),
             arg: None,
-            data: row.data,
+            data: row.data.clone(),
             ..call.clone()
         }),
     };
     PageRow {
+        action: action(row.enter),
+        alternative: row.alt.map(|alt| RowAction {
+            hint: alt.hint,
+            action: action(alt.enter),
+        }),
         label: row.label,
         detail: row.detail,
         keywords: row.keywords,
-        action,
     }
 }
 
@@ -330,6 +334,7 @@ fn run_effect(state: &mut State, effect: &Effect, tx: &mut Tx) -> Result<()> {
                 .with_context(|| format!("No open project at {}", root.display()))?;
             state.workspace.select_project(index);
         }
+        Effect::MoveProject { path } => move_project(state, path),
         Effect::RunCommand { id } => {
             let torn_off = state.is_torn_off();
             let spec = Command::from_id(id)
@@ -421,7 +426,7 @@ printf '%s\n' "$line" > request.json
 id=$(printf '%s' "$line" | sed 's/.*"id":\([0-9]*\).*/\1/')
 case "$line" in
 *'"contribution":"list"'*)
-    printf '{"id":%s,"rows":[{"label":"main","detail":"~/dev/main","enter":[{"open_project":{"path":"/dev/main"}}]},{"label":"feature","data":{"n":1},"enter":{"invoke":"open"}}]}\n' "$id" ;;
+    printf '{"id":%s,"rows":[{"label":"main","detail":"~/dev/main","enter":[{"open_project":{"path":"/dev/main"}}]},{"label":"feature","data":{"n":1},"enter":{"invoke":"open"},"alt":{"hint":"move here","enter":[{"move_project":{"path":"/dev/feature"}}]}}]}\n' "$id" ;;
 *'"contribution":"open"'*)
     printf '{"id":%s,"effects":[{"open_project":{"path":"/dev/feature"}}]}\n' "$id" ;;
 *'"contribution":"fail"'*)
@@ -567,6 +572,23 @@ esac"#;
         assert_eq!(request.contribution, "open");
         assert_eq!(request.data, Some(serde_json::json!({"n": 1})));
         assert_eq!(request.context.project.unwrap().name, "benches");
+    }
+
+    #[test]
+    fn command_enter_runs_a_rows_alternative_which_moves_the_project() {
+        let (_dir, mut runtime) = plugin_runtime();
+        let projects = runtime.state.workspace.projects.len();
+        type_and_enter(&mut runtime, "stub feature");
+        wait_for_answer(&mut runtime);
+        runtime.frame(1000.0);
+        assert!(runtime.find("palette-alternative").is_some());
+        press(&mut runtime, Key::Enter, command());
+        let workspace = &runtime.state.workspace;
+        assert_eq!(workspace.projects.len(), projects);
+        let project = workspace.project().unwrap();
+        assert_eq!(project.root, Path::new("/dev/feature"));
+        assert_eq!(project.name, "feature");
+        assert!(!runtime.state.palette.open);
     }
 
     #[test]
