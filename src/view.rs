@@ -21,8 +21,10 @@ use crate::palette::{self, open_palette};
 use crate::render;
 use crate::reorder::List;
 use crate::session::{Attention, Session};
-use crate::windows::{move_to_main_window, move_to_new_window, torn_off};
-use crate::workspace::{Project, Status, Tab, Workspace};
+use crate::windows::{
+    move_tab_to_new_window, move_to_main_window, move_to_new_window, tab_torn_off, torn_off,
+};
+use crate::workspace::{Project, Slot, Status, Tab, Workspace};
 use benches_core::protocol::{Progress, ProgressKind};
 use benches_core::terminal_input::{Hover, PointerPhase, WheelInput};
 
@@ -450,8 +452,14 @@ fn sidebar(state: &State, cx: &Cx<State>, theme: &tok::Theme, accent: Color) -> 
         .children(projects)
 }
 
+fn tab_menu(state: &State) -> Option<PopupMenu> {
+    (state.workspace.can_move_tab())
+        .then(|| PopupMenu::new().item(PopupItem::new("move", "Move to new window")))
+}
+
 fn tab_strip(state: &State, cx: &Cx<State>, theme: &tok::Theme, accent: Color) -> El {
     let (_, sidebar_width, _) = sidebar_metrics(state);
+    let window = cx.layout("window").unwrap_or_default();
     let tabs = state.workspace.project().map_or_else(Vec::new, |project| {
         let spans = List::Tabs.spans(cx, project.tabs.len());
         project
@@ -460,9 +468,11 @@ fn tab_strip(state: &State, cx: &Cx<State>, theme: &tok::Theme, accent: Color) -
             .enumerate()
             .map(|(index, tab)| {
                 let spans = spans.clone();
+                let session = tab.session.id();
+                let key = List::Tabs.key(index);
                 let tab = pill(
                     theme,
-                    List::Tabs.key(index),
+                    key.clone(),
                     tab.label(),
                     index == project.active_tab,
                     attention_dot(accent, tab.session.attention()),
@@ -473,7 +483,27 @@ fn tab_strip(state: &State, cx: &Cx<State>, theme: &tok::Theme, accent: Color) -
                     .place(tab, state, theme, index, &spans)
                     .on_press(move |state: &mut State| state.workspace.select_tab(index))
                     .on_drag(move |state: &mut State, drag: &mut Drag, tx: &mut Tx| {
-                        List::Tabs.drag(state, index, drag.dx, &spans, drag, tx);
+                        let torn_off = tab_torn_off(drag.window_point(), window);
+                        let travel = if torn_off { 0.0 } else { drag.dx };
+                        List::Tabs.drag(state, index, travel, &spans, drag, tx);
+                        if drag.phase == Phase::Up && !drag.cancelled() && torn_off {
+                            move_tab_to_new_window(state, index, drag.screen_point());
+                        }
+                    })
+                    .on_secondary_press(move |state: &mut State, _, tx: &mut Tx| {
+                        let Some(menu) = tab_menu(state) else {
+                            return;
+                        };
+                        tx.popup_menu(menu, &key, move |state: &mut State, picked, _| {
+                            let Some((project, Slot::Tab(index))) = state.workspace.locate(session)
+                            else {
+                                return;
+                            };
+                            state.workspace.select_project(project);
+                            if picked == Some("move") {
+                                move_tab_to_new_window(state, index, None);
+                            }
+                        });
                     })
             })
             .collect()
@@ -1006,11 +1036,15 @@ pub(crate) fn view(state: &State, cx: &mut Cx<State>) -> El {
         .children(overlay);
     let palette = palette::view(state, &theme, accent);
     // Each surface fills itself, so a translucent root would stack its alpha under theirs.
-    let root = row().w_full().h_full().fill(if opacity < 1.0 {
-        Color::TRANSPARENT
-    } else {
-        theme.bg
-    });
+    let root = row()
+        .key("window")
+        .w_full()
+        .h_full()
+        .fill(if opacity < 1.0 {
+            Color::TRANSPARENT
+        } else {
+            theme.bg
+        });
     // Without a native blur, Rune would cover the window with its near-opaque fallback tint.
     let native_blur = (cfg!(target_os = "macos") && !rune::is_headless())
         || cx.window_backdrop_supported(WindowBackdrop::Blur);

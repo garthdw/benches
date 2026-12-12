@@ -23,9 +23,9 @@ use crate::secure_input::SecureInput;
 use crate::session::{Attention, Retarget, Session};
 use crate::view::{DRAWER_MARK, OVERLAY_MARK, TERMINAL_MARK, view, window_title};
 use crate::windows::{
-    Fleet, MAIN_WINDOW, WindowId, adopt_config, adopt_projects, move_to_main_window,
-    move_to_new_window, on_close, on_close_request, on_quit, on_quit_request, quit_waits,
-    reload_config,
+    Fleet, MAIN_WINDOW, WindowId, adopt_config, adopt_projects, move_tab_to_new_window,
+    move_to_main_window, move_to_new_window, on_close, on_close_request, on_quit, on_quit_request,
+    quit_waits, reload_config,
 };
 use crate::workspace::{Project, SavedWorkspace, Slot, Status, Tab, Workspace};
 use anyhow::Context;
@@ -359,7 +359,12 @@ fn launch_active(state: &mut State) {
         return;
     }
     project.launched = true;
-    for index in 0..project.tabs.len() {
+    // Tabs another window handed over may already run beside the restored ones.
+    let waiting: Vec<usize> = (project.tabs.iter().enumerate())
+        .filter(|(_, tab)| tab.awaits_launch())
+        .map(|(index, _)| index)
+        .collect();
+    for index in waiting {
         respawn(state, active, Slot::Tab(index));
     }
 }
@@ -662,6 +667,12 @@ pub(crate) fn run_command(state: &mut State, command: Command, tx: &mut Tx) {
             pick_folder(tx, Some(state.config.working_directory.clone()), false)
         }
         Command::ChangeFolder => pick_folder(tx, None, true),
+        Command::MoveTabToNewWindow => {
+            let tab = state.workspace.project().map(|project| project.active_tab);
+            if let Some(index) = tab {
+                move_tab_to_new_window(state, index, None);
+            }
+        }
         Command::MoveToNewWindow => move_to_new_window(state, state.workspace.active, None),
         Command::MoveToMainWindow => move_to_main_window(state, state.workspace.active),
         Command::MergeIntoMain => tx.close_window(),
@@ -3103,6 +3114,64 @@ mod tests {
         let mut after = before;
         after.rotate_left(1);
         assert_eq!(order(&runtime), after);
+    }
+
+    fn sessions(runtime: &Runtime<State>) -> Vec<u64> {
+        let tabs = &runtime.state.workspace.projects[0].tabs;
+        tabs.iter().map(|tab| tab.session.id()).collect()
+    }
+
+    #[test]
+    fn dragging_a_tab_out_of_the_window_gives_it_a_window_of_its_own() {
+        let mut runtime = workspace_runtime();
+        let before = sessions(&runtime);
+        let root = runtime.state.active_root().unwrap();
+        drag_item(&mut runtime, "tab-1", (400.0, 700.0));
+        assert_eq!(sessions(&runtime), [before[0], before[2]]);
+        let moved = runtime.state.fleet.take(1);
+        let [project] = &moved[..] else {
+            panic!("{} projects", moved.len());
+        };
+        assert_eq!(project.root, root);
+        assert_eq!(project.active_tab().unwrap().session.id(), before[1]);
+    }
+
+    #[test]
+    fn a_torn_off_tab_comes_back_to_its_project() {
+        let mut main = workspace_state();
+        let project = &main.workspace.projects[0];
+        let (tabs, moved) = (project.tabs.len(), project.tabs[0].session.id());
+        move_tab_to_new_window(&mut main, 0, None);
+        main.workspace.select_project(1);
+        let mut second = second_window(&main.fleet, 1);
+        assert_eq!(second.state.session().map(Session::id), Some(moved));
+        move_to_main_window(&mut second.state, 0);
+        assert!(adopt_projects(&mut main));
+        assert_eq!(main.workspace.projects.len(), 2);
+        assert_eq!(main.workspace.projects[0].tabs.len(), tabs);
+        assert_eq!(main.session().map(Session::id), Some(moved));
+    }
+
+    #[test]
+    fn a_tab_merged_into_a_project_yet_to_launch_keeps_its_process() {
+        let mut state = State {
+            started: true,
+            ..State::default()
+        };
+        let root = tempfile::tempdir().unwrap();
+        let saved = SavedWorkspace {
+            projects: vec![saved_project(root.path().to_str().unwrap())],
+            ..SavedWorkspace::default()
+        };
+        state.workspace = Workspace::restore(saved);
+        let running = state.spawn_tab("running", Some("sleep 100"), root.path());
+        let session = running.session.id();
+        (state.workspace).adopt_project(Project::new(root.path().to_owned(), vec![running]));
+        launch_active(&mut state);
+        let tabs = &state.workspace.projects[0].tabs;
+        assert_eq!(tabs.len(), 2);
+        assert!(tabs.iter().all(|tab| !tab.awaits_launch()));
+        assert_eq!(tabs[1].session.id(), session);
     }
 
     #[test]

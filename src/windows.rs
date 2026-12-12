@@ -160,16 +160,16 @@ impl Fleet {
     }
 
     /// Records `window`'s layout at quit. Once the main window's is in, answers its layout with
-    /// the other windows' projects after its own, so whichever window quits last saves them all.
+    /// the other windows' projects after its own or joined to them, so whichever window quits last saves them all.
     /// Torn-off windows are not restored: their projects come back in the main window.
     pub fn deposit(&self, window: WindowId, layout: SavedWorkspace) -> Option<SavedWorkspace> {
         let mut windows = self.0.borrow_mut();
         windows.saved.insert(window, layout);
         let mut merged = windows.saved.get(&MAIN_WINDOW)?.clone();
         let others = windows.saved.iter().filter(|(id, _)| **id != MAIN_WINDOW);
-        merged
-            .projects
-            .extend(others.flat_map(|(_, layout)| layout.projects.clone()));
+        for project in others.flat_map(|(_, layout)| &layout.projects) {
+            merged.add_project(project);
+        }
         Some(merged)
     }
 
@@ -269,6 +269,7 @@ impl Fleet {
 }
 
 const TEAR_OFF_DISTANCE: f32 = 48.0;
+const TAB_TEAR_OFF_DISTANCE: f32 = 16.0;
 /// Longer than `terminate`'s grace before it kills, so stubborn processes are killed too.
 const QUIT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
 
@@ -339,9 +340,36 @@ pub(crate) fn move_to_new_window(state: &mut State, index: usize, position: Opti
     if state.workspace.projects.len() < 2 {
         return;
     }
-    let Some(project) = release_project(state, index) else {
+    if let Some(project) = release_project(state, index) {
+        open_in_new_window(state, project, position);
+    }
+}
+
+/// Hands tab `index` of the active project, still running, to a new window, in a project for the
+/// same folder. A project's only tab takes the project along.
+pub(crate) fn move_tab_to_new_window(
+    state: &mut State,
+    index: usize,
+    position: Option<(i32, i32)>,
+) {
+    let Some(project) = state.workspace.project() else {
         return;
     };
+    if project.tabs.len() < 2 {
+        move_to_new_window(state, state.workspace.active, position);
+        return;
+    }
+    let Some(session) = project.tabs.get(index).map(|tab| tab.session.id()) else {
+        return;
+    };
+    let root = project.root.clone();
+    release_confirms(state, &[session]);
+    if let Some(tab) = state.workspace.take_tab(index) {
+        open_in_new_window(state, Project::new(root, vec![tab]), position);
+    }
+}
+
+fn open_in_new_window(state: &State, project: Project, position: Option<(i32, i32)>) {
     let window = state.fleet.reserve_window();
     state.fleet.send(window, project);
     let (config, paths) = (state.config.clone(), state.paths.clone());
@@ -373,21 +401,35 @@ fn hand_to_main(state: &State, project: Project) {
     }
 }
 
-/// Takes project `index` out of this window. Its sessions' pending confirms go first, refusing
-/// their clipboard reads while the sessions are still here to answer, so no program waits on one.
+/// Takes project `index` out of this window.
 fn release_project(state: &mut State, index: usize) -> Option<Project> {
     let project = state.workspace.projects.get(index)?;
     let sessions: Vec<u64> = project.tabs().map(|tab| tab.session.id()).collect();
+    release_confirms(state, &sessions);
+    state.workspace.take_project(index)
+}
+
+/// Drops the pending confirms of `sessions` before they leave this window, refusing their
+/// clipboard reads while they are still here to answer, so no program waits on one.
+fn release_confirms(state: &mut State, sessions: &[u64]) {
     dismiss_confirms(state, |_, confirm| {
         !(confirm.session()).is_some_and(|session| sessions.contains(&session))
     });
-    state.workspace.take_project(index)
 }
 
 /// Whether a project dragged from the sidebar was let go far enough outside it, or off the
 /// window's top or left edge, to leave for a window of its own.
 pub(crate) fn torn_off([x, y]: [f32; 2], sidebar_width: f32) -> bool {
     x < 0.0 || y < 0.0 || x > sidebar_width + TEAR_OFF_DISTANCE
+}
+
+/// Whether a tab was let go far enough outside the `window` to leave for one of its own. The
+/// strip runs along the window's top, so a drag that only strays past the edge still reorders.
+pub(crate) fn tab_torn_off([x, y]: [f32; 2], [left, top, width, height]: [f32; 4]) -> bool {
+    let outside = |at: f32, start: f32, length: f32| {
+        at < start - TAB_TEAR_OFF_DISTANCE || at > start + length + TAB_TEAR_OFF_DISTANCE
+    };
+    outside(x, left, width) || outside(y, top, height)
 }
 
 /// The config at launch, read before any window opens, as it decides whether they are
@@ -456,7 +498,7 @@ pub(crate) fn adopt_projects(state: &mut State) -> bool {
         for retarget in project.tabs_mut().filter_map(|tab| tab.retarget.as_ref()) {
             retarget.set(waker.clone());
         }
-        state.workspace.add_project(project);
+        state.workspace.adopt_project(project);
     }
     adopted
 }

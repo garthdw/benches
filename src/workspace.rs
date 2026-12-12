@@ -72,6 +72,11 @@ impl Tab {
         };
     }
 
+    /// A restored tab whose process has yet to start.
+    pub fn awaits_launch(&self) -> bool {
+        self.status == Status::Running && self.retarget.is_none()
+    }
+
     pub fn runs_program(&self) -> bool {
         self.status == Status::Running && (self.command.is_some() || self.session.busy())
     }
@@ -340,19 +345,58 @@ impl Workspace {
 
     /// Closes the active tab, and the project with its last tab. Dropping the session ends its process.
     pub fn close_tab(&mut self) {
-        let Some(project) = self.project_mut() else {
-            return;
-        };
-        if project.active_tab >= project.tabs.len() {
-            return;
+        if let Some(project) = self.project() {
+            self.take_tab(project.active_tab);
         }
-        project.tabs.remove(project.active_tab);
+    }
+
+    /// Removes tab `index` of the active project with its process still running, and the project
+    /// with its last tab. The selected tab stays selected.
+    pub fn take_tab(&mut self, index: usize) -> Option<Tab> {
+        let project = self.project_mut()?;
+        if index >= project.tabs.len() {
+            return None;
+        }
+        let tab = project.tabs.remove(index);
         if project.tabs.is_empty() {
             self.projects.remove(self.active);
             self.active = self.active.min(self.projects.len().saturating_sub(1));
+        } else if index < project.active_tab {
+            project.active_tab -= 1;
         } else {
             project.active_tab = project.active_tab.min(project.tabs.len() - 1);
         }
+        self.show_active();
+        Some(tab)
+    }
+
+    /// Whether a tab of the active project can leave without emptying the window.
+    pub fn can_move_tab(&self) -> bool {
+        self.project()
+            .is_some_and(|project| project.tabs.len() > 1 || self.projects.len() > 1)
+    }
+
+    /// Takes in a project from another window. One already here for the same folder gets its
+    /// tabs and processes, as after a tab moved to a window of its own comes back.
+    pub fn adopt_project(&mut self, mut project: Project) {
+        let Some(index) = self.project_index(&project.root) else {
+            self.add_project(project);
+            return;
+        };
+        let here = &mut self.projects[index];
+        if !project.tabs.is_empty() {
+            here.active_tab = here.tabs.len() + project.active_tab;
+        }
+        here.tabs.append(&mut project.tabs);
+        here.tray.append(&mut project.tray);
+        if here.overlay.is_none() {
+            here.overlay = project.overlay;
+            here.overlay_open = project.overlay_open;
+        } else {
+            here.tabs.extend(project.overlay);
+        }
+        here.launched &= project.launched;
+        self.active = index;
         self.show_active();
     }
 
@@ -634,6 +678,19 @@ pub struct SavedWorkspace {
     #[serde(default)]
     pub full_disk_access_asked: bool,
     pub projects: Vec<SavedProject>,
+}
+
+impl SavedWorkspace {
+    /// Adds another window's project, with its tabs going to one here for the same folder.
+    pub fn add_project(&mut self, project: &SavedProject) {
+        let here = (self.projects.iter_mut()).find(|here| here.root == project.root);
+        let Some(here) = here else {
+            self.projects.push(project.clone());
+            return;
+        };
+        here.tabs.extend_from_slice(&project.tabs);
+        here.tray.extend_from_slice(&project.tray);
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -1200,6 +1257,19 @@ mod tests {
             command: Some(title.to_owned()),
             cwd: None,
         }
+    }
+
+    #[test]
+    fn another_windows_tabs_are_saved_with_their_project() {
+        let mut saved = SavedWorkspace {
+            projects: vec![saved_project("/a", 1)],
+            ..SavedWorkspace::default()
+        };
+        saved.add_project(&saved_project("/a", 0));
+        saved.add_project(&saved_project("/b", 0));
+        assert_eq!(saved.projects.len(), 2);
+        assert_eq!(saved.projects[0].tabs.len(), 4);
+        assert_eq!(saved.projects[0].active_tab, 1);
     }
 
     fn saved_project(root: &str, active_tab: usize) -> SavedProject {
