@@ -20,8 +20,14 @@ impl Compositor<State> for TerminalCompositor {
         }
         let (device, queue, size, clear) = (f.device, f.queue, f.size, f.rt.clear_color());
         f.ui.prepare(device, queue, &mut f.rt.text.atlas, &f.rt.instances, size);
-        let state = &f.rt.state;
-        f.ui.draw_with(f.encoder, f.target, clear, &mut |pass, site| self.draw(device, queue, state, pass, site));
+        let mut changed = false;
+        for site in &f.ui.effect_sites() {
+            changed |= self.prepare(device, queue, &f.rt.state, site);
+        }
+        if !changed {
+            f.effects_unchanged(); // with `partial_frames`, only changed regions redraw
+        }
+        f.ui.draw_with(f.encoder, f.target, clear, &mut |pass, site| self.draw(pass, site));
     }
 }
 ```
@@ -38,7 +44,7 @@ Register with `App::new(spec).compositor(..)`. It runs in the window and in head
 - `effect()` returns a normal `El`, so handlers, keys, sizing and children chain as usual.
 - **Device changes and loss:** everything made on `f.device`, and any CPU state that indexes it (atlas placements, job ids), belongs in the struct rebuilt when `f.device_key()` changes. A lost device reaches the compositor as `release_gpu()`, called right after Rune drops the device, then a new key on a later frame. Benches keeps the default no-op `release_gpu` and rebuilds on the key, building pipelines inside `render`; `f.gpu_handle()` and `rune::prewarm_gpu_with` (macOS) would let a worker build them off the frame instead (see [references/api.md](references/api.md)); dropping early only matters on Windows D3D12, where a removed device's resources block making a new one; see [references/metal-backend.md](references/metal-backend.md).
 - **Scroll-fade stops:** `f.ui.prepare` leaves the renderer's stops as they were; `Frame::draw_ui` sets them. A compositor frame with a scroller using `ScrollFade::stops` calls `f.ui.set_fade_stops(f.rt.fade_stops())` before `prepare`. Benches has none.
-- `draw` receives only `&State`. Cell metrics known only in the compositor must travel by message or interior mutability; Benches sends them to the session actor.
+- `prepare` receives only `&State`. Cell metrics known only in the compositor must travel by message or interior mutability; Benches sends them to the session actor.
 
 ## References
 
