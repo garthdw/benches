@@ -1,7 +1,7 @@
 # Clipboard
 
 - `tx.copy(text)`, `tx.copy_rich(ClipboardContent)`. `tx.copy_then(text, |s, Result<(), CopyError>, tx|)` and `tx.copy_rich_then` report on a later frame whether the OS took the write (`CopyError::Superseded` by a newer write, or `Failed(msg)`; `#[non_exhaustive]`), for a "Copied" notice or an OSC 52 write that should report failure. On Linux `Ok` means the backend accepted it, not that the selection stays owned.
-- `tx.read_clipboard(|s: &mut S, content: &ClipboardContent, tx| ...)` reads off-thread; `content.text()`. It doesn't paste anywhere by itself, and keys typed before it answers aren't held back, so they reach the terminal ahead of the pasted text (Benches' terminal paste).
+- `tx.read_clipboard(|s: &mut S, content: &ClipboardContent, tx| ...)` reads off-thread; `content.text()`. It doesn't paste anywhere by itself, and Rune doesn't hold back keys typed before it answers, so a paste built on it must keep them in order itself.
 - `tx.request_paste()` routes to the focused field or a root `on_paste`. Keys and IME text that arrive while such a paste (⌘V in a field included) is being read queue behind it, for up to 0.5 s or 64 of them, then run in order.
 - Pasting into a single-line field (the palette's) strips only line breaks (LF, CR, U+2028, U+2029); tabs and other control characters stay, as in an HTML `<input>`.
 - `El::on_drop_text(|s, text: &str, tx|)` takes plain text dragged in from another app; the innermost target under the pointer with it gets the text, and `on_drop_hover` and the other drop hooks fire alongside. When a drag carries files too, files win for a target that accepts them. Not wired on X11. Benches registers only a root `on_drop_files` (folders open as projects), so text dropped on a terminal does nothing.
