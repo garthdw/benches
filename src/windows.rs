@@ -84,6 +84,7 @@ struct Plugins {
 #[derive(Default)]
 struct Entry {
     reveal: Option<Rc<dyn Fn(u64)>>,
+    flash: Option<Rc<dyn Fn()>>,
     ask_to_quit: Option<Rc<dyn Fn()>>,
     inbox: Vec<Project>,
     /// A config reloaded in another window, for this one to take on its next poll.
@@ -122,6 +123,18 @@ impl Fleet {
             .collect();
         for reveal in reveals {
             reveal(session);
+        }
+    }
+
+    /// `flash` asks for attention to `window` without bringing it forward.
+    pub fn on_flash(&self, window: WindowId, flash: impl Fn() + 'static) {
+        self.0.borrow_mut().entries.entry(window).or_default().flash = Some(Rc::new(flash));
+    }
+
+    pub fn flash(&self, window: WindowId) {
+        let flash = (self.0.borrow().entries.get(&window)).and_then(|entry| entry.flash.clone());
+        if let Some(flash) = flash {
+            flash();
         }
     }
 
@@ -677,6 +690,38 @@ mod tests {
             assert_eq!(runtime.state.background_alpha(TERMINAL_MARK), opacity);
             assert!(runtime.find("banners").is_none());
         }
+    }
+
+    #[test]
+    fn only_a_bell_in_an_unfocused_window_flashes_it() {
+        let flashes = |focused: bool, alert: &str| {
+            let mut state = State::default();
+            state
+                .workspace
+                .add_project(Project::new("/tmp".into(), vec![]));
+            let flashes = Rc::new(Cell::new(0));
+            state.fleet.on_flash(MAIN_WINDOW, {
+                let flashes = flashes.clone();
+                move || flashes.set(flashes.get() + 1)
+            });
+            // The title says that the alert before it has arrived.
+            let command = format!(
+                "sh -c \"sleep 0.3; printf '{alert}'; sleep 0.2; printf '\\033]2;rang\\a'; sleep 100\""
+            );
+            open_tab(&mut state, "bell", Some(&command), None);
+            open_tab(&mut state, "shown", Some("sleep 100"), None);
+            let mut runtime = runtime_with(state);
+            runtime.state.workspace.set_window_focused(focused);
+            frame_until(&mut runtime, "the title", |runtime| {
+                let tab = &runtime.state.workspace.projects[0].tabs[0];
+                tab.program_title.as_deref() == Some("rang")
+            });
+            flashes.get()
+        };
+        assert_eq!(flashes(false, "\\a"), 1);
+        assert_eq!(flashes(true, "\\a"), 0);
+        // A notification shows its own banner.
+        assert_eq!(flashes(false, "\\033]9;Done\\a"), 0);
     }
 
     #[test]

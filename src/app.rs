@@ -868,6 +868,10 @@ pub(crate) fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
             && let Some(project) = state.workspace.projects.get(project)
             && let Some(tab) = project.tab(slot)
         {
+            // Only a bell has neither; other notifications have a banner that says more.
+            if title.is_empty() && body.is_empty() && !state.workspace.window_focused {
+                state.fleet.flash(state.window);
+            }
             let notification = Notification::new(&project.name, tab.label(), title, body);
             notify::post(session, &notification);
         }
@@ -1128,7 +1132,14 @@ pub(crate) fn window_app(
         .on_quit(on_quit)
         .on_close_request(on_close_request)
         .on_close(on_close)
-        .on_focus(on_window_focus);
+        .on_focus(on_window_focus)
+        .on_window({
+            let fleet = fleet.clone();
+            move |handle| {
+                let handle = handle.clone();
+                fleet.on_flash(window, move || handle.flash(true));
+            }
+        });
     let handle = app.handle();
     fleet.on_ask_to_quit(window, {
         let handle = handle.clone();
