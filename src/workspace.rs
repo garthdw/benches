@@ -5,6 +5,7 @@ use std::process::ExitStatus;
 use serde::{Deserialize, Serialize};
 
 use crate::session::{Attention, Retarget, Session};
+use crate::split::{Edge, Layout};
 use benches_core::grid::Grid;
 use benches_core::protocol::{Progress, Visibility};
 
@@ -94,6 +95,8 @@ pub struct Project {
     pub root: PathBuf,
     pub tabs: Vec<Tab>,
     pub active_tab: usize,
+    /// Tabs shown together, by session, while one of them is active. A tab is in one at most.
+    pub splits: Vec<Layout<u64>>,
     /// Background processes without a tab.
     pub tray: Vec<Tab>,
     /// The tray process the drawer shows, kept while it is closed.
@@ -115,6 +118,7 @@ impl Project {
             root,
             tabs,
             active_tab: 0,
+            splits: Vec::new(),
             tray: Vec::new(),
             drawer: 0,
             drawer_open: false,
@@ -157,6 +161,47 @@ impl Project {
 
     pub fn active_tab(&self) -> Option<&Tab> {
         self.tabs.get(self.active_tab)
+    }
+
+    pub fn split_of(&self, session: u64) -> Option<&Layout<u64>> {
+        self.splits.iter().find(|split| split.contains(session))
+    }
+
+    /// The split the active tab is in, which shows instead of the tab alone.
+    pub fn shown_split(&self) -> Option<&Layout<u64>> {
+        self.split_of(self.active_tab()?.session.id())
+    }
+
+    fn position(&self, session: u64) -> Option<usize> {
+        self.tabs.iter().position(|tab| tab.session.id() == session)
+    }
+
+    /// Takes `session` out of its split, which ends once only one tab is left. Answers that
+    /// split's first remaining tab.
+    fn leave_split(&mut self, session: u64) -> Option<u64> {
+        let index = (self.splits.iter()).position(|split| split.contains(session))?;
+        let rest =
+            (self.splits.remove(index)).renamed(&|pane| (pane != session).then_some(pane))?;
+        let neighbour = rest.panes().first().copied();
+        if matches!(rest, Layout::Split { .. }) {
+            self.splits.insert(index, rest);
+        }
+        neighbour
+    }
+
+    /// The tab a drop of `dragged` on the pane showing `shown` splits with. The active tab,
+    /// dragged over itself, splits with the tab beside it.
+    pub fn split_partner(&self, dragged: u64, shown: u64) -> Option<u64> {
+        if dragged != shown {
+            return Some(shown);
+        }
+        if self.split_of(dragged).is_some() {
+            return None;
+        }
+        let index = self.position(dragged)?;
+        let beside = self.tabs.get(index + 1);
+        let beside = beside.or_else(|| self.tabs.get(index.checked_sub(1)?));
+        beside.map(|tab| tab.session.id())
     }
 
     pub fn runs_program(&self) -> bool {
@@ -351,29 +396,78 @@ impl Workspace {
     }
 
     /// Removes tab `index` of the active project with its process still running, and the project
-    /// with its last tab. The selected tab stays selected.
+    /// with its last tab. The selected tab stays selected, or what was split with it is.
     pub fn take_tab(&mut self, index: usize) -> Option<Tab> {
         let project = self.project_mut()?;
-        if index >= project.tabs.len() {
-            return None;
-        }
+        let session = project.tabs.get(index)?.session.id();
+        let neighbour = project.leave_split(session);
         let tab = project.tabs.remove(index);
         if project.tabs.is_empty() {
             self.projects.remove(self.active);
             self.active = self.active.min(self.projects.len().saturating_sub(1));
         } else if index < project.active_tab {
             project.active_tab -= 1;
-        } else {
-            project.active_tab = project.active_tab.min(project.tabs.len() - 1);
+        } else if index == project.active_tab {
+            let neighbour = neighbour.and_then(|session| project.position(session));
+            project.active_tab = neighbour.unwrap_or(index.min(project.tabs.len() - 1));
         }
         self.show_active();
         Some(tab)
+    }
+
+    /// Shows the active project's tab `session` at `edge` of its tab `target`, beside it in the
+    /// tab strip too.
+    pub fn split_tab(&mut self, session: u64, target: u64, edge: Edge) {
+        let Some(project) = self.project_mut() else {
+            return;
+        };
+        if session == target || project.position(target).is_none() {
+            return;
+        }
+        let Some(index) = project.position(session) else {
+            return;
+        };
+        project.leave_split(session);
+        let split = project
+            .splits
+            .iter()
+            .position(|split| split.contains(target));
+        let split = split.unwrap_or_else(|| {
+            project.splits.push(Layout::Pane(target));
+            project.splits.len() - 1
+        });
+        project.splits[split].insert(session, target, edge);
+        let tab = project.tabs.remove(index);
+        let target = project.position(target).unwrap_or_default();
+        project.active_tab = if edge.leads() { target } else { target + 1 };
+        project.tabs.insert(project.active_tab, tab);
+        self.show_active();
     }
 
     /// Whether a tab of the active project can leave without emptying the window.
     pub fn can_move_tab(&self) -> bool {
         self.project()
             .is_some_and(|project| project.tabs.len() > 1 || self.projects.len() > 1)
+    }
+
+    /// Takes tab `index` of the active project out of its split, to show alone.
+    pub fn unsplit_tab(&mut self, index: usize) {
+        if let Some(project) = self.project_mut()
+            && let Some(session) = project.tabs.get(index).map(|tab| tab.session.id())
+        {
+            project.leave_split(session);
+            self.show_active();
+        }
+    }
+
+    /// Moves divider `index` of the shown split.
+    pub fn set_split_share(&mut self, index: usize, share: f32) {
+        if let Some(project) = self.project_mut()
+            && let Some(session) = project.active_tab().map(|tab| tab.session.id())
+            && let Some(split) = (project.splits.iter_mut()).find(|split| split.contains(session))
+        {
+            split.set_share(index, share);
+        }
     }
 
     /// Takes in a project from another window. One already here for the same folder gets its
@@ -389,6 +483,7 @@ impl Workspace {
         }
         here.tabs.append(&mut project.tabs);
         here.tray.append(&mut project.tray);
+        here.splits.append(&mut project.splits);
         if here.overlay.is_none() {
             here.overlay = project.overlay;
             here.overlay_open = project.overlay_open;
@@ -503,12 +598,15 @@ impl Workspace {
 
     /// Replaces `project`'s tab or tray process at `slot` with `tab`; dropping the old session ends its process.
     pub fn replace(&mut self, project: usize, slot: Slot, tab: Tab) {
-        if let Some(old) = self
-            .projects
-            .get_mut(project)
-            .and_then(|project| project.tab_mut(slot))
+        if let Some(project) = self.projects.get_mut(project)
+            && let Some(old) = project.tab_mut(slot)
         {
+            let (gone, new) = (old.session.id(), tab.session.id());
             *old = tab;
+            let rename = |pane| Some(if pane == gone { new } else { pane });
+            project.splits = (project.splits.iter())
+                .filter_map(|split| split.renamed(&rename))
+                .collect();
         }
         self.show_active();
     }
@@ -609,16 +707,17 @@ impl Workspace {
         }
     }
 
-    /// Shows the active tab and open drawer and lists the rest of the project's tabs.
+    /// Shows the active tab, those split with it and the open drawer, and lists the rest of the project's tabs.
     /// Other projects' tabs are hidden, so their titles wait.
     fn show_active(&mut self) {
         let active = self.active;
         for (index, project) in self.projects.iter_mut().enumerate() {
             let shown = index == active;
-            for (tab_index, tab) in project.tabs.iter_mut().enumerate() {
+            let panes = project.shown_split().map_or_else(Vec::new, Layout::panes);
+            for (tab_index, tab) in project.tabs.iter().enumerate() {
                 let visibility = if !shown {
                     Visibility::Hidden
-                } else if tab_index == project.active_tab {
+                } else if tab_index == project.active_tab || panes.contains(&tab.session.id()) {
                     Visibility::Shown
                 } else {
                     Visibility::Listed
@@ -688,8 +787,11 @@ impl SavedWorkspace {
             self.projects.push(project.clone());
             return;
         };
+        let before = here.tabs.len();
         here.tabs.extend_from_slice(&project.tabs);
         here.tray.extend_from_slice(&project.tray);
+        let splits = project.splits.iter();
+        (here.splits).extend(splits.filter_map(|split| split.renamed(&|tab| Some(before + tab))));
     }
 }
 
@@ -698,6 +800,9 @@ pub struct SavedProject {
     pub root: PathBuf,
     pub active_tab: usize,
     pub tabs: Vec<SavedTab>,
+    /// Splits of `tabs`, by index.
+    #[serde(default)]
+    pub splits: Vec<Layout<usize>>,
     pub tray: Vec<SavedTab>,
 }
 
@@ -743,6 +848,9 @@ impl Workspace {
                     root: project.root.clone(),
                     active_tab: project.active_tab,
                     tabs: tabs(&project.tabs),
+                    splits: (project.splits.iter())
+                        .filter_map(|split| split.renamed(&|pane| project.position(pane)))
+                        .collect(),
                     tray: tabs(&project.tray),
                 })
                 .collect(),
@@ -762,6 +870,11 @@ impl Workspace {
                 tabs.map(|tab| tab.restore(Status::Running)).collect(),
             );
             project.active_tab = saved_project.active_tab.min(project.tabs.len() - 1);
+            let session = |tab: usize| Some(project.tabs.get(tab)?.session.id());
+            project.splits = (saved_project.splits.iter())
+                .filter_map(|split| split.renamed(&session))
+                .filter(|split| matches!(split, Layout::Split { .. }))
+                .collect();
             let tray = saved_project.tray.into_iter();
             project.tray = tray.map(|tab| tab.restore(Status::Stopped)).collect();
             project.launched = false;
@@ -1260,16 +1373,38 @@ mod tests {
     }
 
     #[test]
+    fn a_split_is_saved_by_tab_and_survives_a_restart_of_its_processes() {
+        let root = tempfile::tempdir().unwrap();
+        let mut workspace = Workspace::default();
+        let tabs = vec![tab("claude"), tab("vim"), tab("shell")];
+        workspace.add_project(Project::new(root.path().to_owned(), tabs));
+        let ids: Vec<u64> = workspace.tab_sessions().map(Session::id).collect();
+        workspace.split_tab(ids[2], ids[0], Edge::Right);
+        let json = serde_json::to_string(&workspace.snapshot(false)).unwrap();
+        let mut restored = Workspace::restore(serde_json::from_str(&json).unwrap());
+        restored.replace(0, Slot::Tab(0), tab("claude"));
+        let project = &restored.projects[0];
+        let titles: Vec<&str> = (project.shown_split().unwrap().panes().iter())
+            .filter_map(|pane| project.tabs.iter().find(|tab| tab.session.id() == *pane))
+            .map(|tab| tab.title.as_str())
+            .collect();
+        assert_eq!(titles, ["claude", "shell"]);
+    }
+
+    #[test]
     fn another_windows_tabs_are_saved_with_their_project() {
         let mut saved = SavedWorkspace {
             projects: vec![saved_project("/a", 1)],
             ..SavedWorkspace::default()
         };
-        saved.add_project(&saved_project("/a", 0));
+        let mut torn_off = saved_project("/a", 0);
+        torn_off.splits = vec![Layout::Pane(1)];
+        saved.add_project(&torn_off);
         saved.add_project(&saved_project("/b", 0));
         assert_eq!(saved.projects.len(), 2);
         assert_eq!(saved.projects[0].tabs.len(), 4);
         assert_eq!(saved.projects[0].active_tab, 1);
+        assert_eq!(saved.projects[0].splits, [Layout::Pane(3)]);
     }
 
     fn saved_project(root: &str, active_tab: usize) -> SavedProject {
@@ -1277,6 +1412,7 @@ mod tests {
             root: root.into(),
             active_tab,
             tabs: vec![saved_tab("claude"), saved_tab("shell")],
+            splits: Vec::new(),
             tray: vec![saved_tab("pnpm dev")],
         }
     }

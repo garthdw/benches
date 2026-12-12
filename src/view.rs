@@ -1,4 +1,5 @@
 use std::path::PathBuf;
+use std::rc::Rc;
 
 use libghostty_vt::color::Rgb;
 use libghostty_vt::mouse;
@@ -19,8 +20,9 @@ use crate::input::{self, focus_on_press, pointer_phase, send_pointer};
 use crate::keymap::{Command, chord_hint};
 use crate::palette::{self, open_palette};
 use crate::render;
-use crate::reorder::List;
+use crate::reorder::{List, Span as ItemSpan};
 use crate::session::{Attention, Session};
+use crate::split::{Axis, DIVIDER, Edge, Layout};
 use crate::windows::{
     move_tab_to_new_window, move_to_main_window, move_to_new_window, tab_torn_off, torn_off,
 };
@@ -31,6 +33,8 @@ use benches_core::terminal_input::{Hover, PointerPhase, WheelInput};
 pub(crate) const TERMINAL_MARK: u32 = 1;
 pub(crate) const DRAWER_MARK: u32 = 2;
 pub(crate) const OVERLAY_MARK: u32 = 3;
+/// A split's first pane, with the rest after it. `TERMINAL_MARK` is then the area they share.
+pub(crate) const PANE_MARK: u32 = 4;
 const TRAY_BAR_HEIGHT: f32 = 34.0;
 /// Fixed, so the drawer's terminal keeps its size while the drawer slides.
 pub(crate) const DRAWER_HEIGHT: f32 = 300.0;
@@ -94,8 +98,10 @@ fn dot(color: Color) -> El {
 /// A terminal on screen.
 #[derive(Clone, Copy)]
 pub(crate) enum Pane {
-    /// The active tab.
+    /// The active tab, when it isn't split.
     Tab,
+    /// The tab running this session, in the shown split.
+    Split(u64),
     Drawer,
     Overlay,
 }
@@ -104,6 +110,7 @@ impl Pane {
     pub(crate) fn session(self, workspace: &Workspace) -> Option<&Session> {
         match self {
             Pane::Tab => workspace.active_session(),
+            Pane::Split(session) => workspace.session_by_id(session),
             Pane::Drawer => workspace.drawer_session(),
             Pane::Overlay => workspace.overlay_session(),
         }
@@ -132,7 +139,7 @@ fn scrollbar_strip(key: &str, pane: Pane) -> El {
 }
 
 /// A terminal drawn into `mark`, taking pointer input for the session `pane` shows.
-/// Pressing it sends keys to it, so the drawer and the tab each take focus by click.
+/// Pressing it sends keys to it, so the drawer and each tab take focus by click.
 fn terminal_surface(mark: u32, key: &str, state: &State, pane: Pane) -> El {
     let session = pane.session(&state.workspace);
     let scrollable = session.is_some_and(|session| session.grid().scrollbar.is_some());
@@ -452,46 +459,125 @@ fn sidebar(state: &State, cx: &Cx<State>, theme: &tok::Theme, accent: Color) -> 
         .children(projects)
 }
 
-fn tab_menu(state: &State) -> Option<PopupMenu> {
-    (state.workspace.can_move_tab())
-        .then(|| PopupMenu::new().item(PopupItem::new("move", "Move to new window")))
+/// Where a dragged tab can be dropped besides its strip.
+struct DropAreas {
+    window: [f32; 4],
+    /// Each terminal shown, by session.
+    panes: Vec<(u64, [f32; 4])>,
+}
+
+impl DropAreas {
+    fn new(state: &State, cx: &Cx<State>) -> Self {
+        let pane = |session: u64, key: &str| Some((session, cx.layout(key)?));
+        let panes = match state.shown_split() {
+            Some(split) => (split.panes().into_iter())
+                .filter_map(|session| pane(session, &pane_key(session)))
+                .collect(),
+            None => (state.workspace.active_session().into_iter())
+                .filter_map(|session| pane(session.id(), "terminal"))
+                .collect(),
+        };
+        Self {
+            window: cx.layout("window").unwrap_or_default(),
+            panes,
+        }
+    }
+
+    /// The pane at `point` that the tab running `dragged` would split, and its nearest edge.
+    fn split(&self, state: &State, dragged: u64, point: [f32; 2]) -> Option<(u64, Edge)> {
+        let mut panes = self.panes.iter();
+        let (pane, edge) =
+            panes.find_map(|(pane, rect)| Some((*pane, Edge::nearest(point, *rect)?)))?;
+        let project = state.workspace.project()?;
+        project.split_partner(dragged, pane).map(|_| (pane, edge))
+    }
+}
+
+/// Follows tab `index`, dragged along its strip to reorder it, over a terminal to split it, or
+/// out of the window for a window of its own.
+fn drag_tab(
+    state: &mut State,
+    index: usize,
+    spans: &[ItemSpan],
+    areas: &DropAreas,
+    drag: &Drag,
+    tx: &mut Tx,
+) {
+    let project = state.workspace.project();
+    let Some(dragged) = project.and_then(|project| Some(project.tabs.get(index)?.session.id()))
+    else {
+        return;
+    };
+    let point = drag.window_point();
+    let split = areas.split(state, dragged, point);
+    let torn_off = tab_torn_off(point, areas.window);
+    let in_strip = split.is_none() && !torn_off;
+    let travel = if in_strip { drag.dx } else { 0.0 };
+    List::Tabs.drag(state, index, travel, spans, drag, tx);
+    if let Some(dragged) = &mut state.dragged {
+        dragged.split = split;
+    }
+    if drag.phase != Phase::Up || drag.cancelled() {
+        return;
+    }
+    if torn_off {
+        move_tab_to_new_window(state, index, drag.screen_point());
+    } else if let Some((pane, edge)) = split
+        && let Some(project) = state.workspace.project()
+        && let Some(partner) = project.split_partner(dragged, pane)
+    {
+        state.workspace.split_tab(dragged, partner, edge);
+        tx.instant();
+    }
+}
+
+fn tab_menu(state: &State, index: usize) -> Option<PopupMenu> {
+    let project = state.workspace.project()?;
+    let session = project.tabs.get(index)?.session.id();
+    let split = (project.split_of(session)).map(|_| PopupItem::new("unsplit", "Remove from split"));
+    let to_new =
+        (state.workspace.can_move_tab()).then(|| PopupItem::new("move", "Move to new window"));
+    let items: Vec<_> = split.into_iter().chain(to_new).collect();
+    (!items.is_empty()).then(|| PopupMenu::new().items(items))
 }
 
 fn tab_strip(state: &State, cx: &Cx<State>, theme: &tok::Theme, accent: Color) -> El {
     let (_, sidebar_width, _) = sidebar_metrics(state);
-    let window = cx.layout("window").unwrap_or_default();
+    let areas = Rc::new(DropAreas::new(state, cx));
     let tabs = state.workspace.project().map_or_else(Vec::new, |project| {
         let spans = List::Tabs.spans(cx, project.tabs.len());
+        let split = project.shown_split();
         project
             .tabs
             .iter()
             .enumerate()
             .map(|(index, tab)| {
-                let spans = spans.clone();
+                let (spans, areas) = (spans.clone(), areas.clone());
                 let session = tab.session.id();
+                let active = index == project.active_tab;
                 let key = List::Tabs.key(index);
-                let tab = pill(
+                let pill = pill(
                     theme,
                     key.clone(),
                     tab.label(),
-                    index == project.active_tab,
+                    active,
                     attention_dot(accent, tab.session.attention()),
                 )
                 .children(progress_bar(theme, accent, tab.progress))
                 .max_w(TAB_MAX_WIDTH);
+                let tab = if !active && split.is_some_and(|split| split.contains(session)) {
+                    pill.fill(theme.control_track)
+                } else {
+                    pill
+                };
                 List::Tabs
                     .place(tab, state, theme, index, &spans)
                     .on_press(move |state: &mut State| state.workspace.select_tab(index))
                     .on_drag(move |state: &mut State, drag: &mut Drag, tx: &mut Tx| {
-                        let torn_off = tab_torn_off(drag.window_point(), window);
-                        let travel = if torn_off { 0.0 } else { drag.dx };
-                        List::Tabs.drag(state, index, travel, &spans, drag, tx);
-                        if drag.phase == Phase::Up && !drag.cancelled() && torn_off {
-                            move_tab_to_new_window(state, index, drag.screen_point());
-                        }
+                        drag_tab(state, index, &spans, &areas, drag, tx);
                     })
                     .on_secondary_press(move |state: &mut State, _, tx: &mut Tx| {
-                        let Some(menu) = tab_menu(state) else {
+                        let Some(menu) = tab_menu(state, index) else {
                             return;
                         };
                         tx.popup_menu(menu, &key, move |state: &mut State, picked, _| {
@@ -500,8 +586,10 @@ fn tab_strip(state: &State, cx: &Cx<State>, theme: &tok::Theme, accent: Color) -
                                 return;
                             };
                             state.workspace.select_project(project);
-                            if picked == Some("move") {
-                                move_tab_to_new_window(state, index, None);
+                            match picked {
+                                Some("unsplit") => state.workspace.unsplit_tab(index),
+                                Some("move") => move_tab_to_new_window(state, index, None),
+                                _ => {}
                             }
                         });
                     })
@@ -951,6 +1039,151 @@ fn overlay_layer(state: &State, theme: &tok::Theme, overlays: Vec<El>) -> El {
         )
 }
 
+fn pane_key(session: u64) -> String {
+    format!("pane-{session}")
+}
+
+/// Builds a split's panes and the dividers between them, counting both as it goes.
+struct SplitView<'a> {
+    state: &'a State,
+    cx: &'a Cx<State>,
+    theme: &'a tok::Theme,
+    panes: u32,
+    dividers: usize,
+    /// What goes over the pane with the keys.
+    overlays: Vec<El>,
+}
+
+impl SplitView<'_> {
+    fn build(&mut self, layout: &Layout<u64>) -> El {
+        let (axis, share, first, second) = match layout {
+            Layout::Pane(session) => return self.pane(*session),
+            Layout::Split {
+                axis,
+                share,
+                first,
+                second,
+            } => (*axis, *share, first, second),
+        };
+        let index = self.dividers;
+        self.dividers += 1;
+        let key = format!("split-{index}");
+        let area = self.cx.layout(&key);
+        let side = |child: El, share: f32| match axis {
+            Axis::Row => row().w(0.0).min_w(0.0).h_full().grow(share).child(child),
+            Axis::Column => col().h(0.0).min_h(0.0).w_full().grow(share).child(child),
+        };
+        let first = side(self.build(first), share);
+        let second = side(self.build(second), 1.0 - share);
+        let (split, divider, line, cursor) = match axis {
+            Axis::Row => (
+                row(),
+                row().w(DIVIDER).h_full(),
+                el().w(1.0).h_full(),
+                Cursor::ResizeColumn,
+            ),
+            Axis::Column => (
+                col(),
+                col().h(DIVIDER).w_full(),
+                el().h(1.0).w_full(),
+                Cursor::ResizeRow,
+            ),
+        };
+        let divider = divider
+            .key(format!("divider-{index}"))
+            .center()
+            .fill(self.theme.bg.alpha(self.state.background_opacity()))
+            .cursor(cursor)
+            .child(line.fill(self.theme.indicator))
+            .on_drag(move |state: &mut State, drag: &mut Drag, tx: &mut Tx| {
+                let (Some([left, top, width, height]), Phase::Move) = (area, drag.phase) else {
+                    return;
+                };
+                let [x, y] = drag.window_point();
+                let share = match axis {
+                    Axis::Row => (x - left) / width,
+                    Axis::Column => (y - top) / height,
+                };
+                state.workspace.set_split_share(index, share);
+                tx.instant();
+            });
+        split
+            .key(key)
+            .w_full()
+            .h_full()
+            .child(first)
+            .child(divider)
+            .child(second)
+    }
+
+    fn pane(&mut self, session: u64) -> El {
+        let mark = PANE_MARK + self.panes;
+        self.panes += 1;
+        let active = self.state.workspace.active_session().map(Session::id);
+        let overlays = if active == Some(session) {
+            std::mem::take(&mut self.overlays)
+        } else {
+            Vec::new()
+        };
+        let key = pane_key(session);
+        terminal_surface(mark, &key, self.state, Pane::Split(session))
+            .w_full()
+            .h_full()
+            .children(drop_highlight(self.state, self.cx, session, &key))
+            .children(overlays)
+    }
+}
+
+/// Covers the half of the terminal keyed `key` that the dragged tab would take.
+fn drop_highlight(state: &State, cx: &Cx<State>, session: u64, key: &str) -> Option<El> {
+    let (pane, edge) = state.dragged.as_ref()?.split?;
+    if pane != session {
+        return None;
+    }
+    let [left, top, width, height] = edge.half(cx.layout_size(key)?);
+    Some(
+        el().key("drop-highlight")
+            .absolute(left, top)
+            .size(width, height)
+            .fill(cx.accent().alpha(0.2)),
+    )
+}
+
+/// The active tab's terminal, or those of the split it is in, under `overlays`. Those in
+/// `focused` go over the terminal with the keys.
+fn terminal_area(
+    state: &State,
+    cx: &Cx<State>,
+    theme: &tok::Theme,
+    focused: Vec<El>,
+    overlays: Vec<El>,
+) -> El {
+    let key = "terminal";
+    let area = match state.shown_split() {
+        Some(split) => {
+            let mut view = SplitView {
+                state,
+                cx,
+                theme,
+                panes: 0,
+                dividers: 0,
+                overlays: focused,
+            };
+            effect(TERMINAL_MARK).key(key).child(
+                el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+                    .child(view.build(split)),
+            )
+        }
+        None => {
+            let session = state.workspace.active_session().map_or(0, Session::id);
+            terminal_surface(TERMINAL_MARK, key, state, Pane::Tab)
+                .children(drop_highlight(state, cx, session, key))
+                .children(focused)
+        }
+    };
+    area.w_full().grow(1.0).min_h(0.0).children(overlays)
+}
+
 pub(crate) fn view(state: &State, cx: &mut Cx<State>) -> El {
     let theme = chrome_theme(state.config.theme.background);
     let accent = cx.accent();
@@ -1003,6 +1236,7 @@ pub(crate) fn view(state: &State, cx: &mut Cx<State>) -> El {
     let focus_overlays = focus_overlays(state, &theme);
     let project = state.workspace.project();
     let drawer_focused = project.is_some_and(|project| project.drawer_focused);
+    let mut tab_overlays = Vec::new();
     let mut drawer_overlays = Vec::new();
     let mut overlay_overlays = Vec::new();
     if project.is_some_and(|project| project.overlay_open) {
@@ -1010,7 +1244,7 @@ pub(crate) fn view(state: &State, cx: &mut Cx<State>) -> El {
     } else if drawer_focused {
         drawer_overlays = focus_overlays;
     } else {
-        overlays.extend(focus_overlays);
+        tab_overlays = focus_overlays;
     }
     let opacity = state.background_opacity();
     let tray_bar = project.and_then(|project| tray_bar(project, &theme, accent, opacity));
@@ -1024,13 +1258,7 @@ pub(crate) fn view(state: &State, cx: &mut Cx<State>) -> El {
         .grow(1.0)
         .min_w(0.0)
         .child(tab_strip(state, cx, &theme, accent))
-        .child(
-            terminal_surface(TERMINAL_MARK, "terminal", state, Pane::Tab)
-                .w_full()
-                .grow(1.0)
-                .min_h(0.0)
-                .children(overlays),
-        )
+        .child(terminal_area(state, cx, &theme, tab_overlays, overlays))
         .children(tray_bar)
         .children(drawer)
         .children(overlay);

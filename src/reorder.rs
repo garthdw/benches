@@ -5,6 +5,7 @@ use std::rc::Rc;
 use rune::{Anim, Cursor, Cx, Drag, El, Phase, Spring, Tx, tok};
 
 use crate::app::State;
+use crate::split::Edge;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum List {
@@ -16,6 +17,9 @@ pub(crate) struct Dragged {
     list: List,
     index: usize,
     travel: f32,
+    /// The pane a tab would split if dropped now, by the session it shows, and the side it
+    /// would take.
+    pub(crate) split: Option<(u64, Edge)>,
 }
 
 /// Where an item is laid out along its list's axis.
@@ -101,6 +105,7 @@ impl List {
             list: self,
             index,
             travel,
+            split: None,
         });
         if drag.phase == Phase::Move {
             tx.animated();

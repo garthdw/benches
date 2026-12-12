@@ -9,6 +9,7 @@ use anyhow::Context;
 
 use crate::palette::{Action, Page, PageRow, RowAction};
 use crate::session::Session;
+use crate::split::Edge;
 use crate::workspace::{Project, Status, Tab};
 use benches_core::grid::{Grid, GridBuilder, Presentation, new_terminal};
 use benches_core::protocol::{Progress, ProgressKind};
@@ -156,6 +157,16 @@ pub(crate) fn add_scene_tray(state: &mut State) {
     for tab in [dev, failed, stopped] {
         state.workspace.add_tray(tab);
     }
+}
+
+/// The first tab beside the other two, one above the other.
+pub(crate) fn show_split_scene(state: &mut State) {
+    show_workspace_scene(state);
+    let tabs = &state.workspace.projects[0].tabs;
+    let [first, second, third] = [0, 1, 2].map(|index| tabs[index].session.id());
+    state.workspace.split_tab(second, first, Edge::Right);
+    state.workspace.split_tab(third, second, Edge::Bottom);
+    state.workspace.set_window_focused(true);
 }
 
 fn show_tray_scene(state: &mut State) {
@@ -309,6 +320,7 @@ pub(crate) const SCENES: &[Scene] = &[
             row("redesign", "/Users/me/dev/site.redesign"),
         ]));
     }),
+    ("split", show_split_scene),
     ("tray", show_tray_scene),
     ("progress", show_progress_scene),
     ("lazygit", show_lazygit_scene),
