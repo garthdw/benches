@@ -6,6 +6,7 @@ use rune::{
 
 use crate::app::State;
 use crate::session::Session;
+use crate::view::Pane;
 use benches_core::grid::Grid;
 use benches_core::terminal_input::{KeyInput, PointerInput, PointerPhase};
 
@@ -218,24 +219,17 @@ pub(crate) fn pointer_phase(phase: Phase) -> PointerPhase {
     }
 }
 
-/// Pressing the drawer's terminal gives it the keys, and pressing the tab's takes them back.
-/// The overlay (`None`) always has them while shown.
-pub(crate) fn focus_on_press(
-    state: &mut State,
-    drawer: Option<bool>,
-    phase: PointerPhase,
-    tx: &mut Tx,
-) {
-    if phase == PointerPhase::Press
-        && let Some(drawer) = drawer
-        && state
-            .workspace
-            .project()
-            .is_some_and(|project| project.drawer_focused != drawer)
-    {
-        state.workspace.focus_drawer(drawer);
-    } else {
-        tx.live_only();
+/// Pressing a terminal that doesn't have the keys gives it them.
+pub(crate) fn focus_on_press(state: &mut State, pane: Pane, phase: PointerPhase, tx: &mut Tx) {
+    let pressed = pane
+        .session(&state.workspace)
+        .map(Session::id)
+        .filter(|_| phase == PointerPhase::Press);
+    match pressed {
+        Some(session) if state.session().map(Session::id) != Some(session) => {
+            state.workspace.reveal(session);
+        }
+        _ => tx.live_only(),
     }
 }
 

@@ -89,44 +89,50 @@ fn dot(color: Color) -> El {
     el().size(DOT, DOT).radius(DOT / 2.0).fill(color)
 }
 
+/// A terminal on screen.
+#[derive(Clone, Copy)]
+pub(crate) enum Pane {
+    /// The active tab.
+    Tab,
+    Drawer,
+    Overlay,
+}
+
+impl Pane {
+    pub(crate) fn session(self, workspace: &Workspace) -> Option<&Session> {
+        match self {
+            Pane::Tab => workspace.active_session(),
+            Pane::Drawer => workspace.drawer_session(),
+            Pane::Overlay => workspace.overlay_session(),
+        }
+    }
+}
+
 /// The right padding, where the thumb is drawn, while there is history to scroll.
-fn scrollbar_strip(
-    key: &str,
-    drawer: Option<bool>,
-    pick: fn(&Workspace) -> Option<&Session>,
-) -> El {
+fn scrollbar_strip(key: &str, pane: Pane) -> El {
     el().key(format!("{key}-scrollbar"))
         .pin(None, Some(0.0), Some(0.0), Some(0.0))
         .w(render::PADDING_POINTS)
         .cursor(Cursor::Default)
         .on_hover_change(move |state: &mut State, hovered, tx: &mut Tx| {
-            if let Some(session) = pick(&state.workspace) {
+            if let Some(session) = pane.session(&state.workspace) {
                 session.hover_scrollbar(hovered);
             }
             tx.live_only();
         })
         .on_drag(move |state: &mut State, drag: &mut Drag, tx: &mut Tx| {
             let phase = pointer_phase(drag.phase);
-            focus_on_press(state, drawer, phase, tx);
-            if let Some(session) = pick(&state.workspace) {
+            focus_on_press(state, pane, phase, tx);
+            if let Some(session) = pane.session(&state.workspace) {
                 session.drag_scrollbar(phase, drag.y);
             }
         })
 }
 
-/// A terminal drawn into `mark`, taking pointer input for the session `pick` returns.
+/// A terminal drawn into `mark`, taking pointer input for the session `pane` shows.
 /// Pressing it sends keys to it, so the drawer and the tab each take focus by click.
-fn terminal_surface(
-    mark: u32,
-    key: &str,
-    state: &State,
-    pick: fn(&Workspace) -> Option<&Session>,
-) -> El {
-    let drawer = match mark {
-        OVERLAY_MARK => None,
-        _ => Some(mark == DRAWER_MARK),
-    };
-    let session = pick(&state.workspace);
+fn terminal_surface(mark: u32, key: &str, state: &State, pane: Pane) -> El {
+    let session = pane.session(&state.workspace);
     let scrollable = session.is_some_and(|session| session.grid().scrollbar.is_some());
     let hover = session.map_or(Hover::Text, Session::hover);
     let cursor = match hover {
@@ -141,14 +147,14 @@ fn terminal_surface(
         // macOS makes Ctrl+click a right click, but a program tracking the mouse expects a
         // left click with Ctrl, as other terminals send.
         .control_click_presses()
-        .children(scrollable.then(|| scrollbar_strip(key, drawer, pick)))
+        .children(scrollable.then(|| scrollbar_strip(key, pane)))
         .on_drag(move |state: &mut State, drag: &mut Drag, tx: &mut Tx| {
             let phase = pointer_phase(drag.phase);
             let button = match tx.button() {
                 PointerButton::Middle => mouse::Button::Middle,
                 _ => mouse::Button::Left,
             };
-            focus_on_press(state, drawer, phase, tx);
+            focus_on_press(state, pane, phase, tx);
             if focusing_click(tx) {
                 return;
             }
@@ -157,14 +163,14 @@ fn terminal_surface(
                 PointerPhase::Press => drag.press_mods(),
                 _ => tx.mods(),
             };
-            let session = pick(&state.workspace);
+            let session = pane.session(&state.workspace);
             send_pointer(session, phase, Some(button), drag.x, drag.y, mods);
         })
         .on_secondary_press_local(move |state: &mut State, event: PointerEvent, tx: &mut Tx| {
             if focusing_click(tx) {
                 return;
             }
-            let session = pick(&state.workspace);
+            let session = pane.session(&state.workspace);
             // Rune reports the right button once, with no separate release.
             for phase in [PointerPhase::Press, PointerPhase::Release] {
                 let button = Some(mouse::Button::Right);
@@ -174,7 +180,7 @@ fn terminal_surface(
                 session.map(|session| (session.id(), (event.window_x, event.window_y)));
         })
         .on_wheel(move |state: &mut State, event: WheelEvent, tx: &mut Tx| {
-            if let Some(session) = pick(&state.workspace) {
+            if let Some(session) = pane.session(&state.workspace) {
                 session.wheel(WheelInput {
                     // Off macOS, Rune turns a Shift+wheel horizontal; a terminal only scrolls.
                     dy: event.unrouted_dy.unwrap_or(event.dy),
@@ -191,7 +197,7 @@ fn terminal_surface(
         return surface;
     }
     surface.on_pointer_move_local(move |state: &mut State, event: PointerEvent, tx: &mut Tx| {
-        let session = pick(&state.workspace);
+        let session = pane.session(&state.workspace);
         send_pointer(
             session,
             PointerPhase::Move,
@@ -875,16 +881,11 @@ fn drawer(
                 .border(1.0, theme.card_border)
                 .children(header)
                 .child(
-                    terminal_surface(
-                        DRAWER_MARK,
-                        "drawer-terminal",
-                        state,
-                        Workspace::drawer_session,
-                    )
-                    .w_full()
-                    .grow(1.0)
-                    .min_h(0.0)
-                    .children(overlays),
+                    terminal_surface(DRAWER_MARK, "drawer-terminal", state, Pane::Drawer)
+                        .w_full()
+                        .grow(1.0)
+                        .min_h(0.0)
+                        .children(overlays),
                 ),
         )
 }
@@ -911,16 +912,11 @@ fn overlay_layer(state: &State, theme: &tok::Theme, overlays: Vec<El>) -> El {
                 // Keeps clicks inside the panel from reaching the layer, which hides it.
                 .on_press(|_: &mut State| {})
                 .child(
-                    terminal_surface(
-                        OVERLAY_MARK,
-                        "overlay-terminal",
-                        state,
-                        Workspace::overlay_session,
-                    )
-                    .w_full()
-                    .grow(1.0)
-                    .min_h(0.0)
-                    .children(overlays),
+                    terminal_surface(OVERLAY_MARK, "overlay-terminal", state, Pane::Overlay)
+                        .w_full()
+                        .grow(1.0)
+                        .min_h(0.0)
+                        .children(overlays),
                 ),
         )
 }
@@ -999,7 +995,7 @@ pub(crate) fn view(state: &State, cx: &mut Cx<State>) -> El {
         .min_w(0.0)
         .child(tab_strip(state, cx, &theme, accent))
         .child(
-            terminal_surface(TERMINAL_MARK, "terminal", state, Workspace::active_session)
+            terminal_surface(TERMINAL_MARK, "terminal", state, Pane::Tab)
                 .w_full()
                 .grow(1.0)
                 .min_h(0.0)
