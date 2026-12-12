@@ -848,7 +848,7 @@ esac"#;
             "[plugins]\ndisabled = [\"stub\"]\n",
         )
         .unwrap();
-        runtime.update(|state, _| crate::windows::reload_config(state));
+        runtime.update(crate::windows::reload_config);
         frame_until(&mut runtime, "the disabled plugin to go", |runtime| {
             runtime.state.fleet.plugins().is_empty()
         });

@@ -84,6 +84,7 @@ struct Plugins {
 #[derive(Default)]
 struct Entry {
     reveal: Option<Rc<dyn Fn(u64)>>,
+    flash: Option<Rc<dyn Fn()>>,
     ask_to_quit: Option<Rc<dyn Fn()>>,
     inbox: Vec<Project>,
     /// A config reloaded in another window, for this one to take on its next poll.
@@ -122,6 +123,18 @@ impl Fleet {
             .collect();
         for reveal in reveals {
             reveal(session);
+        }
+    }
+
+    /// `flash` asks for attention to `window` without bringing it forward.
+    pub fn on_flash(&self, window: WindowId, flash: impl Fn() + 'static) {
+        self.0.borrow_mut().entries.entry(window).or_default().flash = Some(Rc::new(flash));
+    }
+
+    pub fn flash(&self, window: WindowId) {
+        let flash = (self.0.borrow().entries.get(&window)).and_then(|entry| entry.flash.clone());
+        if let Some(flash) = flash {
+            flash();
         }
     }
 
@@ -500,13 +513,13 @@ pub(crate) fn start_config(state: &mut State, (config, error): (Config, Option<a
 
 /// Rereads the config for every window. A config.toml that fails to parse changes nothing, and
 /// this window says why.
-pub(crate) fn reload_config(state: &mut State) {
+pub(crate) fn reload_config(state: &mut State, tx: &mut Tx) {
     let Some(paths) = &state.paths else { return };
     match Config::reload(paths, default_config()) {
         Ok(config) => {
             report_config_error(state, None);
             state.fleet.share_config(state.window, &config);
-            apply_config(state, config);
+            apply_config(state, config, tx);
             load_plugins(state);
         }
         Err(error) => report_config_error(state, Some(error)),
@@ -521,21 +534,21 @@ fn report_config_error(state: &mut State, error: Option<anyhow::Error>) {
     state.config_error = error.map(|error| format!("{error:#}"));
 }
 
-pub(crate) fn adopt_config(state: &mut State) -> bool {
+pub(crate) fn adopt_config(state: &mut State, tx: &mut Tx) -> bool {
     let config = state.fleet.take_config(state.window);
     let adopted = config.is_some();
     if let Some(config) = config {
-        apply_config(state, config);
+        apply_config(state, config, tx);
     }
     adopted
 }
 
 /// Running sessions take the theme and the like; the shell, tabs and folder apply to new tabs.
-fn apply_config(state: &mut State, config: Config) {
+fn apply_config(state: &mut State, config: Config, tx: &mut Tx) {
     for tab in state.workspace.tabs_mut() {
         tab.session.configure(&config);
     }
-    state.restart_notice = !state.transparent && config.background_opacity < 1.0;
+    tx.set_window_transparent(config.background_opacity < 1.0);
     state.config = config;
 }
 
@@ -568,10 +581,11 @@ mod tests {
     use super::*;
     use crate::app::open_tab;
     use crate::keymap::Command;
+    use crate::render::TerminalSource;
     use crate::scenes::fixture_tab;
     use crate::session::Session;
     use crate::test_support::*;
-    use crate::view::SIDEBAR_WIDTH;
+    use crate::view::{SIDEBAR_WIDTH, TERMINAL_MARK};
     use benches_core::protocol::Visibility;
     use libghostty_vt::effect::ClipboardLocation;
     use rune::{Key, Mods, Runtime};
@@ -663,30 +677,51 @@ mod tests {
     }
 
     #[test]
-    fn a_reload_asks_for_a_restart_while_an_opaque_window_wants_opacity() {
+    fn a_reloaded_opacity_applies_without_a_restart() {
         let mut runtime = workspace_runtime();
         let root = tempfile::tempdir().unwrap();
         let paths = Paths::under(root.path());
         std::fs::create_dir_all(&paths.dir).unwrap();
-        let write = |text: &str| std::fs::write(paths.dir.join("config.toml"), text).unwrap();
         runtime.state.paths = Some(paths.clone());
+        for opacity in [0.8, 1.0] {
+            let text = format!("background-opacity = {opacity}\n");
+            std::fs::write(paths.dir.join("config.toml"), text).unwrap();
+            press_command(&mut runtime, Command::ReloadConfig);
+            assert_eq!(runtime.state.background_alpha(TERMINAL_MARK), opacity);
+            assert!(runtime.find("banners").is_none());
+        }
+    }
 
-        write("background-opacity = 0.8\n");
-        press_command(&mut runtime, Command::ReloadConfig);
-        assert!(runtime.find("restart-notice").is_some());
-        click(&mut runtime, "restart-notice-dismiss");
-        assert!(runtime.find("restart-notice").is_none());
-
-        press_command(&mut runtime, Command::ReloadConfig);
-        assert!(runtime.find("restart-notice").is_some());
-        write("background-opacity = 1\n");
-        press_command(&mut runtime, Command::ReloadConfig);
-        assert!(runtime.find("restart-notice").is_none());
-
-        runtime.state.transparent = true;
-        write("background-opacity = 0.8\n");
-        press_command(&mut runtime, Command::ReloadConfig);
-        assert!(runtime.find("restart-notice").is_none());
+    #[test]
+    fn only_a_bell_in_an_unfocused_window_flashes_it() {
+        let flashes = |focused: bool, alert: &str| {
+            let mut state = State::default();
+            state
+                .workspace
+                .add_project(Project::new("/tmp".into(), vec![]));
+            let flashes = Rc::new(Cell::new(0));
+            state.fleet.on_flash(MAIN_WINDOW, {
+                let flashes = flashes.clone();
+                move || flashes.set(flashes.get() + 1)
+            });
+            // The title says that the alert before it has arrived.
+            let command = format!(
+                "sh -c \"sleep 0.3; printf '{alert}'; sleep 0.2; printf '\\033]2;rang\\a'; sleep 100\""
+            );
+            open_tab(&mut state, "bell", Some(&command), None);
+            open_tab(&mut state, "shown", Some("sleep 100"), None);
+            let mut runtime = runtime_with(state);
+            runtime.state.workspace.set_window_focused(focused);
+            frame_until(&mut runtime, "the title", |runtime| {
+                let tab = &runtime.state.workspace.projects[0].tabs[0];
+                tab.program_title.as_deref() == Some("rang")
+            });
+            flashes.get()
+        };
+        assert_eq!(flashes(false, "\\a"), 1);
+        assert_eq!(flashes(true, "\\a"), 0);
+        // A notification shows its own banner.
+        assert_eq!(flashes(false, "\\033]9;Done\\a"), 0);
     }
 
     #[test]

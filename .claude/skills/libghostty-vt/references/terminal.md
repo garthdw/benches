@@ -22,4 +22,4 @@
 
 ## Build
 
-Builds Ghostty from source through Zig (0.17.x on `PATH`) at a commit pinned in `libghostty-vt-sys/build.rs`. `GHOSTTY_SOURCE_DIR` uses a local checkout.
+The `vendored` feature, which Benches enables, builds Ghostty from source through Zig (0.17.x on `PATH`). `libghostty-vt-sys/build.rs` pins the release (`GHOSTTY_VERSION`, its commit and the tarball's SHA-256), downloaded from `release.files.ghostty.org` into `OUT_DIR`. `GHOSTTY_SOURCE_DIR` uses a local checkout. Without `vendored`, the build links an installed libghostty-vt through `pkg-config` or `GHOSTTY_DIR`.

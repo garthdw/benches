@@ -5,7 +5,7 @@ description: Rune's custom GPU drawing contract as used by Benches - Compositor,
 
 # Rune compositor and effect slots
 
-Verified against Rune rev `3541595` (wgpu `~30.0.1`; Benches locks wgpu 30.0.2 over Rune's patched wgpu-hal and naga 30.0.1). If the pin has moved, check anything you rely on.
+Verified against Rune rev `ea50a8f` (wgpu `~30.0.1`; Benches locks wgpu 30.0.2 over Rune's patched wgpu-hal and naga 30.0.1). If the pin has moved, check anything you rely on.
 
 ## Pattern
 
@@ -18,8 +18,8 @@ impl Compositor<State> for TerminalCompositor {
         if self.gpu.as_ref().is_none_or(|gpu| gpu.key != key) {
             self.gpu = Some(Gpu::new(f.device, key));
         }
-        let (device, queue, size, clear) = (f.device, f.queue, f.size, f.rt.clear_color());
-        f.ui.prepare(device, queue, &mut f.rt.text.atlas, &f.rt.instances, size);
+        f.prepare_ui(); // before anything borrows `f.rt` or `f.ui`
+        let (device, queue, clear) = (f.device, f.queue, f.rt.clear_color());
         let mut changed = false;
         for site in &f.ui.effect_sites() {
             changed |= self.prepare(device, queue, &f.rt.state, site);
@@ -36,15 +36,15 @@ Register with `App::new(spec).compositor(..)`. It runs in the window and in head
 
 ## Rules
 
-- **Colour encoding:** use `site.srgb_blend`, never `format.is_srgb()`, because an isolated layer's `Rgba16Float` is neither. True: output sRGB-encoded values. False: output linear (`rune::color::srgb_decode`). Output is premultiplied; Benches uses `BlendState::PREMULTIPLIED_ALPHA_BLENDING`.
+- **Colour encoding:** use `site.srgb_blend`, never `format.is_srgb()`: an isolated layer is 8-bit on an 8-bit target (usually the target's own format) but `Rgba16Float` on an HDR or wide-colour one, which is neither. True: output sRGB-encoded values. False: output linear (`rune::color::srgb_decode`). Output is premultiplied; Benches uses `BlendState::PREMULTIPLIED_ALPHA_BLENDING`.
 - **Clipping:** Rune sets the scissor to the slot's clip rect before calling you, so overdraw stays inside the slot. Inside an inline scope (a slot under a rounded clipping ancestor, whose `clip` keeps only the mask) the scissor is that rect intersected with the scope's. A slot clipped away entirely gets no call; after it the viewport is reset to the full target and the scissor to the scope's (or none).
-- **Slant:** `El::slant(radians)` on the effect element leans the slot; the hook only gets the tangent as `site.slant` (scissor stays the upright rect) and must cut its own parallelogram, e.g. with `sd_slanted` from `rune::render::CLIP_WGSL` prepended to its WGSL. Benches never slants the terminal slot and doesn't prepend `CLIP_WGSL`; if it ever does, cell.wgsl's names (`vs`, `fs`, `fs_image`, `srgb_decode`, `MODE_*`) don't clash with CLIP's (`sd_continuous`, `sd_rounded`, `sd_slanted`, `ramp`, `ramp_stops`, `unpack_clip_radii`, `unpack_f16`, `unpack_f16x2`, `clip_alpha`, `clip_alpha_stops`, `CONTINUOUS_K`).
+- **Slant:** `El::slant(radians)` on the effect element leans the slot; the hook only gets the tangent as `site.slant` (scissor stays the upright rect) and must cut its own parallelogram, e.g. with `sd_slanted` from `rune::render::CLIP_WGSL` prepended to its WGSL. Benches never slants the terminal slot and doesn't prepend `CLIP_WGSL`; if it ever does, cell.wgsl's names (`vs`, `fs`, `fs_image`, `srgb_decode`, `MODE_*`) don't clash with CLIP's (`sd_continuous`, `sd_rounded`, `sd_slanted`, `ramp`, `ramp_stops`, `unpack_clip_radii`, `unpack_f16`, `unpack_f16x2`, `clip_alpha`, `clip_alpha_stops`, `hole_alpha`, `wrap_texel`, `srgb_encode`, `p3_to_srgb_linear`, `bt2020_to_srgb_linear`, `CONTINUOUS_K`).
 - **Partial opacity** on the element puts the slot in its own layer, hence `format` and `origin` varying. Rotation draws upright inside a turned layer. `.effect_applies_opacity(true)` opts a self-fading slot out of that layer and hands its opacity over as `site.opacity` to apply yourself; Benches doesn't set it, so `site.opacity` is always 1.0.
 - `.effect_bleed(pt)` lets a slot paint past its rect. `.effect_backdrop(true)` requests a backdrop copy.
 - `effect()` returns a normal `El`, so handlers, keys, sizing and children chain as usual.
 - **Device changes and loss:** everything made on `f.device`, and any CPU state that indexes it (atlas placements, job ids), belongs in the struct rebuilt when `f.device_key()` changes. A lost device reaches the compositor as `release_gpu()`, called right after Rune drops the device, then a new key on a later frame. Benches keeps the default no-op `release_gpu` and rebuilds on the key, building pipelines inside `render`; `f.gpu_handle()` and `rune::prewarm_gpu_with` (macOS) would let a worker build them off the frame instead (see [references/api.md](references/api.md)); dropping early only matters on Windows D3D12, where a removed device's resources block making a new one; see [references/metal-backend.md](references/metal-backend.md).
-- **Scroll-fade stops:** `f.ui.prepare` leaves the renderer's stops as they were; `Frame::draw_ui` sets them. A compositor frame with a scroller using `ScrollFade::stops` calls `f.ui.set_fade_stops(f.rt.fade_stops())` before `prepare`. Benches has none.
-- `prepare` receives only `&State`. Cell metrics known only in the compositor must travel by message or interior mutability; Benches sends them to the session actor.
+- **Scroll-fade stops:** `f.prepare_ui()` hands the renderer the frame's `ScrollFade::stops`, then uploads; `f.ui.prepare(..)` called directly leaves the stops as they were. Unlike `Frame::draw_ui`, neither syncs element shaders, layer masks or layer motion blur; Benches uses none.
+- Benches' own `prepare` receives only `&State`. Cell metrics known only in the compositor must travel by message or interior mutability; Benches sends them to the session actor.
 
 ## References
 
@@ -57,16 +57,20 @@ Register with `App::new(spec).compositor(..)`. It runs in the window and in head
 
 | Topic | Path |
 |---|---|
-| Trait, `Frame`, `GpuHandle`, `EffectSlot`, worked example in docs | `rune/src/compose.rs` |
-| `EffectSite`, `EffectHook`, `draw_with`, scissor | `rune/src/render.rs`; `draw_with_effects` and the scissor in `rune/src/render/draw.rs` |
-| `Renderer::effect_sites` | `rune/src/render/pass.rs` |
+| Trait, `Frame`, `GpuHandle`, worked example in docs | `rune/src/compose.rs` |
+| `Frame::prepare_ui`, `draw_ui` | `rune/src/compose/paint.rs` |
+| `EffectSite`, `EffectHook` | `rune-render/src/lib.rs`; `EffectSlot`'s fields in `rune-render/src/scaled.rs` |
+| `draw_with`, `draw_with_effects`, scissor | `rune-render/src/draw.rs`; the app-facing `Renderer` wraps it in `rune/src/render/facade/` |
+| `Renderer::effect_sites` | `rune-render/src/pass.rs` |
+| Isolated-layer formats | `rune-render/src/layers/policy.rs` |
+| When partial frames run | `rune-render/src/damaged/retained.rs`, `rune-render/src/damaged/retained/policy.rs`; `whole` reasons in `rune/src/window/host/render.rs` |
 | `prewarm_gpu_with` | `rune/src/render/warmup.rs`, `rune/src/render/prewarm.rs` |
-| `Renderer::prepare`, `prepare_ui`, `prepare_lists` | `rune/src/render/upload.rs` |
-| `Instance`, `Kind`, `KIND_*` | `rune/src/render/instance.rs` |
+| `Renderer::prepare`, `prepare_ui`, `prepare_lists` | `rune-render/src/upload.rs` |
+| `Instance`, `Kind`, `KIND_*` | `rune-paint/src/instance.rs` |
 | `El::effect*` | `rune/src/el/effect.rs`; `El::slant` in `rune/src/el/visuals/motion.rs` |
-| `CLIP_WGSL` source | `rune/src/shaders/clip.wgsl` |
+| `CLIP_WGSL` source | `rune-render/src/shaders/clip.wgsl` |
 | `set_gpu_power_preference`, `set_gpu_memory_policy`, `set_gpu_limits`, `prewarm_gpu` | `rune/src/render/device/policy.rs`; adapter pick in `rune-gpu/src/pick.rs`, `rune-gpu/src/power.rs` |
 | Colour helpers | `rune::color`, re-exporting `rune-core/src/color.rs` |
 | Native Metal backend, backend choice and OS floor, `describe_gpu` | `rune-gpu/src/metal/`, `rune-gpu/src/backend.rs` |
-| Metal command-buffer failure, lost callback | `rune-gpu/src/metal/submit.rs` (`failed`, `pop_completed`, `dispatch`), `rune-gpu/src/metal/device.rs` |
-| `Gpu::is_lost`, window device replacement | `rune/src/render/gpu_loss.rs`, `rune/src/window/host/create/surface.rs` (`reattach`, `replace_lost_surface`) |
+| Metal command-buffer failure, lost callback | `rune-gpu/src/metal/submit/` (`failed` in `mod.rs`; `pop_completed`, `dispatch` in `retire.rs`), `rune-gpu/src/metal/device.rs` |
+| `Gpu::is_lost`, window device replacement | `rune/src/render/gpu_loss/gpu.rs`, `rune/src/window/host/create/surface.rs` (`reattach`, `replace_lost_surface`) |

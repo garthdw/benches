@@ -30,8 +30,7 @@ pub struct Config {
     pub font: FontConfig,
     pub theme: Theme,
     /// `background-opacity`, from 0 to 1: how much the terminal's default background and the
-    /// window's chrome hide what is behind the window. Only a window opened below 1 is
-    /// transparent, so going below 1 from 1 waits for a new window.
+    /// window's chrome hide what is behind the window.
     pub background_opacity: f32,
     /// `background-blur`: blur what shows through a translucent background.
     pub background_blur: bool,
@@ -168,8 +167,7 @@ struct File {
     /// Falls back to Ghostty's theme.
     theme: Option<String>,
     /// How opaque the window's background is, from 0 to 1, as Ghostty's `background-opacity`;
-    /// backgrounds that programs set stay opaque. A window opened at 1 stays opaque, so going
-    /// below 1 takes a restart. Falls back to Ghostty's setting, then 1.
+    /// backgrounds that programs set stay opaque. Falls back to Ghostty's setting, then 1.
     #[serde(rename = "background-opacity")]
     background_opacity: Option<f32>,
     /// Whether to blur what shows through a translucent background, on macOS and on Wayland
@@ -386,7 +384,7 @@ fn default_config_text() -> String {
          # A Ghostty theme name or absolute path; unset uses Ghostty's theme.\n\
          # theme = \"dusk\"\n\
          # How opaque the background is, from 0 to 1, and whether to blur what shows through;\n\
-         # unset uses Ghostty's, then 1 and false. Going below 1 from 1 takes a restart.\n\
+         # unset uses Ghostty's, then 1 and false.\n\
          # background-opacity = 0.85\n\
          # background-blur = true\n\
          # A command the command centre runs through `shell` with the query to find a folder.\n\

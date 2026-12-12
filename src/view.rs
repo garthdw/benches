@@ -6,9 +6,9 @@ use libghostty_vt::mouse;
 use rune::color::srgb_decode;
 use rune::tok;
 use rune::{
-    Color, Cursor, Cx, Drag, El, Icon, ImePurpose, Phase, PointerButton, PointerEvent, PopupItem,
-    PopupMenu, PressActivation, Span, SystemMaterial, Tx, WheelEvent, WindowBackdrop, col, effect,
-    el, icon, row, text,
+    Color, Cursor, Cx, Drag, El, Icon, ImePurpose, IntoTextStr, Phase, PointerButton, PointerEvent,
+    PopupItem, PopupMenu, PressActivation, Span, SystemMaterial, Tx, WheelEvent, WindowBackdrop,
+    col, effect, el, icon, row, text,
 };
 
 use crate::app::{
@@ -449,7 +449,7 @@ fn sidebar(
         .pt(TAB_STRIP_HEIGHT)
         .px(sidebar_padding)
         .clip_rounded(0.0)
-        .fill(theme.card.alpha(state.background_opacity()))
+        .fill(theme.card.alpha(state.config.background_opacity))
         .child(
             el().key("sidebar-titlebar")
                 .absolute(0.0, 0.0)
@@ -536,14 +536,14 @@ fn tab_strip(
         .on_press(|state: &mut State| state.sidebar_hidden = !state.sidebar_hidden);
     let new_tab = state.workspace.project().map(|_| {
         pill(theme, "new-tab".to_owned(), "+", false, None)
-            .on_press_tx(|state: &mut State, tx: &mut Tx| run_command(state, Command::NewShell, tx))
+            .on_press(|state: &mut State, tx: &mut Tx| run_command(state, Command::NewShell, tx))
     });
     row()
         .key("tab-strip")
         .window_drag()
         .w_full()
         .h(TAB_STRIP_HEIGHT)
-        .fill(theme.bg.alpha(state.background_opacity()))
+        .fill(theme.bg.alpha(state.config.background_opacity))
         .gap(4.0)
         // Clears the traffic lights once the sidebar is narrower than them.
         .pl((cx.titlebar_inset() + 8.0 - sidebar_width).max(8.0))
@@ -562,7 +562,7 @@ fn tab_strip(
         .children(drag::drop_highlight(state, cx, Place::Strip))
 }
 
-pub(crate) fn keycap(theme: &tok::Theme, hint: impl Into<String>) -> El {
+pub(crate) fn keycap(theme: &tok::Theme, hint: impl IntoTextStr) -> El {
     el().px(5.0)
         .py(0.5)
         .radius(4.0)
@@ -630,7 +630,7 @@ fn confirm_card(state: &State, theme: &tok::Theme) -> Option<El> {
     let answer = |button: El, hint: String, confirmed: bool| {
         button
             .child(keycap(theme, hint))
-            .on_press_tx(move |state: &mut State, tx: &mut Tx| {
+            .on_press(move |state: &mut State, tx: &mut Tx| {
                 resolve_confirm(state, index, confirmed, tx);
             })
     };
@@ -762,26 +762,6 @@ fn full_disk_access_banner(state: &State, theme: &tok::Theme) -> Option<El> {
     ))
 }
 
-fn restart_notice(state: &State, theme: &tok::Theme) -> Option<El> {
-    state.restart_notice.then(|| {
-        let detail = text(
-            "This window opened opaque, so background-opacity applies once Benches restarts."
-                .to_owned(),
-        )
-        .color(theme.text_secondary)
-        .wrap();
-        let dismiss = bar_button(theme, "restart-notice-dismiss", "Dismiss")
-            .on_press(|state: &mut State| state.restart_notice = false);
-        banner(
-            theme,
-            "restart-notice",
-            "Restart Benches to see through the window",
-            detail,
-            vec![dismiss],
-        )
-    })
-}
-
 /// The caret, composition and confirmations belong to whichever terminal takes keys.
 fn focus_overlays(state: &State, theme: &tok::Theme) -> Vec<El> {
     let mut overlays = Vec::new();
@@ -866,7 +846,7 @@ fn tray_bar(project: &Project, theme: &tok::Theme, accent: Color, opacity: f32) 
             .children(chips)
             .child(
                 pill(theme, "tray-new".to_owned(), "+", false, None)
-                    .on_press_tx(|state: &mut State, tx: &mut Tx| open_palette(state, tx)),
+                    .on_press(|state: &mut State, tx: &mut Tx| open_palette(state, tx)),
             )
     })
 }
@@ -1023,7 +1003,7 @@ impl SplitView<'_> {
         let divider = divider
             .key(format!("divider-{index}"))
             .center()
-            .fill(self.theme.bg.alpha(self.state.background_opacity()))
+            .fill(self.theme.bg.alpha(self.state.config.background_opacity))
             .cursor(cursor)
             .child(line.fill(self.theme.indicator))
             .on_drag(move |state: &mut State, drag: &mut Drag, tx: &mut Tx| {
@@ -1193,7 +1173,6 @@ pub(crate) fn view(state: &State, cx: &mut Cx<State>) -> El {
             |state| state.fleet.dismiss_plugin_error(),
         ),
         full_disk_access_banner(state, &theme),
-        restart_notice(state, &theme),
     ]
     .into_iter()
     .flatten()
@@ -1220,7 +1199,7 @@ pub(crate) fn view(state: &State, cx: &mut Cx<State>) -> El {
     } else {
         tab_overlays = focus_overlays;
     }
-    let opacity = state.background_opacity();
+    let opacity = state.config.background_opacity;
     let tray_bar = project.and_then(|project| tray_bar(project, &theme, accent, opacity));
     let drawer =
         project.map(|project| drawer(state, &theme, project, tray_bar.is_some(), drawer_overlays));

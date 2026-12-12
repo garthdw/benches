@@ -5,7 +5,7 @@ description: Rune input behaviour as used by Benches - key routing, physical key
 
 # Rune input
 
-Verified against Rune rev `3541595` and winit 0.30.13 (Rune's vendored copy, which Benches patches in at the same rev; the macOS IME and swipe fixes and `Tx::press_activation`'s first-mouse check below live in that patch). If the pin has moved, check anything you rely on.
+Verified against Rune rev `ea50a8f` and winit 0.30.13 (Rune's vendored copy, which Benches patches in at the same rev; the macOS IME and swipe fixes and `Tx::press_activation`'s first-mouse check below live in that patch). If the pin has moved, check anything you rely on.
 
 ## Key routing (first taker wins)
 
@@ -14,7 +14,7 @@ Global shortcuts and native menu key equivalents are handled before the window s
 1. Return and Escape while a field or `App::on_ime` composes go to the composition.
 2. `App::on_key_capture` (an `App` builder hook, not an `AppSpec` field), whatever has focus, modals included, unless an input method is composing. `tx.text_focused()` says an editable text field has focus, so a keymap can leave it its typing and editing keys. Benches doesn't use it: its keymap runs from step 8, so a focused palette field sees keys first.
 3. The topmost open `El::key_layer` (a popup's keys while another element keeps focus). Benches has none.
-4. `El::on_key_preview` on the focused element and its ancestors, outermost first.
+4. `El::on_key_preview` on the focused element and its ancestors, outermost first. Then Rune's opt-in `App::keymap` actions (`El::on_action`); Benches has its own keymap and doesn't use them.
 5. `El::on_key` and `El::on_key_any` on the focused element and its ancestors, innermost first (not while a text field has focus).
 6. Unmodified Return presses the window's (or open modal's) `default_button()`, unless the focused element takes Return.
 7. Focused field's `on_input_key`. Then an unmodified Escape closes the topmost open surface with `El::on_escape`, unless it is behind an open modal.
@@ -55,11 +55,11 @@ Native windows queue keys and pointer presses/releases and drain them on the nex
 | winit to `KeyEvent` | `rune/src/window/keys.rs`, `rune/src/window/host/events/window/keys.rs`, `rune/src/input/host_events.rs`, `rune/src/input/dead_key.rs` (Linux) |
 | Dispatch timing | `rune/src/window/keyboard_dispatch.rs`, `rune/src/window/pointer_dispatch.rs` |
 | Physical dispatch, `on_modifiers` | `rune/src/runtime/input/physical.rs`, `rune/src/input/physical_input.rs` |
-| App IME, `.ime_cursor()`, `.ime_purpose()` | `rune/src/runtime/input/app_ime.rs`, `rune-edit/src/ime.rs`, `rune/src/input/host_events.rs` (`sync_ime`), `rune/src/el/layout/pointer.rs` |
+| App IME, `.ime_cursor()`, `.ime_purpose()` | `rune/src/runtime/input/app_ime.rs`, `rune-edit/src/ime.rs`, `rune/src/input/host_events/ime.rs` (`sync_ime`, `ime_sync_step`; events in `ime/events.rs`), `rune/src/el/layout/pointer.rs` |
 | macOS direct commits, commit then key | `rune/src/platform/ime.rs`, `rune/src/platform/ime/macos.rs`; `vendor/winit/src/platform_impl/macos_ime.rs` (repo root) |
-| Wheel, Ctrl+wheel, buttons | `rune/src/input/canvas_input.rs`, `rune/src/input/host_events/wheel.rs` (`wheel_core`, `ticks`), `rune/src/runtime/input/gesture.rs`, `rune/src/runtime/input/pointer/wheel.rs`, `rune/src/runtime/scroll/x.rs` |
-| Pointer moves, hover, held drags, cursor | `rune/src/runtime/input/pointer/` (`press.rs`, `drag.rs`, `cursor.rs`), `rune/src/runtime/input/hover.rs`, `rune/src/runtime/input/hit.rs`, `rune/src/el/layout/pointer.rs` |
-| `Drag`, `PointerEvent`, `press_on_down`, `control_click_presses` | `rune/src/el/handlers.rs`; `rune/src/input/host_events.rs` (`is_control_click`) |
+| Wheel, Ctrl+wheel, buttons | `rune/src/input/canvas_input.rs`, `rune/src/input/host_events/wheel.rs` (`wheel_core`, `ticks`), `rune/src/runtime/input/gesture.rs`, `rune/src/runtime/input/pointer/wheel.rs`, `rune/src/runtime/scroll/x.rs`, `rune/src/runtime/scroll/x/lock.rs`; Wayland: `vendor/winit/src/platform_impl/linux/wayland/seat/pointer/axis_value120.rs` (repo root) |
+| Pointer moves, hover, held drags, cursor | `rune/src/runtime/input/pointer/` (`press.rs`, `drag.rs`, `cursor.rs`), `rune/src/runtime/input/hover.rs`, `rune/src/runtime/input/hit/`, `rune/src/el/layout/pointer.rs`; hover coalescing in `rune/src/window/host/events/window/pointer.rs` (`can_coalesce_hover`) |
+| `Drag`, `PointerEvent`, `press_on_down`, `control_click_presses` | `rune/src/el/handlers.rs`; `rune/src/input/host_events/pointer.rs` (`is_control_click`) |
 | `press_activation` | `rune/src/el/tx/press.rs`, `rune/src/input/press_activation.rs`; `vendor/winit/src/platform_impl/macos/view.rs` (`current_event_is_first_mouse`) |
-| Clipboard, text drops | `rune/src/clipboard/tx.rs`, `rune/src/clipboard/content.rs` (`CopyError`), `rune/src/clipboard/primary.rs`; `rune/src/el/drop.rs` (`on_drop_text`); `rune-edit/src/replace.rs` (`is_line_break`) |
+| Clipboard, text drops | `rune/src/clipboard/tx.rs`, `rune-transfer/src/clipboard/content.rs` (`CopyError`), `rune/src/clipboard/primary.rs`; `rune/src/runtime/input/paste.rs` (keys queued behind a paste); `rune/src/el/drop.rs` (`on_drop_text`); `rune-edit/src/replace.rs` (`is_line_break`) |
 | Worked example | `rune/examples/canvas_input.rs` |

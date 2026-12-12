@@ -88,7 +88,7 @@ After the bump, `cargo tree -d -e normal` must show no new duplicates of these.
 
 **libghostty-rs.** Update the rev on `libghostty-vt`, then `cargo update -p libghostty-vt`. If `GHOSTTY_COMMIT` moved:
 - Zig: if `minimum_zig_version` changed, update `setup-zig`'s `version:` in `ci.yml` (both jobs) and `release.yml`, "Zig 0.17.x" in `AGENTS.md` and `README.md`, and the Zig note in the `libghostty-vt` skill's `references/terminal.md`.
-- Nerd Font table: if Ghostty's `src/font/nerd_font_tables.zig` changed, build, then run `scripts/nerd-font-table` on the copy in the build folder whose `out/ghostty-src/.ghostty-commit` holds the new commit (`target/debug/build/libghostty-vt-sys/*/out/ghostty-src/src/font/nerd_font_tables.zig`), then `cargo fmt`.
+- Nerd Font table: if Ghostty's `src/font/nerd_font_tables.zig` changed, build, then run `scripts/nerd-font-table` on the copy in the build folder of the new release (`target/debug/build/libghostty-vt-sys/*/out/src/libghostty-vt-VERSION/src/font/nerd_font_tables.zig`, with `GHOSTTY_VERSION` from `build.rs`), then `cargo fmt`.
 - Bundled symbols font: if Ghostty's `src/font/res/SymbolsNerdFont-Regular.ttf` changed, copy it to `crates/benches-font/assets/` (it must be the non-Mono font Ghostty embeds).
 - Code ported from Ghostty (`rg -l "Ghostty" src crates --glob '*.rs'` and check the header comments): note upstream changes to the ported originals in the report. Port them only if the user agrees.
 - `about.hbs`: check the hand-kept entries (Ghostty and the Zig and C libraries linked into libghostty-vt) against Ghostty's `build.zig.zon` dependencies.

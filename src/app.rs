@@ -7,7 +7,7 @@ use libghostty_vt::effect::ClipboardLocation;
 use rune::{
     App, AppSpec, Chrome, ClipboardContent, ColorScheme, FileDialogOptions, Ime, Key, KeyEvent,
     KeyboardDispatch, Live, MenuItem, Mods, PointerDispatch, PopupItem, PopupMenu, Tx, Waker,
-    WindowOptions, WindowPlacement,
+    WindowPlacement,
 };
 
 use crate::drag::{Arriving, Dragging, Place};
@@ -70,11 +70,6 @@ pub(crate) struct State {
     pub(crate) repaint: Repaint,
     pub(crate) fleet: Fleet,
     pub(crate) window: WindowId,
-    /// Whether the window opened transparent, as `background-opacity` was below 1 then.
-    pub(crate) transparent: bool,
-    /// Whether to say that a `background-opacity` below 1 waits for a restart, as the window
-    /// opened opaque.
-    pub(crate) restart_notice: bool,
     pub(crate) workspace: Workspace,
     pub(crate) started: bool,
     /// Session id and scrollbar presence last built for the tab or its split's panes, the drawer
@@ -130,8 +125,6 @@ impl Default for State {
             repaint: Default::default(),
             fleet: Default::default(),
             window: Default::default(),
-            transparent: Default::default(),
-            restart_notice: Default::default(),
             workspace: Default::default(),
             started: Default::default(),
             drawn: Default::default(),
@@ -197,15 +190,6 @@ impl State {
         (self.config.font.size + self.font_zoom).clamp(MIN_FONT_SIZE, MAX_FONT_SIZE)
     }
 
-    /// The configured `background-opacity`, once the window can show what is behind it.
-    pub(crate) fn background_opacity(&self) -> f32 {
-        if self.transparent {
-            self.config.background_opacity
-        } else {
-            1.0
-        }
-    }
-
     pub(crate) fn zoom(&mut self, points: f64) {
         let size = (self.font_size() + points).clamp(MIN_FONT_SIZE, MAX_FONT_SIZE);
         self.font_zoom = size - self.config.font.size;
@@ -260,7 +244,7 @@ impl TerminalSource for State {
         match mark {
             OVERLAY_MARK | DRAWER_MARK => 1.0,
             TERMINAL_MARK if self.shown_split().is_some() => 0.0,
-            _ => self.background_opacity(),
+            _ => self.config.background_opacity,
         }
     }
 
@@ -752,7 +736,7 @@ pub(crate) fn run_command(state: &mut State, command: Command, tx: &mut Tx) {
                 session.select_last_output();
             }
         }
-        Command::ReloadConfig => reload_config(state),
+        Command::ReloadConfig => reload_config(state, tx),
     }
 }
 
@@ -769,7 +753,7 @@ pub(crate) fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
             state.workspace.add_project(Project::new(root, vec![tab]));
         }
     }
-    let mut changed = adopt_projects(state) | adopt_config(state);
+    let mut changed = adopt_projects(state) | adopt_config(state, tx);
     let project_name = state.workspace.project().map(|project| &project.name);
     if state.titled.as_ref().map(Option::as_ref) != Some(project_name) {
         tx.set_title(window_title(&state.workspace));
@@ -882,6 +866,10 @@ pub(crate) fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
             && let Some(project) = state.workspace.projects.get(project)
             && let Some(tab) = project.tab(slot)
         {
+            // Only a bell has neither; other notifications have a banner that says more.
+            if title.is_empty() && body.is_empty() && !state.workspace.window_focused {
+                state.fleet.flash(state.window);
+            }
             let notification = Notification::new(&project.name, tab.label(), title, body);
             notify::post(session, &notification);
         }
@@ -1070,8 +1058,8 @@ pub(crate) fn on_ime(state: &mut State, ime: &Ime, tx: &mut Tx) -> bool {
 
 /// In the app menu, after About. The palette's chord reaches `on_key` first, so it reloads once.
 fn reload_menu_item() -> MenuItem<State> {
-    let item = MenuItem::new("Reload Config", |state: &mut State, _: &mut Tx| {
-        reload_config(state);
+    let item = MenuItem::new("Reload Config", |state: &mut State, tx: &mut Tx| {
+        reload_config(state, tx);
     })
     .id("reload-config")
     .keys_first();
@@ -1085,7 +1073,7 @@ fn reload_menu_item() -> MenuItem<State> {
 }
 
 /// One window's app, with its state made by `init`. Only a `transparent` window can draw a
-/// translucent background, and that can't change once it opens.
+/// translucent background; `windows::apply_config` switches it when the config changes.
 pub(crate) fn window_app(
     fleet: &Fleet,
     window: WindowId,
@@ -1108,16 +1096,12 @@ pub(crate) fn window_app(
             let mut state = State {
                 fleet: init_fleet,
                 window,
-                transparent,
                 ..State::default()
             };
             configure(&mut state);
             state
         })
-        .window_options(WindowOptions {
-            transparent,
-            ..WindowOptions::default()
-        })
+        .transparent(transparent)
         // The UI is always dark, so native menus shouldn't follow a light system.
         .color_scheme(ColorScheme::Dark)
         // Otherwise macOS moves the window when a tab is dragged.
@@ -1146,7 +1130,14 @@ pub(crate) fn window_app(
         .on_quit(on_quit)
         .on_close_request(on_close_request)
         .on_close(on_close)
-        .on_focus(on_window_focus);
+        .on_focus(on_window_focus)
+        .on_window({
+            let fleet = fleet.clone();
+            move |handle| {
+                let handle = handle.clone();
+                fleet.on_flash(window, move || handle.flash(true));
+            }
+        });
     let handle = app.handle();
     fleet.on_ask_to_quit(window, {
         let handle = handle.clone();
@@ -1200,11 +1191,9 @@ mod tests {
     }
 
     #[test]
-    fn only_a_transparent_windows_tab_terminal_shows_through() {
+    fn only_the_tab_terminal_shows_through() {
         let mut state = State::default();
         state.config.background_opacity = 0.7;
-        assert_eq!(state.background_alpha(TERMINAL_MARK), 1.0);
-        state.transparent = true;
         assert_eq!(state.background_alpha(TERMINAL_MARK), 0.7);
         assert_eq!(state.background_alpha(DRAWER_MARK), 1.0);
         assert_eq!(state.background_alpha(OVERLAY_MARK), 1.0);
