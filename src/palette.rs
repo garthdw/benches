@@ -921,6 +921,35 @@ fn select_on_pointer_move(index: usize) -> impl Fn(&mut State, PointerPress) {
     move |state, _| state.palette.selected = index
 }
 
+/// A row of the list, with what ⌘↵ does below its label.
+fn palette_row(
+    theme: &tok::Theme,
+    index: usize,
+    selected: bool,
+    label: El,
+    alternative: Option<String>,
+) -> El {
+    col()
+        .key(format!("palette-{index}"))
+        .w_full()
+        .radius(6.0)
+        .fill(if selected {
+            theme.control_off
+        } else {
+            Color::TRANSPARENT
+        })
+        .child(label.justify_between().w_full())
+        .children(alternative.map(|alternative| {
+            text(alternative)
+                .key("palette-alternative")
+                .font(tok::type_::LABEL)
+                .color(theme.text_secondary)
+                .px(10.0)
+                .pb(4.0)
+        }))
+        .on_pointer_move(select_on_pointer_move(index))
+}
+
 pub(crate) fn view(state: &State, theme: &tok::Theme, accent: Color) -> Option<El> {
     let row_label = |key, label: &str, spans| pill_spans(theme, key, label, false, None, spans);
     state.palette.open.then(|| {
@@ -939,22 +968,14 @@ pub(crate) fn view(state: &State, theme: &tok::Theme, accent: Color) -> Option<E
             let page_rows = visible.iter().enumerate().map(|(index, visible)| {
                 let label_len = visible.row.label.len();
                 let spans = highlight(theme, accent, &visible.shown, label_len, &visible.positions);
-                pill_spans(
-                    theme,
-                    format!("palette-{index}"),
-                    &visible.shown,
-                    index == selected,
-                    None,
-                    spans,
+                let is_selected = index == selected;
+                let label =
+                    row_label(format!("palette-{index}-label"), &visible.shown, spans).children(
+                        enter_hint(theme, is_selected.then_some(return_key.as_str())),
+                    );
+                palette_row(theme, index, is_selected, label, None).on_press_tx(
+                    move |state: &mut State, tx: &mut Tx| open_page_row(state, index, tx),
                 )
-                .children(enter_hint(
-                    theme,
-                    (index == selected).then_some(return_key.as_str()),
-                ))
-                .justify_between()
-                .w_full()
-                .on_pointer_move(select_on_pointer_move(index))
-                .on_press_tx(move |state: &mut State, tx: &mut Tx| open_page_row(state, index, tx))
             });
             placeholder.into_iter().chain(page_rows).collect()
         } else {
@@ -994,33 +1015,13 @@ pub(crate) fn view(state: &State, theme: &tok::Theme, accent: Color) -> Option<E
                     let label = action.label(&state.config.working_directory);
                     let positions = action.matched(&label, &state.palette.edit.text);
                     let spans = highlight(theme, accent, &label, label.len(), &positions);
-                    col()
-                        .key(format!("palette-{index}"))
-                        .w_full()
-                        .radius(6.0)
-                        .fill(if is_selected {
-                            theme.control_off
-                        } else {
-                            Color::TRANSPARENT
-                        })
-                        .child(
-                            row_label(format!("palette-{index}-label"), &label, spans)
-                                .child(shortcuts)
-                                .justify_between()
-                                .w_full(),
-                        )
-                        .children(alternative.map(|alternative| {
-                            text(alternative)
-                                .key("palette-alternative")
-                                .font(tok::type_::LABEL)
-                                .color(theme.text_secondary)
-                                .px(10.0)
-                                .pb(4.0)
-                        }))
-                        .on_pointer_move(select_on_pointer_move(index))
-                        .on_press_tx(move |state: &mut State, tx: &mut Tx| {
+                    let label =
+                        row_label(format!("palette-{index}-label"), &label, spans).child(shortcuts);
+                    palette_row(theme, index, is_selected, label, alternative).on_press_tx(
+                        move |state: &mut State, tx: &mut Tx| {
                             run_palette(state, index, tx.mods().cmd, tx)
-                        })
+                        },
+                    )
                 })
                 .collect()
         };
