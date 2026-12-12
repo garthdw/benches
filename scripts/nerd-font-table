@@ -4,8 +4,8 @@ src/font/nerd_font_tables.zig.
 
 Usage: scripts/nerd-font-table PATH/TO/ghostty/src/font/nerd_font_tables.zig
 
-libghostty-vt's build leaves a Ghostty checkout in
-target/*/build/libghostty-vt-sys-*/out/ghostty-src. Run `cargo fmt` afterwards.
+libghostty-vt's build leaves Ghostty's source in
+target/*/build/libghostty-vt-sys/*/out/src/libghostty-vt-*. Run `cargo fmt` afterwards.
 """
 import re
 import sys
