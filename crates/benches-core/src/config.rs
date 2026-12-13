@@ -11,6 +11,7 @@ use serde::de::value::Error as ValueError;
 
 use crate::LogErr;
 use crate::grid::{DEFAULT_BG, DEFAULT_FG};
+use crate::process::quote;
 use benches_font::DEFAULT_FONT_FAMILY;
 use benches_font::constraint::Modifier;
 use benches_platform::FALLBACK_SHELL;
@@ -41,6 +42,11 @@ pub struct Config {
     pub jump_command: Option<String>,
     /// `git-command`: the command the git overlay runs; unset is `lazygit`, blank disables it.
     pub git_command: Option<String>,
+    /// `editor-command`: what opens a clicked file, with `{path}` and `{line}` filled in; unset
+    /// shows the file in the file manager instead.
+    pub editor_command: Option<String>,
+    /// `editor-in-tab`: run `editor_command` in a tab, as a terminal editor needs.
+    pub editor_in_tab: bool,
     /// `working-directory`: the folder new projects start in, already checked to exist.
     pub working_directory: PathBuf,
     /// `auto-secure-input`: turn secure keyboard entry on while a program reads a password.
@@ -145,6 +151,8 @@ impl Default for Config {
             )),
             jump_command: None,
             git_command: None,
+            editor_command: None,
+            editor_in_tab: true,
             working_directory: home_dir(),
             auto_secure_input: true,
             command_finish_after: None,
@@ -187,6 +195,15 @@ struct File {
     /// `lazygit`; an empty value hides the overlay's command, chord and menu item.
     #[serde(rename = "git-command")]
     git_command: Option<String>,
+    /// The command that opens a file clicked in the terminal, run through `shell`. `{path}`
+    /// becomes the file's path, already quoted, and `{line}` the line number, or 1; a command
+    /// without `{path}` gets it at the end. Unset shows the file in the file manager.
+    #[serde(rename = "editor-command")]
+    editor_command: Option<String>,
+    /// Whether `editor-command` runs in a tab (the default), as terminal editors need. Turn it
+    /// off for an editor with its own window.
+    #[serde(rename = "editor-in-tab")]
+    editor_in_tab: Option<bool>,
     /// The folder new projects start in: an absolute path, `~/...`, `home`, or `inherit` (the
     /// folder Benches was launched from, which is home unless that was a terminal). Falls back to
     /// Ghostty's `working-directory`, then home.
@@ -392,6 +409,10 @@ fn default_config_text() -> String {
          # The command the git overlay runs in the project's folder; unset runs `lazygit`, and an\n\
          # empty value hides the overlay.\n\
          # git-command = \"gitui\"\n\
+         # What opens a file clicked in the terminal, and whether it runs in a tab, as terminal\n\
+         # editors need; unset shows the file in the file manager.\n\
+         # editor-command = \"nvim +{{line}} {{path}}\"   # or \"zed {{path}}:{{line}}\"\n\
+         # editor-in-tab = true\n\
          # The folder new projects start in: a path, `~/...`, `home` or `inherit`; unset uses\n\
          # Ghostty's `working-directory`, then home.\n\
          # working-directory = \"~/dev\"\n\
@@ -455,6 +476,22 @@ impl Config {
     pub fn git_command(&self) -> Option<&str> {
         let command = self.git_command.as_deref().unwrap_or("lazygit").trim();
         (!command.is_empty()).then_some(command)
+    }
+
+    /// What opens `path` at `line`, or `None` when `editor-command` is unset or blank.
+    pub fn editor_command(&self, path: &Path, line: Option<u32>) -> Option<String> {
+        let command = self.editor_command.as_deref()?.trim();
+        if command.is_empty() {
+            return None;
+        }
+        let path = quote(&self.shell, path.to_str()?);
+        // The path goes in last, as it may itself hold `{line}`.
+        let command = command.replace("{line}", &line.unwrap_or(1).to_string());
+        Some(if command.contains("{path}") {
+            command.replace("{path}", &path)
+        } else {
+            format!("{command} {path}")
+        })
     }
 
     /// `config.toml`, then Ghostty's config for the font and theme it leaves out, then `defaults`.
@@ -570,6 +607,8 @@ impl Config {
             tabs: file.tabs.unwrap_or(defaults.tabs),
             jump_command: file.jump_command,
             git_command: file.git_command,
+            editor_command: file.editor_command,
+            editor_in_tab: file.editor_in_tab.unwrap_or(defaults.editor_in_tab),
             working_directory: resolve_working_directory(
                 file.working_directory
                     .or_else(|| ghostty_value("working-directory"))
@@ -1166,6 +1205,27 @@ mod tests {
         );
         assert_eq!(git_command(Some("git-command = \"\"\n")), None);
         assert_eq!(git_command(Some("git-command = \"  \"\n")), None);
+    }
+
+    #[test]
+    fn the_editor_command_takes_the_path_and_line() {
+        let command = |editor: Option<&str>, path: &str, line| {
+            let config = Config {
+                shell: "/bin/zsh".into(),
+                editor_command: editor.map(str::to_owned),
+                ..Config::default()
+            };
+            config.editor_command(Path::new(path), line)
+        };
+        assert_eq!(command(None, "/a", None), None);
+        assert_eq!(command(Some(" "), "/a", None), None);
+        let expect = |editor, path, line, want: &str| {
+            assert_eq!(command(Some(editor), path, line).as_deref(), Some(want));
+        };
+        expect("nvim +{line} {path}", "/a b", Some(7), "nvim +7 '/a b'");
+        expect("zed {path}:{line}", "/a", None, "zed '/a':1");
+        expect("vim", "/a", Some(7), "vim '/a'");
+        expect("vim +{line}", "/{line}'", Some(7), r"vim +7 '/{line}'\'''");
     }
 
     #[test]

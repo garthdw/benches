@@ -1,9 +1,12 @@
 use std::io::Write;
+use std::ops::Range;
+use std::path::PathBuf;
 use std::thread;
 use std::time::{Duration, Instant};
 
 use anyhow::Result;
-use benches_platform::LinkModifier;
+use benches_platform::{Link, LinkModifier};
+use benches_plugin::abbreviate_home;
 use libghostty_vt::effect::ClipboardMime;
 use libghostty_vt::grid_ref::GridRef;
 use libghostty_vt::key::{Key as Vt, Mods as VtMods};
@@ -20,7 +23,7 @@ use libghostty_vt::{Terminal, fmt, key, mouse, paste};
 
 use crate::LogErr;
 use crate::grid::{Scrollbar, Surface};
-use crate::link;
+use crate::link::{self, Target};
 
 const AUTOSCROLL: Duration = Duration::from_millis(50);
 const MULTI_CLICK: Duration = Duration::from_millis(500);
@@ -86,8 +89,48 @@ fn whole_lines(remainder: &mut f32, delta: f32) -> i32 {
     lines as i32
 }
 
-pub(crate) fn open_link(url: &str) {
-    let link = link::target(url);
+/// Where the hovered link goes, shown while the pointer is over it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct LinkPreview {
+    pub label: String,
+    /// The pointer is on the last rows, which a preview at the bottom would cover.
+    pub near_bottom: bool,
+}
+
+/// How many rows at the bottom a preview may cover.
+const PREVIEW_ROWS: u32 = 2;
+
+/// The viewport cells, `start..end` counted row by row, that something covers.
+type Cells = (usize, usize);
+
+/// A link that a click with `LINK_MODS` opens.
+struct Clickable {
+    cells: Cells,
+    label: String,
+    target: Target,
+}
+
+/// The characters of the wrapped line around a cell.
+struct LogicalLine {
+    characters: Vec<char>,
+    /// The viewport index of each of `characters`.
+    indices: Vec<usize>,
+    /// Which of `characters` the cell holds.
+    column: usize,
+}
+
+impl LogicalLine {
+    fn cells(&self, span: Range<usize>) -> Option<Cells> {
+        let start = *self.indices.get(span.start)?;
+        let end = match self.indices.get(span.end) {
+            Some(&next) => next,
+            None => self.indices.last()? + 1,
+        };
+        Some((start, end))
+    }
+}
+
+pub fn open_link(link: Link) {
     thread::spawn(move || benches_platform::open(&link).log_err("open link"));
 }
 
@@ -179,7 +222,10 @@ pub struct TerminalInput {
     /// The configured `selection-word-chars`; unset uses libghostty's default, Ghostty's.
     word_chars: Option<Vec<char>>,
     /// The viewport cells, `start..end` counted row by row, of the link `LINK_MODS` hover.
-    pub(crate) link: Option<(usize, usize)>,
+    pub(crate) link: Option<Cells>,
+    pub(crate) preview: Option<LinkPreview>,
+    /// The folder that file names in the output are relative to.
+    pub(crate) directory: Box<dyn Fn() -> Option<PathBuf>>,
 }
 
 impl TerminalInput {
@@ -210,6 +256,8 @@ impl TerminalInput {
             hover: Hover::Text,
             word_chars: None,
             link: None,
+            preview: None,
+            directory: Box::new(|| None),
         })
     }
 
@@ -479,7 +527,7 @@ impl TerminalInput {
         Ok(())
     }
 
-    /// The new hover at the last pointer position, when it changed.
+    /// The hover at the last pointer position, when it or the link's preview changed.
     pub(crate) fn hover(
         &mut self,
         terminal: &Terminal<'_>,
@@ -488,12 +536,17 @@ impl TerminalInput {
         let Some(surface) = self.surface else {
             return Ok(None);
         };
-        self.link = if mods.contains(LINK_MODS) {
-            let position = Self::viewport_point(surface, self.position);
-            Self::link_at(terminal, surface, position)?.map(|(cells, _)| cells)
+        let position = Self::viewport_point(surface, self.position);
+        let clickable = if mods.contains(LINK_MODS) {
+            self.clickable_at(terminal, surface, position)?
         } else {
             None
         };
+        self.link = clickable.as_ref().map(|clickable| clickable.cells);
+        let preview = clickable.map(|clickable| LinkPreview {
+            label: clickable.label,
+            near_bottom: position.y + PREVIEW_ROWS >= u32::from(surface.rows),
+        });
         let hover = if self.link.is_some() {
             Hover::Link
         } else if reports_presses(terminal, mods)? {
@@ -501,10 +554,9 @@ impl TerminalInput {
         } else {
             Hover::Text
         };
-        Ok((hover != self.hover).then(|| {
-            self.hover = hover;
-            hover
-        }))
+        let changed = (hover, &preview) != (self.hover, &self.preview);
+        (self.hover, self.preview) = (hover, preview);
+        Ok(changed.then_some(hover))
     }
 
     /// The link a click with `LINK_MODS` starts on. The actor opens it instead of passing the
@@ -513,7 +565,7 @@ impl TerminalInput {
         &self,
         terminal: &Terminal<'_>,
         input: PointerInput,
-    ) -> Result<Option<String>> {
+    ) -> Result<Option<Target>> {
         let Some(surface) = self.surface else {
             return Ok(None);
         };
@@ -525,7 +577,36 @@ impl TerminalInput {
         }
         let scale = surface.metrics.scale;
         let position = Self::viewport_point(surface, (input.x * scale, input.y * scale));
-        Ok(Self::link_at(terminal, surface, position)?.map(|(_, uri)| uri))
+        Ok(self
+            .clickable_at(terminal, surface, position)?
+            .map(|clickable| clickable.target))
+    }
+
+    /// The link at `position`, or else the file that the text there names.
+    fn clickable_at(
+        &self,
+        terminal: &Terminal<'_>,
+        surface: Surface,
+        position: Coordinate,
+    ) -> Result<Option<Clickable>> {
+        if let Some((cells, uri)) = Self::link_at(terminal, surface, position)? {
+            return Ok(Some(Clickable {
+                cells,
+                target: link::target(&uri),
+                label: uri,
+            }));
+        }
+        let text = Self::logical_line(terminal, surface, position)?;
+        let directory = (self.directory)();
+        let file = link::file_at(&text.characters, text.column, directory.as_deref());
+        Ok(file.and_then(|(span, path, line)| {
+            let suffix = line.map_or_else(String::new, |line| format!(":{line}"));
+            Some(Clickable {
+                cells: text.cells(span)?,
+                label: abbreviate_home(&path) + &suffix,
+                target: Target::File { path, line },
+            })
+        }))
     }
 
     /// Whether this is a press of `button` that the program doesn't take.
@@ -557,12 +638,12 @@ impl TerminalInput {
     }
 
     /// An OSC 8 hyperlink, or else a URL in the text, which may wrap across rows, with the
-    /// viewport cells it covers, `start..end` counted row by row.
+    /// cells it covers.
     fn link_at(
         terminal: &Terminal<'_>,
         surface: Surface,
         position: Coordinate,
-    ) -> Result<Option<((usize, usize), String)>> {
+    ) -> Result<Option<(Cells, String)>> {
         let columns = usize::from(surface.cols);
         let index = |x: u16, y: u32| y as usize * columns + usize::from(x);
         let grid_ref = |x, y| terminal.grid_ref(Point::Viewport(Coordinate { x, y }));
@@ -588,30 +669,45 @@ impl TerminalInput {
             }
             return Ok(Some(((start, end), uri.to_owned())));
         }
+        let text = Self::logical_line(terminal, surface, position)?;
+        Ok(link::url_at(&text.characters, text.column)
+            .and_then(|(span, url)| Some((text.cells(span)?, url))))
+    }
+
+    /// The text of the rows that wrap into each other at `position`. What belongs to another
+    /// part of a shell prompt than `position` reads as blank, as the two only sit side by side.
+    fn logical_line(
+        terminal: &Terminal<'_>,
+        surface: Surface,
+        position: Coordinate,
+    ) -> Result<LogicalLine> {
+        let index = |x: u16, y: u32| y as usize * usize::from(surface.cols) + usize::from(x);
+        let grid_ref = |x, y| terminal.grid_ref(Point::Viewport(Coordinate { x, y }));
+        let semantic = grid_ref(position.x, position.y)?
+            .cell()?
+            .semantic_content()?;
         let mut first = position.y;
         while first > 0 && grid_ref(0, first)?.row()?.is_wrap_continuation()? {
             first -= 1;
         }
-        let mut row = Vec::new();
-        // The viewport index of each character in `row`.
+        let mut characters = Vec::new();
         let mut indices = Vec::new();
         let mut column = 0;
         let mut y = first;
         loop {
             for x in 0..surface.cols {
-                let cell = grid_ref(x, y)?;
-                let spacer = matches!(
-                    cell.cell()?.wide()?,
-                    CellWide::SpacerTail | CellWide::SpacerHead
-                );
+                let grid_ref = grid_ref(x, y)?;
+                let cell = grid_ref.cell()?;
+                let spacer = matches!(cell.wide()?, CellWide::SpacerTail | CellWide::SpacerHead);
                 if (x, y) == (position.x, position.y) {
-                    column = row.len().saturating_sub(usize::from(spacer));
+                    column = characters.len().saturating_sub(usize::from(spacer));
                 }
                 if spacer {
                     continue;
                 }
                 let mut character = [' '];
-                row.push(match cell.graphemes(&mut character) {
+                characters.push(match grid_ref.graphemes(&mut character) {
+                    _ if cell.semantic_content()? != semantic => ' ',
                     Ok(_) => character[0],
                     // A cluster of several codepoints; any non-delimiter stands in for it.
                     Err(libghostty_vt::Error::OutOfSpace { .. }) => '\u{fffd}',
@@ -624,14 +720,11 @@ impl TerminalInput {
                 break;
             }
         }
-        Ok(link::url_at(&row, column).and_then(|(span, url)| {
-            let start = *indices.get(span.start)?;
-            let end = match indices.get(span.end) {
-                Some(&next) => next,
-                None => indices.last()? + 1,
-            };
-            Some(((start, end), url))
-        }))
+        Ok(LogicalLine {
+            characters,
+            indices,
+            column,
+        })
     }
 
     pub fn pointer(&mut self, terminal: &Terminal<'_>, input: PointerInput) -> Result<Vec<u8>> {
@@ -849,8 +942,15 @@ mod tests {
     use std::rc::Rc;
 
     fn input_for_test() -> TerminalInput {
+        input_for_test_with_columns(TEST_SURFACE.cols)
+    }
+
+    fn input_for_test_with_columns(cols: u16) -> TerminalInput {
         let mut input = TerminalInput::new().unwrap();
-        input.surface = Some(TEST_SURFACE);
+        input.surface = Some(Surface {
+            cols,
+            ..TEST_SURFACE
+        });
         input
     }
 
@@ -868,6 +968,30 @@ mod tests {
             mods: LINK_MODS,
             ..pointer_at(PointerPhase::Press, column, row)
         }
+    }
+
+    /// What a click with `LINK_MODS` opens.
+    fn clicked(
+        input: &TerminalInput,
+        terminal: &Terminal<'_>,
+        column: u16,
+        row: u16,
+    ) -> Option<Target> {
+        input
+            .link_under(terminal, command_press(column, row))
+            .unwrap()
+    }
+
+    fn clicked_url(
+        input: &TerminalInput,
+        terminal: &Terminal<'_>,
+        column: u16,
+        row: u16,
+    ) -> Option<String> {
+        clicked(input, terminal, column, row).map(|target| match target {
+            Target::Url(url) => url,
+            file => panic!("{file:?}"),
+        })
     }
 
     #[test]
@@ -901,10 +1025,9 @@ mod tests {
         let mut terminal = new_terminal(20, 5).unwrap();
         terminal.vt_write(b"\r\na https://a.te/x. ok");
         let input = input_for_test();
-        let link = input.link_under(&terminal, command_press(6, 1)).unwrap();
+        let link = clicked_url(&input, &terminal, 6, 1);
         assert_eq!(link.as_deref(), Some("https://a.te/x"));
-        let off_link = input.link_under(&terminal, command_press(1, 1)).unwrap();
-        assert_eq!(off_link, None);
+        assert_eq!(clicked(&input, &terminal, 1, 1), None);
     }
 
     #[test]
@@ -913,9 +1036,8 @@ mod tests {
         terminal.vt_write("http://a.te/日本語/x".as_bytes());
         let input = input_for_test();
         for column in [5, 12, 13, 17, 19] {
-            let link = input.link_under(&terminal, command_press(column, 0));
             assert_eq!(
-                link.unwrap().as_deref(),
+                clicked_url(&input, &terminal, column, 0).as_deref(),
                 Some("http://a.te/日本語/x"),
                 "at {column}"
             );
@@ -928,15 +1050,81 @@ mod tests {
         terminal.vt_write(b"a https://example.com/long/path.\r\nnext");
         let input = input_for_test();
         for (column, row) in [(5, 0), (2, 1), (19, 0)] {
-            let link = input.link_under(&terminal, command_press(column, row));
             assert_eq!(
-                link.unwrap().as_deref(),
+                clicked_url(&input, &terminal, column, row).as_deref(),
                 Some("https://example.com/long/path"),
                 "at {column},{row}"
             );
         }
-        let after = input.link_under(&terminal, command_press(1, 2)).unwrap();
-        assert_eq!(after, None);
+        assert_eq!(clicked(&input, &terminal, 1, 2), None);
+    }
+
+    #[test]
+    fn command_click_finds_a_file_in_the_shells_directory() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("app.rs");
+        std::fs::write(&path, "").unwrap();
+        let mut terminal = new_terminal(20, 5).unwrap();
+        terminal.vt_write(b"--> app.rs:12:5 gone.rs");
+        let mut input = input_for_test();
+        assert_eq!(clicked(&input, &terminal, 5, 0), None);
+        let directory = root.path().to_owned();
+        input.directory = Box::new(move || Some(directory.clone()));
+        let file = Target::File {
+            path,
+            line: Some(12),
+        };
+        assert_eq!(clicked(&input, &terminal, 5, 0), Some(file));
+        assert_eq!(clicked(&input, &terminal, 17, 0), None);
+        input
+            .pointer(&terminal, pointer_at(PointerPhase::Move, 5, 0))
+            .unwrap();
+        input.hover(&terminal, LINK_MODS).unwrap();
+        assert_eq!(input.link, Some((4, 15)));
+        let label = input.preview.unwrap().label;
+        assert!(label.ends_with("/app.rs:12"), "{label}");
+    }
+
+    #[test]
+    fn a_link_stops_where_the_prompt_meets_the_input() {
+        let mut terminal = new_terminal(40, 5).unwrap();
+        terminal.vt_write(b"\x1b]133;A\x07x>\x1b]133;B\x07https://a.te/x\x1b]133;C\x07y");
+        let input = input_for_test_with_columns(40);
+        assert_eq!(
+            clicked_url(&input, &terminal, 5, 0).as_deref(),
+            Some("https://a.te/x")
+        );
+    }
+
+    #[test]
+    fn the_preview_names_where_the_hovered_link_goes() {
+        let mut terminal = new_terminal(20, 5).unwrap();
+        let link = |uri: &str| format!("\x1b]8;;{uri}\x1b\\docs\x1b]8;;\x1b\\");
+        let (first, second) = (link("https://a.te"), link("https://b.te"));
+        terminal.vt_write(format!("{first}{second}\x1b[4;1H{first}").as_bytes());
+        let mut input = input_for_test();
+        let mut hover = |column, row, mods| {
+            let moved = pointer_at(PointerPhase::Move, column, row);
+            input.pointer(&terminal, moved).unwrap();
+            let changed = input.hover(&terminal, mods).unwrap().is_some();
+            (changed, input.preview.clone())
+        };
+        let preview = |label: &str, near_bottom| {
+            Some(LinkPreview {
+                label: label.to_owned(),
+                near_bottom,
+            })
+        };
+        let none = key::Mods::empty();
+        assert_eq!(hover(1, 0, none), (false, None));
+        let shown = preview("https://a.te", false);
+        assert_eq!(hover(1, 0, LINK_MODS), (true, shown.clone()));
+        assert_eq!(hover(2, 0, LINK_MODS), (false, shown));
+        let next = preview("https://b.te", false);
+        assert_eq!(hover(5, 0, LINK_MODS), (true, next));
+        let low = preview("https://a.te", true);
+        assert_eq!(hover(1, 3, LINK_MODS), (true, low));
+        assert_eq!(hover(1, 3, none), (true, None));
     }
 
     #[test]
@@ -1009,7 +1197,7 @@ mod tests {
         let mut terminal = new_terminal(20, 5).unwrap();
         terminal.vt_write(b"\x1b]8;;https://osc.test/x\x1b\\click me\x1b]8;;\x1b\\");
         let input = input_for_test();
-        let link = input.link_under(&terminal, command_press(1, 0)).unwrap();
+        let link = clicked_url(&input, &terminal, 1, 0);
         assert_eq!(link.as_deref(), Some("https://osc.test/x"));
     }
 
@@ -1018,8 +1206,7 @@ mod tests {
         let mut terminal = new_terminal(20, 5).unwrap();
         terminal.vt_write(b"\x1b]8;;ssh://host\x1b\\click me\x1b]8;;\x1b\\");
         let input = input_for_test();
-        let link = input.link_under(&terminal, command_press(1, 0)).unwrap();
-        assert_eq!(link, None);
+        assert_eq!(clicked(&input, &terminal, 1, 0), None);
     }
 
     #[test]

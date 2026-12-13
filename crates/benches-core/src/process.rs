@@ -193,6 +193,22 @@ fn read_from_start(file: &mut File) -> Result<Vec<u8>> {
     Ok(printed)
 }
 
+/// Runs `command` through the login shell in `cwd` until it exits, however long that takes.
+pub fn run_until_exit(shell: &Path, command: &str, cwd: &Path) -> Result<()> {
+    let status = Command::new(shell)
+        .args(["-l", "-i", "-c", command])
+        .current_dir(cwd)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .process_group(0)
+        .status()
+        .with_context(|| format!("run {}", shell.display()))?;
+    if !status.success() {
+        bail!("“{command}” failed: {status}");
+    }
+    Ok(())
+}
+
 fn is_fish(shell: &Path) -> bool {
     shell.file_name().is_some_and(|name| name == "fish")
 }

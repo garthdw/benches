@@ -715,9 +715,12 @@ impl GridBuilder {
             let mut painted = cells.to_vec();
             if let Some((start, end)) = presentation.link {
                 for cell in painted.get_mut(start..end).unwrap_or_default() {
-                    if cell.underline == Underline::None {
-                        cell.underline = Underline::Single;
-                    }
+                    cell.underline = match cell.underline {
+                        Underline::None => Underline::Single,
+                        // Ghostty's, so a link that is already underlined still shows the hover.
+                        Underline::Single => Underline::Double,
+                        other => other,
+                    };
                 }
             }
             for highlight in &self.highlights {
@@ -911,9 +914,9 @@ mod tests {
     }
 
     #[test]
-    fn a_hovered_link_is_underlined_without_losing_its_own_underline() {
+    fn a_hovered_link_changes_its_underline_unless_it_has_a_styled_one() {
         let mut terminal = new_terminal(6, 2).unwrap();
-        terminal.vt_write(b"ab\x1b[4:3mc\x1b[0mdef");
+        terminal.vt_write(b"ab\x1b[4:3mc\x1b[4md\x1b[0mef");
         let mut builder = GridBuilder::new().unwrap();
         let hovered = Presentation {
             link: Some((1, 4)),
@@ -921,13 +924,14 @@ mod tests {
         };
         let grid = builder.build(&terminal, 1, hovered).unwrap().unwrap();
         let underlines: Vec<_> = grid.cells[..5].iter().map(|cell| cell.underline).collect();
-        use Underline::{Curly, None as Plain, Single};
-        assert_eq!(underlines, [Plain, Single, Curly, Single, Plain]);
+        use Underline::{Curly, Double, None as Plain, Single};
+        assert_eq!(underlines, [Plain, Single, Curly, Double, Plain]);
         let grid = builder
             .build(&terminal, 2, Presentation::default())
             .unwrap()
             .unwrap();
-        assert!(grid.cells[..5].iter().all(|cell| cell.underline != Single));
+        let underlines: Vec<_> = grid.cells[..5].iter().map(|cell| cell.underline).collect();
+        assert_eq!(underlines, [Plain, Plain, Curly, Single, Plain]);
     }
 
     #[test]

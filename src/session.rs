@@ -25,7 +25,7 @@ use benches_core::grid::{Grid, Surface, bundled_terminfo, terminfo_name};
 use benches_core::process::{inspect, shell_directory};
 use benches_core::protocol::{Event, Msg, Visibility};
 use benches_core::terminal_input::{
-    Hover, KeyInput, LINK_MODS, PointerInput, PointerPhase, WheelInput,
+    Hover, KeyInput, LINK_MODS, LinkPreview, PointerInput, PointerPhase, WheelInput,
 };
 use benches_platform::{
     FALLBACK_LOCALE, foreground_process_group, open_pty, process_name, system_locale,
@@ -145,6 +145,7 @@ pub struct Session {
     /// Set by the actor when an alert arrives while not shown; cleared when it is shown.
     alerted: Arc<AtomicBool>,
     hover: Arc<AtomicU8>,
+    link_preview: Arc<Mutex<Option<LinkPreview>>>,
     /// The directory the shell last reported with OSC 7, which is right inside ssh or a subshell.
     reported_cwd: Arc<Mutex<Option<PathBuf>>>,
     events: Receiver<Event>,
@@ -233,6 +234,7 @@ impl Session {
         let grid = Arc::new(Mutex::new(Arc::new(Grid::default())));
         let alerted = Arc::new(AtomicBool::new(false));
         let hover = Arc::new(AtomicU8::new(Hover::Text as u8));
+        let link_preview = Arc::default();
         let reported_cwd = Arc::new(Mutex::new(None));
         let (events_tx, events) = unbounded();
         let (finished_tx, finished) = bounded::<()>(0);
@@ -248,6 +250,7 @@ impl Session {
             slot: grid.clone(),
             alerted: alerted.clone(),
             hover: hover.clone(),
+            link_preview: Arc::clone(&link_preview),
             reported_cwd: reported_cwd.clone(),
             events: events_tx,
             waker,
@@ -271,6 +274,7 @@ impl Session {
             grid,
             alerted,
             hover,
+            link_preview,
             reported_cwd,
             events,
             sent_surface: std::cell::Cell::new(None),
@@ -290,6 +294,7 @@ impl Session {
             grid: Arc::new(Mutex::new(Arc::new(grid))),
             alerted: Arc::default(),
             hover: Arc::default(),
+            link_preview: Arc::default(),
             reported_cwd: Arc::default(),
             events: unbounded().1,
             sent_surface: std::cell::Cell::new(None),
@@ -308,6 +313,10 @@ impl Session {
     #[cfg(test)]
     pub fn set_hover(&self, hover: Hover) {
         self.hover.store(hover as u8, Ordering::Release);
+    }
+
+    pub fn set_link_preview(&self, preview: Option<LinkPreview>) {
+        *(self.link_preview.lock()).unwrap_or_else(PoisonError::into_inner) = preview;
     }
 
     pub fn cwd(&self) -> Option<PathBuf> {
@@ -389,6 +398,14 @@ impl Session {
             value if value == Hover::Report as u8 => Hover::Report,
             _ => Hover::Text,
         }
+    }
+
+    /// Where the link that `hover` found goes.
+    pub fn link_preview(&self) -> Option<LinkPreview> {
+        self.link_preview
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
     }
 
     pub fn modifiers(&self, mods: key::Mods) {
@@ -1200,6 +1217,33 @@ mod tests {
             || (session.cwd() == Some(PathBuf::from("/usr/bin"))).then_some(()),
         );
         assert_eq!(Session::fixture(Grid::default()).cwd(), None);
+    }
+
+    #[test]
+    fn command_click_asks_to_open_a_file_in_the_shells_directory() {
+        let root = tempfile::tempdir().unwrap();
+        let root = root.path().canonicalize().unwrap();
+        std::fs::write(root.join("app.rs"), "").unwrap();
+        let session = spawn_shell();
+        session.resize(TEST_SURFACE);
+        type_line(&session, &format!("cd '{}'", root.display()));
+        type_line(&session, "clear; echo app.rs:7");
+        wait_for_line(&session, "app.rs:7");
+        let lines = session.grid().lines();
+        let row = (lines.iter()).position(|line| line.trim_end() == "app.rs:7");
+        session.pointer(PointerInput {
+            mods: LINK_MODS,
+            ..pointer_at(PointerPhase::Press, 3, row.unwrap() as u16)
+        });
+        let opened = wait_until(
+            Duration::from_secs(15),
+            || "the file was never opened".to_owned(),
+            || match session.next_event() {
+                Some(Event::OpenFile { path, line }) => Some((path, line)),
+                _ => None,
+            },
+        );
+        assert_eq!(opened, (root.join("app.rs"), Some(7)));
     }
 
     #[test]

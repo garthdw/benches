@@ -29,6 +29,8 @@ Ghostty config for its font and theme.
 - On macOS, secure keyboard entry turns on by itself while a program reads a password.
 - Drag tabs and projects to reorder them, out into a window of their own, or into another window.
 - Split view: drop a tab on an edge of a terminal to show both, and drag the divider to resize them. Drag the grip that shows near the top of a pane to move it, or onto the tab strip to take it out of the split.
+- `⌘`-click a link, or a file name such as `src/app.rs:12` to open it in your editor. Holding `⌘` over
+  one shows where it goes.
 - Kitty graphics, OSC 52 clipboard, hyperlinks, and Nerd Font icons sized like Ghostty sizes them.
 
 | | |
@@ -125,7 +127,7 @@ $benches config migrate   # refresh the schema reference after an upgrade
 ```
 
 Set the shell, theme, font, the tabs a new project opens with, the jump and git commands, the
-starting folder, clipboard access and notifications. Each option is documented in the generated file and in
+editor for clicked files, the starting folder, clipboard access and notifications. Each option is documented in the generated file and in
 [`schema/config.schema.json`](schema/config.schema.json). Reload with `⇧⌘,`.
 
 ## Terminfo and ssh

@@ -33,8 +33,9 @@ use anyhow::Context;
 use benches_core::LogErr;
 use benches_core::config;
 use benches_core::grid::{ECHO_WAIT, Grid, Metrics, Surface};
-use benches_core::process::quote;
+use benches_core::process::{quote, run_until_exit};
 use benches_core::protocol::{Event, Visibility};
+use benches_core::terminal_input::open_link;
 use benches_platform::Link;
 use benches_platform::notify::{self, Notification};
 
@@ -317,6 +318,36 @@ pub(crate) fn open_tab(state: &mut State, title: &str, command: Option<&str>, cw
     if let Some(root) = state.active_root() {
         let tab = state.spawn_tab(title, command, cwd.unwrap_or(&root));
         state.workspace.add_tab(tab);
+    }
+}
+
+/// Opens a file clicked in `session` with `editor-command`. Without one it is only shown in the
+/// file manager, as a folder is, because opening it could launch a program the output named.
+fn open_file(state: &mut State, session: u64, path: PathBuf, line: Option<u32>) {
+    let command = state.config.editor_command(&path, line);
+    let (Some(command), true, Some(root)) = (command, path.is_file(), state.active_root()) else {
+        open_link(Link::File(path));
+        return;
+    };
+    if !state.config.editor_in_tab {
+        let shell = state.config.shell.clone();
+        std::thread::spawn(move || run_until_exit(&shell, &command, &root).log_err("open file"));
+        return;
+    }
+    let title = path.file_name().unwrap_or_default().to_string_lossy();
+    let mut tab = state.spawn_tab(&title, Some(&command), &root);
+    tab.opened_from = Some(session);
+    state.workspace.hide_overlay();
+    state.workspace.add_tab(tab);
+}
+
+/// Closes the tab of an editor that `open_file` started, going back to where the file was clicked
+/// if the editor was still in view.
+fn close_editor(state: &mut State, index: usize, opened_from: u64) {
+    let shown = (state.workspace.project()).is_some_and(|project| project.active_tab == index);
+    state.workspace.take_tab(index);
+    if shown {
+        state.workspace.reveal(opened_from);
     }
 }
 
@@ -782,6 +813,7 @@ pub(crate) fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     let mut restarts = Vec::new();
     let mut exits = Vec::new();
     let mut notices = Vec::new();
+    let mut opened = Vec::new();
     for tab in state.workspace.tabs_mut() {
         while let Some(event) = tab.session.next_event() {
             match event {
@@ -856,6 +888,7 @@ pub(crate) fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
                     changed |= std::mem::replace(&mut tab.command_failed, failed) != failed;
                 }
                 Event::Hover => changed = true,
+                Event::OpenFile { path, line } => opened.push((tab.session.id(), path, line)),
                 Event::Progress(progress) => {
                     tab.progress = progress;
                     changed = true;
@@ -878,9 +911,20 @@ pub(crate) fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
         }
     }
     for session in exits {
-        if let Some((_, Slot::Overlay)) = state.workspace.locate(session) {
-            state.workspace.drop_overlay(session);
+        match state.workspace.locate(session) {
+            Some((_, Slot::Overlay)) => state.workspace.drop_overlay(session),
+            Some((project, Slot::Tab(index))) if project == state.workspace.active => {
+                let tab = (state.workspace.project()).and_then(|project| project.tabs.get(index));
+                if let Some(opened_from) = tab.and_then(|tab| tab.opened_from) {
+                    close_editor(state, index, opened_from);
+                }
+            }
+            _ => {}
         }
+    }
+    for (session, path, line) in opened {
+        open_file(state, session, path, line);
+        changed = true;
     }
     for session in restarts {
         if let Some((project, slot @ Slot::Tray(_))) = state.workspace.locate(session) {
@@ -1175,7 +1219,7 @@ mod tests {
     use crate::view::{DRAWER_HEIGHT, RAIL_WIDTH, SIDEBAR_WIDTH};
     use crate::workspace;
     use benches_core::protocol::{Progress, ProgressKind};
-    use benches_core::terminal_input::Hover;
+    use benches_core::terminal_input::{Hover, LinkPreview};
     use benches_core::test_support::TEST_SURFACE;
     use rune::{
         Cursor, KeyFallback, KeyModifierState, PhysicalInput, PointerButton, Runtime, WheelEvent,
@@ -1322,6 +1366,64 @@ mod tests {
         });
         runtime.frame(2.0 / 60.0);
         assert_eq!(runtime.cursor(), Cursor::Pointer);
+    }
+
+    #[test]
+    fn a_hovered_links_destination_shows_in_the_corner_away_from_the_pointer() {
+        let mut state = State::default();
+        show_scene(&mut state, b"$ ");
+        let mut runtime = runtime_with(state);
+        let (_, middle) = runtime.find("terminal").unwrap();
+        let preview_at = |runtime: &mut Runtime<State>, near_bottom: Option<bool>, now| {
+            runtime.update(|state, _| {
+                let session = state.workspace.active_session().unwrap();
+                session.set_link_preview(near_bottom.map(|near_bottom| LinkPreview {
+                    label: "https://a.test".to_owned(),
+                    near_bottom,
+                }));
+            });
+            runtime.frame(now);
+            runtime.find("terminal-link").map(|(_, y)| y)
+        };
+        assert_eq!(preview_at(&mut runtime, None, 1.0 / 60.0), None);
+        assert!(preview_at(&mut runtime, Some(false), 2.0 / 60.0).unwrap() > middle);
+        assert!(preview_at(&mut runtime, Some(true), 3.0 / 60.0).unwrap() < middle);
+    }
+
+    #[test]
+    fn a_clicked_file_opens_in_an_editor_tab_that_returns_when_it_exits() {
+        let root = tempfile::tempdir().unwrap();
+        let file = root.path().join("a 'b'.rs");
+        std::fs::write(&file, "").unwrap();
+        let marker = root.path().join("done");
+        let mut state = State::default();
+        state.config.editor_command = Some(format!(
+            "until [ -e {} ]; do sleep 0.05; done; test 7 = {{line}} && test -f {{path}}",
+            marker.display()
+        ));
+        let tabs = ["first", "second"].map(|title| fixture_tab(title, b"$ "));
+        let origin = tabs[0].session.id();
+        (state.workspace).add_project(Project::new(root.path().into(), tabs.into()));
+        state.workspace.select_tab(0);
+        state.started = true;
+        open_file(&mut state, origin, file, Some(7));
+        let project = state.workspace.project().unwrap();
+        assert_eq!((project.tabs.len(), project.active_tab), (3, 2));
+        assert_eq!(project.tabs[2].title, "a 'b'.rs");
+        std::fs::write(&marker, "").unwrap();
+        wait_until(
+            Duration::from_secs(15),
+            || "the editor's tab never closed".to_owned(),
+            || {
+                poll(&mut state, 0.0, &mut Tx::default());
+                let project = state.workspace.project()?;
+                (project.tabs.len() == 2).then_some(())
+            },
+        );
+        assert_eq!(
+            state.workspace.active_session().map(Session::id),
+            Some(origin)
+        );
     }
 
     #[test]

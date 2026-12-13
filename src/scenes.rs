@@ -14,6 +14,7 @@ use crate::workspace::{Project, Status, Tab};
 use benches_core::grid::{Grid, GridBuilder, Presentation, new_terminal};
 use benches_core::protocol::{Progress, ProgressKind};
 use benches_core::search::Searcher;
+use benches_core::terminal_input::LinkPreview;
 use benches_plugin::Effect;
 
 pub(crate) const SCENE_FIXTURE: &[u8] = b"\x1b[1;32mbenches\x1b[0m fixture\r\n\x1b[31mred\x1b[0m \x1b[42;30m on green \x1b[0m \x1b[7minverse\x1b[0m\r\na != b // c == d ... \x1b[1m!=\x1b[0m \x1b[3m!=\x1b[0m\r\n$ ";
@@ -229,6 +230,15 @@ pub(crate) const SCENES: &[Scene] = &[
         show_tab(state, scrollback_tab(true))
     }),
     ("find", show_find_scene),
+    ("link-preview", |state| {
+        show_scene(state, b"See the \x1b[4:2mrelease notes\x1b[0m.\r\n$ ");
+        if let Some(session) = state.workspace.active_session() {
+            session.set_link_preview(Some(LinkPreview {
+                label: "https://github.com/garthdw/benches/releases".to_owned(),
+                near_bottom: false,
+            }));
+        }
+    }),
     ("workspace", show_workspace_scene),
     ("palette", |state| {
         show_workspace_scene(state);
