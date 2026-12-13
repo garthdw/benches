@@ -29,8 +29,9 @@ Ghostty config for its font and theme.
 - On macOS, secure keyboard entry turns on by itself while a program reads a password.
 - Drag tabs and projects to reorder them, out into a window of their own, or into another window.
 - Split view: drop a tab on an edge of a terminal to show both, and drag the divider to resize them. Drag the grip that shows near the top of a pane to move it, or onto the tab strip to take it out of the split.
-- `⌘`-click a link, or a file name such as `src/app.rs:12` to open it in your editor. Holding `⌘` over
-  one shows where it goes, and text that links somewhere has a dotted underline.
+- `⌘`-click a link, or a file name such as `src/app.rs:12` to open it in your editor, or an
+  image or PDF in its default app. Holding `⌘` over one shows where it goes, and text that links
+  somewhere has a dotted underline.
 - Kitty graphics, OSC 52 clipboard, hyperlinks, and Nerd Font icons sized like Ghostty sizes them.
 
 | | |

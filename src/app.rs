@@ -33,6 +33,7 @@ use anyhow::Context;
 use benches_core::LogErr;
 use benches_core::config;
 use benches_core::grid::{ECHO_WAIT, Grid, Metrics, Surface};
+use benches_core::link::{Opener, opener};
 use benches_core::process::{quote, run_until_exit};
 use benches_core::protocol::{Event, Visibility};
 use benches_core::terminal_input::open_link;
@@ -321,13 +322,17 @@ pub(crate) fn open_tab(state: &mut State, title: &str, command: Option<&str>, cw
     }
 }
 
-/// Opens a file clicked in `session` with `editor-command`. Without one it is only shown in the
-/// file manager, as a folder is, because opening it could launch a program the output named.
+/// Opens a text file clicked in `session` with `editor-command`, and an image or PDF in its default
+/// app. Anything else is only shown in the file manager, because opening it could launch a program
+/// the output named.
 fn open_file(state: &mut State, session: u64, path: PathBuf, line: Option<u32>) {
-    let command = state.config.editor_command(&path, line);
-    let (Some(command), true, Some(root)) = (command, path.is_file(), state.active_root()) else {
-        open_link(Link::File(path));
-        return;
+    let command = match opener(&path) {
+        Opener::Editor => state.config.editor_command(&path, line),
+        Opener::DefaultApp(document) => return open_link(Link::Document(document)),
+        Opener::FileManager => None,
+    };
+    let (Some(command), Some(root)) = (command, state.active_root()) else {
+        return open_link(Link::File(path));
     };
     if !state.config.editor_in_tab {
         let shell = state.config.shell.clone();

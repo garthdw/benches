@@ -22,12 +22,14 @@ use macos as os;
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
 compile_error!("benches-platform supports Linux and macOS only");
 
-/// What clicking a link opens. A file is shown in the file manager rather than opened, because
-/// opening would launch an `.app` or `.command` that program output merely named.
+/// What clicking a link opens. A `File` is shown in the file manager rather than opened, because
+/// opening would launch an `.app` or `.command` that program output merely named. A `Document` opens
+/// in its default app, so the caller must know that it is harmless.
 #[derive(Debug, PartialEq)]
 pub enum Link {
     Url(String),
     File(PathBuf),
+    Document(PathBuf),
 }
 
 /// Blocks until the opener has run, so call it off the UI thread.

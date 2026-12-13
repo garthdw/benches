@@ -48,6 +48,7 @@ fn open_command(link: &Link) -> Command {
     match link {
         Link::Url(url) => open.arg(url),
         Link::File(path) => open.arg("-R").arg(path),
+        Link::Document(path) => open.arg(path),
     };
     open
 }
@@ -304,6 +305,14 @@ mod tests {
         assert_eq!(
             args(Link::File("/tmp/a b.app".into())),
             ["-R", "/tmp/a b.app"]
+        );
+    }
+
+    #[test]
+    fn a_document_opens_in_its_default_app() {
+        assert_eq!(
+            args(Link::Document("/tmp/a b.png".into())),
+            ["/tmp/a b.png"]
         );
     }
 
