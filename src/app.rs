@@ -33,6 +33,7 @@ use anyhow::Context;
 use benches_core::LogErr;
 use benches_core::config;
 use benches_core::grid::{ECHO_WAIT, Grid, Metrics, Surface};
+use benches_core::process::quote;
 use benches_core::protocol::{Event, Visibility};
 use benches_platform::Link;
 use benches_platform::notify::{self, Notification};
@@ -332,8 +333,7 @@ pub(crate) fn move_project(state: &mut State, root: &Path) {
     {
         // Ctrl+U clears what was typed, and the leading space keeps the line out of the history
         // of shells that skip such lines.
-        let quoted = root.replace('\'', r"'\''");
-        let line = format!("\x15 cd '{quoted}'\r");
+        let line = format!("\x15 cd {}\r", quote(&state.config.shell, root));
         tab.session.key(crate::input::raw_text(line));
     }
 }

@@ -193,6 +193,20 @@ fn read_from_start(file: &mut File) -> Result<Vec<u8>> {
     Ok(printed)
 }
 
+fn is_fish(shell: &Path) -> bool {
+    shell.file_name().is_some_and(|name| name == "fish")
+}
+
+/// `word` as `shell` reads it back unchanged, whatever it holds.
+pub fn quote(shell: &Path, word: &str) -> String {
+    let escaped = if is_fish(shell) {
+        word.replace('\\', r"\\").replace('\'', r"\'")
+    } else {
+        word.replace('\'', r"'\''")
+    };
+    format!("'{escaped}'")
+}
+
 /// Arguments for a login shell to run `command` with `words` as its arguments, then `after`.
 pub fn login_args<'a>(
     shell: &Path,
@@ -200,7 +214,7 @@ pub fn login_args<'a>(
     after: &str,
     words: impl Iterator<Item = &'a str>,
 ) -> Vec<String> {
-    let fish = shell.file_name().is_some_and(|name| name == "fish");
+    let fish = is_fish(shell);
     let script = if fish {
         format!("{command} $argv{after}")
     } else {
@@ -212,4 +226,35 @@ pub fn login_args<'a>(
     }
     args.extend(words.map(str::to_owned));
     args
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_quoted_word_reaches_the_command_unchanged() {
+        let word = r#"a 'b' \'c\\ $(echo d) `e` "f" ; g\"#;
+        for shell in [
+            "/bin/sh",
+            "/bin/zsh",
+            "/opt/homebrew/bin/fish",
+            "/usr/bin/fish",
+        ] {
+            let shell = Path::new(shell);
+            if !shell.exists() {
+                continue;
+            }
+            let output = Command::new(shell)
+                .args(["-c", &format!("printf %s {}", quote(shell, word))])
+                .output()
+                .unwrap();
+            assert_eq!(
+                String::from_utf8_lossy(&output.stdout),
+                word,
+                "{}",
+                shell.display()
+            );
+        }
+    }
 }
