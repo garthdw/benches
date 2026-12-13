@@ -1248,7 +1248,8 @@ mod tests {
         let session = spawn_shell();
         session.resize(TEST_SURFACE);
         type_line(&session, &format!("cd '{}'", root.display()));
-        type_line(&session, "clear; echo app.rs:7");
+        // `cat` holds back the prompt, which a long hostname makes tall enough to scroll the name away.
+        type_line(&session, "clear; echo app.rs:7; cat");
         wait_for_line(&session, "app.rs:7");
         let lines = session.grid().lines();
         let row = (lines.iter()).position(|line| line.trim_end() == "app.rs:7");
