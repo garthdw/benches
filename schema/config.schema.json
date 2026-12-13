@@ -147,7 +147,7 @@
       "description": "Whether programs may set the clipboard through OSC 52: `allow` (the default), `deny` or\n`ask`. Falls back to Ghostty's setting."
     },
     "editor-command": {
-      "description": "The command that opens a file clicked in the terminal, run through `shell`. `{path}`\nbecomes the file's path, already quoted, and `{line}` the line number, or 1; a command\nwithout `{path}` gets it at the end. Unset shows the file in the file manager.",
+      "description": "The command that opens a text file clicked in the terminal, run through `shell`. `{path}`\nbecomes the file's path, already quoted, and `{line}` the line number, or 1; a command\nwithout `{path}` gets it at the end. Unset shows the file in the file manager.\nImages and PDFs open in their default app, and other binary files are only shown.",
       "type": [
         "string",
         "null"

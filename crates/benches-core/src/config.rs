@@ -198,9 +198,10 @@ struct File {
     /// `lazygit`; an empty value hides the overlay's command, chord and menu item.
     #[serde(rename = "git-command")]
     git_command: Option<String>,
-    /// The command that opens a file clicked in the terminal, run through `shell`. `{path}`
+    /// The command that opens a text file clicked in the terminal, run through `shell`. `{path}`
     /// becomes the file's path, already quoted, and `{line}` the line number, or 1; a command
     /// without `{path}` gets it at the end. Unset shows the file in the file manager.
+    /// Images and PDFs open in their default app, and other binary files are only shown.
     #[serde(rename = "editor-command")]
     editor_command: Option<String>,
     /// Whether `editor-command` runs in a tab (the default), as terminal editors need. Turn it
@@ -417,8 +418,9 @@ fn default_config_text() -> String {
          # The command the git overlay runs in the project's folder; unset runs `lazygit`, and an\n\
          # empty value hides the overlay.\n\
          # git-command = \"gitui\"\n\
-         # What opens a file clicked in the terminal, and whether it runs in a tab, as terminal\n\
-         # editors need; unset shows the file in the file manager.\n\
+         # What opens a text file clicked in the terminal, and whether it runs in a tab, as\n\
+         # terminal editors need; unset shows the file in the file manager. Images and PDFs open\n\
+         # in their default app.\n\
          # editor-command = \"nvim +{{line}} {{path}}\"   # or \"zed {{path}}:{{line}}\"\n\
          # editor-in-tab = true\n\
          # What programs see as TERM_PROGRAM; many only turn on features for names they know.\n\

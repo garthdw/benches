@@ -1,5 +1,9 @@
+use std::fs::File;
+use std::io::{self, Read};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
+
+use crate::LogErr;
 
 const SCHEMES: [&str; 4] = ["https://", "http://", "file://", "mailto:"];
 
@@ -213,6 +217,61 @@ fn existing_path(name: &str, directory: Option<&Path>) -> Option<PathBuf> {
     exists.then_some(path)
 }
 
+/// What a clicked file opens in.
+#[derive(Debug, PartialEq)]
+pub enum Opener {
+    Editor,
+    /// The default app for the file at this path, which is an image or a PDF.
+    DefaultApp(PathBuf),
+    FileManager,
+}
+
+/// A file that can't be read goes to the editor, which says why.
+pub fn opener(path: &Path) -> Opener {
+    if !path.is_file() {
+        return Opener::FileManager;
+    }
+    read_opener(path)
+        .log_err("read file")
+        .unwrap_or(Opener::Editor)
+}
+
+fn read_opener(path: &Path) -> io::Result<Opener> {
+    // The system chooses an app by the name of the file a symlink leads to.
+    let path = path.canonicalize()?;
+    let mut start = Vec::new();
+    File::open(&path)?.take(8000).read_to_end(&mut start)?;
+    Ok(if is_document(&path, &start) {
+        Opener::DefaultApp(path)
+    } else if is_binary(&start) {
+        Opener::FileManager
+    } else {
+        Opener::Editor
+    })
+}
+
+/// Whether both the name and the contents are those of an image or a PDF. The contents alone
+/// could belong to a `.command`, which the default app would run.
+fn is_document(path: &Path, start: &[u8]) -> bool {
+    let extension = path.extension().unwrap_or_default().to_string_lossy();
+    match extension.to_ascii_lowercase().as_str() {
+        "gif" => start.starts_with(b"GIF8"),
+        "heic" => start.get(4..8) == Some(b"ftyp"),
+        "jpg" | "jpeg" => start.starts_with(b"\xff\xd8\xff"),
+        "pdf" => start.starts_with(b"%PDF-"),
+        "png" => start.starts_with(b"\x89PNG"),
+        "tif" | "tiff" => start.starts_with(b"II*\0") || start.starts_with(b"MM\0*"),
+        "webp" => start.starts_with(b"RIFF") && start.get(8..12) == Some(b"WEBP"),
+        _ => false,
+    }
+}
+
+/// Git's test, a NUL near the start, except that UTF-16 text holds NULs and a PDF may not.
+fn is_binary(start: &[u8]) -> bool {
+    let utf16 = start.starts_with(b"\xff\xfe") || start.starts_with(b"\xfe\xff");
+    start.starts_with(b"%PDF-") || (start.contains(&0) && !utf16)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -399,6 +458,62 @@ mod tests {
         assert_eq!(file("wait ...", "..."), None);
         let row: Vec<char> = "src/app.rs".chars().collect();
         assert_eq!(file_at(&row, 0, None), None);
+    }
+
+    const PNG: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR";
+
+    #[test]
+    fn text_opens_in_the_editor_and_binaries_in_the_file_manager() {
+        let root = tempfile::tempdir().unwrap();
+        let opener_of = |contents: &[u8]| {
+            let path = root.path().join("file");
+            std::fs::write(&path, contents).unwrap();
+            opener(&path)
+        };
+        for text in [
+            b"".as_slice(),
+            "fn main() {} // 日本語".as_bytes(),
+            b"caf\xe9 in Latin-1",
+            b"\xff\xfeh\0i\0",
+            b"\xfe\xff\0h\0i",
+        ] {
+            assert_eq!(opener_of(text), Opener::Editor, "{text:?}");
+        }
+        for binary in [PNG, b"%PDF-1.7\n1 0 obj", b"\x7fELF\x02\x01\x01\0"] {
+            assert_eq!(opener_of(binary), Opener::FileManager, "{binary:?}");
+        }
+        assert_eq!(opener(root.path()), Opener::FileManager);
+        assert_eq!(opener(&root.path().join("missing")), Opener::FileManager);
+    }
+
+    #[test]
+    fn only_a_file_named_and_made_as_a_document_opens_in_its_app() {
+        let root = tempfile::tempdir().unwrap();
+        let root = root.path().canonicalize().unwrap();
+        let write = |name: &str, contents: &[u8]| {
+            let path = root.join(name);
+            std::fs::write(&path, contents).unwrap();
+            path
+        };
+        for (name, contents) in [
+            ("a.gif", b"GIF89a\0".as_slice()),
+            ("a.heic", b"\0\0\0\x18ftypheic"),
+            ("a.jpg", b"\xff\xd8\xff\xe0\0"),
+            ("a.pdf", b"%PDF-1.7\n"),
+            ("a.PNG", PNG),
+            ("a.tiff", b"II*\0"),
+            ("a.webp", b"RIFF\0\0\0\0WEBP"),
+        ] {
+            let path = write(name, contents);
+            assert_eq!(opener(&path), Opener::DefaultApp(path.clone()), "{name}");
+        }
+        let pointer = write("lfs.png", b"version https://git-lfs.github.com/spec/v1");
+        assert_eq!(opener(&pointer), Opener::Editor);
+        let script = write("run.command", PNG);
+        assert_eq!(opener(&script), Opener::FileManager);
+        let disguise = root.join("link.png");
+        std::os::unix::fs::symlink(&script, &disguise).unwrap();
+        assert_eq!(opener(&disguise), Opener::FileManager);
     }
 
     #[test]
