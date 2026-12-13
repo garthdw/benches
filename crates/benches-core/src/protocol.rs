@@ -1,3 +1,4 @@
+use std::path::PathBuf;
 use std::process::ExitStatus;
 
 use libghostty_vt::effect::ClipboardLocation;
@@ -100,8 +101,14 @@ pub enum Event {
     CommandFinished {
         failed: bool,
     },
-    /// What the pointer over the terminal would do changed; read `Session::hover`.
+    /// What the pointer over the terminal would do changed; read `Session::hover` and
+    /// `Session::link_preview`.
     Hover,
+    /// A click on a link to a file or folder.
+    OpenFile {
+        path: PathBuf,
+        line: Option<u32>,
+    },
 }
 
 /// How much of a session the UI shows, which decides what it publishes.

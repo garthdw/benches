@@ -367,11 +367,18 @@ pub fn underline(
             });
         }
         TiledUnderline::Dotted => {
-            let center = top as f32 + half;
-            let period = full_width / 2.0;
+            // Ghostty's size and spacing: at the line's own thickness, dots look anaemic.
+            let radius = thickness as f32 * std::f32::consts::FRAC_1_SQRT_2;
+            let center = (top as f32 + half).min(height as f32 - radius.ceil());
+            let dots = (full_width / (4.0 * radius))
+                .ceil()
+                .min((full_width / (3.0 * radius)).floor())
+                .min((full_width / (2.0 * radius + 1.0)).floor())
+                .max(1.0);
+            let period = full_width / dots;
             canvas.shape(|x, y| {
                 let dot = (x / period).floor() * period + period / 2.0;
-                (x - dot).hypot(y - center) <= half
+                (x - dot).hypot(y - center) <= radius
             });
         }
         TiledUnderline::Dashed => canvas.fill((0, width * 5 / 8), (top, top + thickness), 255),
@@ -513,5 +520,26 @@ mod tests {
         assert!(row_of(WIDTH / 4).is_some());
         let (first, last) = (row_of(0).unwrap(), row_of(WIDTH - 1).unwrap());
         assert!(first.abs_diff(last) <= 1, "{first} and {last} must meet");
+    }
+
+    #[test]
+    fn dots_are_as_heavy_as_the_gaps_between_them() {
+        let mut pixels = vec![0; (WIDTH * HEIGHT * 4) as usize];
+        underline(
+            TiledUnderline::Dotted,
+            WIDTH,
+            HEIGHT,
+            HEIGHT - 3,
+            LINE,
+            &mut pixels,
+        );
+        let ink: u32 = (0..HEIGHT)
+            .flat_map(|y| (0..WIDTH).map(move |x| (x, y)))
+            .map(|(x, y)| u32::from(alpha(&pixels, x, y)))
+            .sum();
+        let solid = WIDTH * LINE * 255;
+        assert!(ink * 2 >= solid, "{ink} of a solid line's {solid}");
+        let across: Vec<_> = (0..WIDTH).map(|x| alpha(&pixels, x, HEIGHT - 2)).collect();
+        assert!(across.contains(&0), "no gaps in {across:?}");
     }
 }

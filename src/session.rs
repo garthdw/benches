@@ -22,12 +22,13 @@ use benches_core::LogErr;
 use benches_core::actor::{Actor, store, terminate};
 use benches_core::config::Config;
 use benches_core::grid::{Grid, Surface, bundled_terminfo, terminfo_name};
+use benches_core::process::{inspect, shell_directory};
 use benches_core::protocol::{Event, Msg, Visibility};
 use benches_core::terminal_input::{
-    Hover, KeyInput, LINK_MODS, PointerInput, PointerPhase, WheelInput,
+    Hover, KeyInput, LINK_MODS, LinkPreview, PointerInput, PointerPhase, WheelInput,
 };
 use benches_platform::{
-    FALLBACK_LOCALE, foreground_process_group, open_pty, process_cwd, process_name, system_locale,
+    FALLBACK_LOCALE, foreground_process_group, open_pty, process_name, system_locale,
 };
 
 const BATCH_GAP: Duration = Duration::from_micros(50);
@@ -144,6 +145,7 @@ pub struct Session {
     /// Set by the actor when an alert arrives while not shown; cleared when it is shown.
     alerted: Arc<AtomicBool>,
     hover: Arc<AtomicU8>,
+    link_preview: Arc<Mutex<Option<LinkPreview>>>,
     /// The directory the shell last reported with OSC 7, which is right inside ssh or a subshell.
     reported_cwd: Arc<Mutex<Option<PathBuf>>>,
     events: Receiver<Event>,
@@ -177,7 +179,9 @@ impl Session {
             .current_dir(cwd)
             .env("TERM", terminfo_name(terminfo.as_deref()))
             .env("COLORTERM", "truecolor")
-            .env("TERM_PROGRAM", "benches")
+            .env("TERM_PROGRAM", &config.term_program)
+            // Another terminal's, if Benches was started from one.
+            .env_remove("TERM_PROGRAM_VERSION")
             .env("SHELL", &config.shell)
             .stdin(Stdio::from(pty.replica));
         if let Some(locale) = missing_locale(|name| std::env::var_os(name), system_locale) {
@@ -232,6 +236,7 @@ impl Session {
         let grid = Arc::new(Mutex::new(Arc::new(Grid::default())));
         let alerted = Arc::new(AtomicBool::new(false));
         let hover = Arc::new(AtomicU8::new(Hover::Text as u8));
+        let link_preview = Arc::default();
         let reported_cwd = Arc::new(Mutex::new(None));
         let (events_tx, events) = unbounded();
         let (finished_tx, finished) = bounded::<()>(0);
@@ -247,6 +252,7 @@ impl Session {
             slot: grid.clone(),
             alerted: alerted.clone(),
             hover: hover.clone(),
+            link_preview: Arc::clone(&link_preview),
             reported_cwd: reported_cwd.clone(),
             events: events_tx,
             waker,
@@ -270,6 +276,7 @@ impl Session {
             grid,
             alerted,
             hover,
+            link_preview,
             reported_cwd,
             events,
             sent_surface: std::cell::Cell::new(None),
@@ -289,6 +296,7 @@ impl Session {
             grid: Arc::new(Mutex::new(Arc::new(grid))),
             alerted: Arc::default(),
             hover: Arc::default(),
+            link_preview: Arc::default(),
             reported_cwd: Arc::default(),
             events: unbounded().1,
             sent_surface: std::cell::Cell::new(None),
@@ -309,27 +317,19 @@ impl Session {
         self.hover.store(hover as u8, Ordering::Release);
     }
 
-    /// Looks up the running process by pid.
-    fn inspect<T>(&self, lookup: impl FnOnce(i32) -> Option<T>) -> Option<T> {
-        // Held through the lookup so the actor can't reap the process, freeing its pid, meanwhile.
-        let pid = self.pid.lock().unwrap_or_else(PoisonError::into_inner);
-        lookup((*pid)?)
+    pub fn set_link_preview(&self, preview: Option<LinkPreview>) {
+        *(self.link_preview.lock()).unwrap_or_else(PoisonError::into_inner) = preview;
     }
 
-    /// The shell's current directory, as it reports it, else the process's, which follows the
-    /// shell's `cd`.
     pub fn cwd(&self) -> Option<PathBuf> {
-        let reported = self
-            .reported_cwd
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone();
-        reported.or_else(|| self.inspect(process_cwd))
+        shell_directory(&self.reported_cwd, &self.pid)
     }
 
     /// The process group of a program other than the shell that holds the terminal's foreground.
     fn foreground_program(&self) -> Option<i32> {
-        self.inspect(|pid| foreground_process_group(pid).filter(|&group| group != pid))
+        inspect(&self.pid, |pid| {
+            foreground_process_group(pid).filter(|&group| group != pid)
+        })
     }
 
     pub fn busy(&self) -> bool {
@@ -400,6 +400,14 @@ impl Session {
             value if value == Hover::Report as u8 => Hover::Report,
             _ => Hover::Text,
         }
+    }
+
+    /// Where the link that `hover` found goes.
+    pub fn link_preview(&self) -> Option<LinkPreview> {
+        self.link_preview
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
     }
 
     pub fn modifiers(&self, mods: key::Mods) {
@@ -1211,6 +1219,53 @@ mod tests {
             || (session.cwd() == Some(PathBuf::from("/usr/bin"))).then_some(()),
         );
         assert_eq!(Session::fixture(Grid::default()).cwd(), None);
+    }
+
+    #[test]
+    fn programs_see_the_configured_term_program_without_another_terminals_version() {
+        for term_program in [None, Some("benches")] {
+            let mut config = default_config();
+            if let Some(term_program) = term_program {
+                config.term_program = term_program.to_owned();
+            }
+            let session = spawn_ready(&config);
+            type_line(
+                &session,
+                "echo \"is $TERM_PROGRAM${TERM_PROGRAM_VERSION-.}\"",
+            );
+            wait_for_line(
+                &session,
+                &format!("is {}.", term_program.unwrap_or("ghostty")),
+            );
+        }
+    }
+
+    #[test]
+    fn command_click_asks_to_open_a_file_in_the_shells_directory() {
+        let root = tempfile::tempdir().unwrap();
+        let root = root.path().canonicalize().unwrap();
+        std::fs::write(root.join("app.rs"), "").unwrap();
+        let session = spawn_shell();
+        session.resize(TEST_SURFACE);
+        type_line(&session, &format!("cd '{}'", root.display()));
+        // `cat` holds back the prompt, which a long hostname makes tall enough to scroll the name away.
+        type_line(&session, "clear; echo app.rs:7; cat");
+        wait_for_line(&session, "app.rs:7");
+        let lines = session.grid().lines();
+        let row = (lines.iter()).position(|line| line.trim_end() == "app.rs:7");
+        session.pointer(PointerInput {
+            mods: LINK_MODS,
+            ..pointer_at(PointerPhase::Press, 3, row.unwrap() as u16)
+        });
+        let opened = wait_until(
+            Duration::from_secs(15),
+            || "the file was never opened".to_owned(),
+            || match session.next_event() {
+                Some(Event::OpenFile { path, line }) => Some((path, line)),
+                _ => None,
+            },
+        );
+        assert_eq!(opened, (root.join("app.rs"), Some(7)));
     }
 
     #[test]

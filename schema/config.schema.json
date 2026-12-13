@@ -146,6 +146,20 @@
       ],
       "description": "Whether programs may set the clipboard through OSC 52: `allow` (the default), `deny` or\n`ask`. Falls back to Ghostty's setting."
     },
+    "editor-command": {
+      "description": "The command that opens a file clicked in the terminal, run through `shell`. `{path}`\nbecomes the file's path, already quoted, and `{line}` the line number, or 1; a command\nwithout `{path}` gets it at the end. Unset shows the file in the file manager.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "editor-in-tab": {
+      "description": "Whether `editor-command` runs in a tab (the default), as terminal editors need. Turn it\noff for an editor with its own window.",
+      "type": [
+        "boolean",
+        "null"
+      ]
+    },
     "font": {
       "$ref": "#/$defs/FontFile",
       "description": "The terminal font. Each key falls back to Ghostty's config."
@@ -203,6 +217,13 @@
       },
       "type": [
         "array",
+        "null"
+      ]
+    },
+    "term-program": {
+      "description": "The terminal that new tabs' programs take Benches for, as `TERM_PROGRAM`. The default,\n`ghostty`, turns on features such as short hyperlinks in programs that only know some\nterminals by name.",
+      "type": [
+        "string",
         "null"
       ]
     },

@@ -6,9 +6,9 @@ use libghostty_vt::mouse;
 use rune::color::srgb_decode;
 use rune::tok;
 use rune::{
-    Color, Cursor, Cx, Drag, El, Icon, ImePurpose, IntoTextStr, Phase, PointerButton, PointerEvent,
-    PopupItem, PopupMenu, PressActivation, Span, SystemMaterial, Tx, WheelEvent, WindowBackdrop,
-    col, effect, el, icon, row, text,
+    Anim, Color, Cursor, Cx, Drag, El, Icon, ImePurpose, IntoTextStr, Phase, PointerButton,
+    PointerEvent, PopupItem, PopupMenu, PressActivation, Span, SystemMaterial, Tx, WheelEvent,
+    WindowBackdrop, col, effect, el, icon, row, text,
 };
 
 use crate::app::{
@@ -37,6 +37,7 @@ pub(crate) const PANE_MARK: u32 = 4;
 const TRAY_BAR_HEIGHT: f32 = 34.0;
 /// Fixed, so the drawer's terminal keeps its size while the drawer slides.
 pub(crate) const DRAWER_HEIGHT: f32 = 300.0;
+const LINK_PREVIEW_INSET: f32 = 6.0;
 const GRIP_HEIGHT: f32 = 10.0;
 /// The share of a pane's height, from its top, where the pointer shows its grip.
 const GRIP_AREA: f32 = 0.1;
@@ -160,6 +161,7 @@ fn terminal_surface(mark: u32, key: &str, state: &State, pane: Pane) -> El {
         // left click with Ctrl, as other terminals send.
         .control_click_presses()
         .children(scrollable.then(|| scrollbar_strip(key, pane)))
+        .children(session.and_then(|session| link_preview(state, session, key)))
         .on_drag(move |state: &mut State, drag: &mut Drag, tx: &mut Tx| {
             let phase = pointer_phase(drag.phase);
             let button = match tx.button() {
@@ -220,6 +222,39 @@ fn terminal_surface(mark: u32, key: &str, state: &State, pane: Pane) -> El {
         );
         tx.live_only();
     })
+}
+
+/// Where the hovered link goes, as a browser shows it: in a bottom corner, or at the top when the
+/// pointer is down there.
+fn link_preview(state: &State, session: &Session, key: &str) -> Option<El> {
+    let preview = session.link_preview()?;
+    let theme = chrome_theme(state.config.theme.background);
+    let inset = Some(LINK_PREVIEW_INSET);
+    let (top, bottom) = if preview.near_bottom {
+        (inset, None)
+    } else {
+        (None, inset)
+    };
+    let label = text(preview.label).color(theme.text).truncate();
+    Some(
+        row()
+            .pin(inset, top, inset, bottom)
+            .inert()
+            // Jumps between links and corners rather than sliding over the text.
+            .frame_motion(Anim::INSTANT)
+            .child(
+                row()
+                    .key(format!("{key}-link"))
+                    .frame_motion(Anim::INSTANT)
+                    .min_w(0.0)
+                    .px(8.0)
+                    .py(4.0)
+                    .radius(6.0)
+                    .fill(theme.card)
+                    .border(1.0, theme.card_border)
+                    .child(label),
+            ),
+    )
 }
 
 /// The press brought the window forward, so it only focuses the window and the pane.

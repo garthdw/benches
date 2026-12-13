@@ -37,6 +37,9 @@ pub struct Tab {
     pub restart: bool,
     /// The last command the shell reported finishing exited non-zero.
     pub command_failed: bool,
+    /// For an editor showing a clicked file, the session it was clicked in, which is shown again
+    /// once the editor exits and its tab closes.
+    pub opened_from: Option<u64>,
     stopping: bool,
 }
 
@@ -53,6 +56,7 @@ impl Tab {
             status: Status::Running,
             restart: false,
             command_failed: false,
+            opened_from: None,
             stopping: false,
         }
     }

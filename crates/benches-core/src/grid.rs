@@ -479,6 +479,10 @@ fn read_cell(
         fg = selection_foreground.unwrap_or(fg);
     }
     let raw = cell.raw_cell()?;
+    // Nothing else says that the text is a link, as it needn't look like a URL.
+    if output.underline == Underline::None && raw.has_hyperlink()? {
+        output.underline = Underline::Dotted;
+    }
     // A kitty Unicode placeholder marks where an image is drawn and has no glyph of its own.
     invisible |= raw.codepoint()? == '\u{10EEEE}';
     let width = raw.wide()?;
@@ -658,7 +662,7 @@ impl GridBuilder {
                     let mut cell_iterator = self.cells.update(row)?;
                     for (column, raw) in row.cells_raw()?.enumerate() {
                         let column = u16::try_from(column)?;
-                        let (tag, codepoint, width, styled) = match decoded {
+                        let (tag, codepoint, width, styled, linked) = match decoded {
                             Some((previous, values)) if previous == raw => values,
                             _ => {
                                 let values = raw.get_multi((
@@ -666,6 +670,7 @@ impl GridBuilder {
                                     cell::Codepoint,
                                     cell::Wide,
                                     cell::HasStyling,
+                                    cell::HasHyperlink,
                                 ))?;
                                 decoded = Some((raw, values));
                                 values
@@ -681,6 +686,7 @@ impl GridBuilder {
                             && self.plain_fast_path
                             && matches!(tag, CellContentTag::Codepoint)
                             && !styled
+                            && !linked
                             && !selected
                         {
                             cells.push(Cell {
@@ -715,9 +721,12 @@ impl GridBuilder {
             let mut painted = cells.to_vec();
             if let Some((start, end)) = presentation.link {
                 for cell in painted.get_mut(start..end).unwrap_or_default() {
-                    if cell.underline == Underline::None {
-                        cell.underline = Underline::Single;
-                    }
+                    cell.underline = match cell.underline {
+                        Underline::None | Underline::Dotted => Underline::Single,
+                        // Ghostty's, so a link that is already underlined still shows the hover.
+                        Underline::Single => Underline::Double,
+                        other => other,
+                    };
                 }
             }
             for highlight in &self.highlights {
@@ -911,9 +920,9 @@ mod tests {
     }
 
     #[test]
-    fn a_hovered_link_is_underlined_without_losing_its_own_underline() {
+    fn a_hovered_link_changes_its_underline_unless_it_has_a_styled_one() {
         let mut terminal = new_terminal(6, 2).unwrap();
-        terminal.vt_write(b"ab\x1b[4:3mc\x1b[0mdef");
+        terminal.vt_write(b"ab\x1b[4:3mc\x1b[4md\x1b[0mef");
         let mut builder = GridBuilder::new().unwrap();
         let hovered = Presentation {
             link: Some((1, 4)),
@@ -921,13 +930,35 @@ mod tests {
         };
         let grid = builder.build(&terminal, 1, hovered).unwrap().unwrap();
         let underlines: Vec<_> = grid.cells[..5].iter().map(|cell| cell.underline).collect();
-        use Underline::{Curly, None as Plain, Single};
-        assert_eq!(underlines, [Plain, Single, Curly, Single, Plain]);
+        use Underline::{Curly, Double, None as Plain, Single};
+        assert_eq!(underlines, [Plain, Single, Curly, Double, Plain]);
         let grid = builder
             .build(&terminal, 2, Presentation::default())
             .unwrap()
             .unwrap();
-        assert!(grid.cells[..5].iter().all(|cell| cell.underline != Single));
+        let underlines: Vec<_> = grid.cells[..5].iter().map(|cell| cell.underline).collect();
+        assert_eq!(underlines, [Plain, Plain, Curly, Single, Plain]);
+    }
+
+    #[test]
+    fn a_hyperlink_is_dotted_until_hovered_unless_the_program_underlined_it() {
+        let mut terminal = new_terminal(6, 2).unwrap();
+        terminal.vt_write(b"a\x1b]8;;https://a.te\x1b\\b\x1b[4mc\x1b[0m\x1b]8;;\x1b\\d");
+        let mut builder = GridBuilder::new().unwrap();
+        let mut underlines = |generation, presentation| -> Vec<Underline> {
+            let grid = (builder.build(&terminal, generation, presentation).unwrap()).unwrap();
+            grid.cells[..4].iter().map(|cell| cell.underline).collect()
+        };
+        use Underline::{Dotted, Double, None as Plain, Single};
+        assert_eq!(
+            underlines(1, Presentation::default()),
+            [Plain, Dotted, Single, Plain]
+        );
+        let hovered = Presentation {
+            link: Some((1, 3)),
+            ..Presentation::default()
+        };
+        assert_eq!(underlines(2, hovered), [Plain, Single, Double, Plain]);
     }
 
     #[test]

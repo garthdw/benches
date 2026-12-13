@@ -11,6 +11,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use anyhow::Result;
+use benches_platform::Link;
 use crossbeam_channel::{Receiver, Sender, never, select};
 use libghostty_vt::mode::Mode;
 use libghostty_vt::terminal::ScrollViewport;
@@ -27,10 +28,13 @@ use crate::grid::{
     ECHO_WAIT, FRAME, Grid, GridBuilder, Presentation, ScrollbarFade, Surface, apply_theme,
     new_terminal,
 };
-use crate::link::reported_directory;
+use crate::link::{Target, reported_directory};
+use crate::process::shell_directory;
 use crate::protocol::{Event, Msg, Visibility};
 use crate::search::Searcher;
-use crate::terminal_input::{KeyInput, PointerPhase, TerminalInput, open_link, selection_text};
+use crate::terminal_input::{
+    KeyInput, LinkPreview, PointerPhase, TerminalInput, open_link, selection_text,
+};
 use crate::{LogErr, Waker};
 
 /// How long the size must hold before the program sees it, as each SIGWINCH makes inline TUIs reprint.
@@ -119,6 +123,7 @@ pub struct Actor {
     pub slot: Arc<Mutex<Arc<Grid>>>,
     pub alerted: Arc<AtomicBool>,
     pub hover: Arc<AtomicU8>,
+    pub link_preview: Arc<Mutex<Option<LinkPreview>>>,
     pub reported_cwd: Arc<Mutex<Option<PathBuf>>>,
     pub events: Sender<Event>,
     pub waker: Waker,
@@ -138,6 +143,8 @@ impl Actor {
         }
         if let Some(Some(hover)) = input.hover(terminal, mods).log_err("find hover") {
             self.hover.store(hover as u8, Ordering::Release);
+            *(self.link_preview.lock()).unwrap_or_else(PoisonError::into_inner) =
+                input.preview.clone();
             self.emit(Event::Hover);
         }
     }
@@ -222,6 +229,10 @@ impl Actor {
 
         let mut input = TerminalInput::new()?;
         input.set_word_chars(&self.settings.selection_word_chars)?;
+        input.directory = Box::new({
+            let (reported, pid) = (self.reported_cwd.clone(), self.pid.clone());
+            move || shell_directory(&reported, &pid)
+        });
         let mut searcher = Searcher::default();
         let mut fade = ScrollbarFade::default();
         fade.follow(&terminal);
@@ -328,10 +339,13 @@ impl Actor {
                     Ok(Msg::Key(key)) => keys.extend(pastes.hold(key)),
                     Ok(Msg::Pointer(pointer)) => {
                         let selected = input.selecting && pointer.phase == PointerPhase::Release;
-                        if let Some(Some(url)) =
+                        if let Some(Some(target)) =
                             input.link_under(&terminal, pointer).log_err("find link")
                         {
-                            open_link(&url);
+                            match target {
+                                Target::Url(url) => open_link(Link::Url(url)),
+                                Target::File { path, line } => self.emit(Event::OpenFile { path, line }),
+                            }
                         } else if let Some(bytes) = input.pointer(&terminal, pointer).log_err("handle pointer")
                             && !bytes.is_empty()
                         {
