@@ -1,0 +1,4 @@
+# libghostty-vt's source is unpacked under `target`, where its build would take this repository's
+# tags for Ghostty's own and fail on a release tag.
+[env]
+GIT_CEILING_DIRECTORIES = { value = "target", relative = true }
