@@ -22,6 +22,7 @@ cargo run -- --snap "$SCRATCH/out.png" --scene fixture --size 960x640 --scale 2
 | `--window KEY`, `--list-windows` | Capture the window keyed `KEY` (`--list-windows` lists them); with it, `--script` keys, focus and pointer capture resolve in that window only, so a missing key fails instead of hitting the main window. An event's own `"window"` picks another |
 | `--font-smoothing MODE` | Override the app's `FontSmoothing` (`on`, `off`, `windfoil`, …). Headless keeps `On` even on a host with `AppleFontSmoothing = 0`, so Rune-drawn text can differ from that host's window. Benches' terminal glyphs come from its own rasteriser and ignore it |
 | `--frames N --fps 60 --start S --out DIR` | Dump frames |
+| `--video OUT.mp4 --start S --duration D` | Encode frames with `ffmpeg`. With `--realtime` and `--script` it films a real shell; `scripts/film` wraps that with an isolated home |
 | `--strip out.png --crop x,y,w,h --every K` | Tile dumped frames; repeat `--crop` for several areas |
 | `--trace out.jsonl` | Per-frame rects and motion |
 | `--pointer`, `--keys [CORNER]` | Draw presses or keycaps on dumped frames |
@@ -37,7 +38,7 @@ cargo run -- --snap "$SCRATCH/out.png" --scene fixture --size 960x640 --scale 2
 - `{"focus_key": K, "ring": true}` focuses an element
 - `"window": KEY` on an event, or `{"type": "window", "key": KEY}` on its own, switches the window later events go to
 - `{"physical": "alt+e", "repeat": false}`: press, release, then modifiers up
-- `{"hold": "alt"}` until `{"hold": ""}`
+- `{"hold": "alt"}` until `{"hold": ""}`. A held ⌘ is `"cmd+logo"`: the UI reads `cmd` and the terminal reads `logo`, and unlike a real key `"cmd"` sets only the first, so links don't hover
 - `{"type": "mark", "name": N}`, `{"type": "shortcut", "chord": "cmd+space"}`
 - `{"type": "type", "text": "ls", "every": 0.035}` types one `Key::Text` per character, `every` seconds apart; put the next event after the last character. It types into whatever has focus and ignores `"key"`, so `tap` or `focus_key` the field first
 - `{"type": "key", "name": "Enter", "cmd": true}` (modifiers `shift`, `ctrl`, `alt`, `logo`, `cmd`; `"repeat": true`; `"type": "key-up"`); a one-letter name with `cmd` is `Key::Command`. `"code"` adds the physical key, as a shortcut key (`"7"`) or a W3C `KeyboardEvent.code` name (`"KeyE"`)
