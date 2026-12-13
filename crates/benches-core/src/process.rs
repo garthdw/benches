@@ -1,7 +1,7 @@
 use std::fs::File;
 use std::io::{self, Read, Seek, Write};
 use std::os::unix::process::CommandExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, mpsc};
 use std::thread;
@@ -60,6 +60,26 @@ impl Cancel {
     fn lock(&self) -> MutexGuard<'_, Stage> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
+}
+
+/// The running shell's directory, as it `reported` it, else the process's, which follows the
+/// shell's `cd`.
+pub fn shell_directory(
+    reported: &Mutex<Option<PathBuf>>,
+    pid: &Mutex<Option<i32>>,
+) -> Option<PathBuf> {
+    let reported = reported
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clone();
+    reported.or_else(|| inspect(pid, benches_platform::process_cwd))
+}
+
+/// Looks up the running process by pid, which is `None` once it has been reaped.
+pub fn inspect<T>(pid: &Mutex<Option<i32>>, lookup: impl FnOnce(i32) -> Option<T>) -> Option<T> {
+    // Held through the lookup so the actor can't reap the process, freeing its pid, meanwhile.
+    let pid = pid.lock().unwrap_or_else(PoisonError::into_inner);
+    lookup((*pid)?)
 }
 
 /// Runs the login shell with `args` in `cwd` and returns what it printed, ending the whole

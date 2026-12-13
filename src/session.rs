@@ -22,12 +22,13 @@ use benches_core::LogErr;
 use benches_core::actor::{Actor, store, terminate};
 use benches_core::config::Config;
 use benches_core::grid::{Grid, Surface, bundled_terminfo, terminfo_name};
+use benches_core::process::{inspect, shell_directory};
 use benches_core::protocol::{Event, Msg, Visibility};
 use benches_core::terminal_input::{
     Hover, KeyInput, LINK_MODS, PointerInput, PointerPhase, WheelInput,
 };
 use benches_platform::{
-    FALLBACK_LOCALE, foreground_process_group, open_pty, process_cwd, process_name, system_locale,
+    FALLBACK_LOCALE, foreground_process_group, open_pty, process_name, system_locale,
 };
 
 const BATCH_GAP: Duration = Duration::from_micros(50);
@@ -309,27 +310,15 @@ impl Session {
         self.hover.store(hover as u8, Ordering::Release);
     }
 
-    /// Looks up the running process by pid.
-    fn inspect<T>(&self, lookup: impl FnOnce(i32) -> Option<T>) -> Option<T> {
-        // Held through the lookup so the actor can't reap the process, freeing its pid, meanwhile.
-        let pid = self.pid.lock().unwrap_or_else(PoisonError::into_inner);
-        lookup((*pid)?)
-    }
-
-    /// The shell's current directory, as it reports it, else the process's, which follows the
-    /// shell's `cd`.
     pub fn cwd(&self) -> Option<PathBuf> {
-        let reported = self
-            .reported_cwd
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone();
-        reported.or_else(|| self.inspect(process_cwd))
+        shell_directory(&self.reported_cwd, &self.pid)
     }
 
     /// The process group of a program other than the shell that holds the terminal's foreground.
     fn foreground_program(&self) -> Option<i32> {
-        self.inspect(|pid| foreground_process_group(pid).filter(|&group| group != pid))
+        inspect(&self.pid, |pid| {
+            foreground_process_group(pid).filter(|&group| group != pid)
+        })
     }
 
     pub fn busy(&self) -> bool {
