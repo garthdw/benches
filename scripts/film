@@ -1,0 +1,41 @@
+#!/bin/bash
+# Films Benches for a PR: the debug build, headless, with a real shell, replaying scripted input.
+#
+#   scripts/film EVENTS.json OUT.mp4 --start 3 --duration 12
+#   scripts/film EVENTS.json OUT.png --at 5
+#
+# EVENTS.json is a Rune `--script`; further flags go to Rune. The app gets a home folder of its own,
+# so no real config, layout, history or user name is filmed. Set FILM_HOME to a prepared folder to
+# add files or a config to it; its `project` folder is where the shell starts.
+set -euo pipefail
+
+if [[ $# -lt 2 ]]; then
+    sed -n '2,9s/^# \{0,1\}//p' "$0" >&2
+    exit 2
+fi
+events=$1 out=$2
+shift 2
+
+case $out in
+    *.png) capture=(--snap "$out") ;;
+    *) capture=(--video "$out" --fps 30 --pointer --keys) ;;
+esac
+
+if [[ -n ${FILM_HOME:-} ]]; then
+    home=$(cd "$FILM_HOME" && pwd)
+else
+    home=$(mktemp -d)
+    trap 'rm -rf "$home"' EXIT
+fi
+config=$home/.config/benches
+mkdir -p "$config" "$home/project"
+[[ -e $home/.zshrc ]] || echo "PROMPT='\$ '" > "$home/.zshrc"
+[[ -e $config/config.toml ]] || cat > "$config/config.toml" <<TOML
+shell = "$(command -v zsh)"
+working-directory = "$home/project"
+TOML
+
+root=$(cd "$(dirname "$0")/.." && pwd)
+cargo build --quiet --manifest-path "$root/Cargo.toml"
+HOME=$home XDG_CONFIG_HOME=$home/.config XDG_STATE_HOME=$home/.local/state \
+    "$root/target/debug/benches" --script "$events" --realtime "${capture[@]}" --size 720x330 "$@"
