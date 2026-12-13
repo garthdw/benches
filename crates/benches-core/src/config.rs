@@ -47,6 +47,8 @@ pub struct Config {
     pub editor_command: Option<String>,
     /// `editor-in-tab`: run `editor_command` in a tab, as a terminal editor needs.
     pub editor_in_tab: bool,
+    /// `term-program`: what programs see as `TERM_PROGRAM`.
+    pub term_program: String,
     /// `working-directory`: the folder new projects start in, already checked to exist.
     pub working_directory: PathBuf,
     /// `auto-secure-input`: turn secure keyboard entry on while a program reads a password.
@@ -153,6 +155,7 @@ impl Default for Config {
             git_command: None,
             editor_command: None,
             editor_in_tab: true,
+            term_program: "ghostty".to_owned(),
             working_directory: home_dir(),
             auto_secure_input: true,
             command_finish_after: None,
@@ -204,6 +207,11 @@ struct File {
     /// off for an editor with its own window.
     #[serde(rename = "editor-in-tab")]
     editor_in_tab: Option<bool>,
+    /// The terminal that new tabs' programs take Benches for, as `TERM_PROGRAM`. The default,
+    /// `ghostty`, turns on features such as short hyperlinks in programs that only know some
+    /// terminals by name.
+    #[serde(rename = "term-program")]
+    term_program: Option<String>,
     /// The folder new projects start in: an absolute path, `~/...`, `home`, or `inherit` (the
     /// folder Benches was launched from, which is home unless that was a terminal). Falls back to
     /// Ghostty's `working-directory`, then home.
@@ -413,6 +421,8 @@ fn default_config_text() -> String {
          # editors need; unset shows the file in the file manager.\n\
          # editor-command = \"nvim +{{line}} {{path}}\"   # or \"zed {{path}}:{{line}}\"\n\
          # editor-in-tab = true\n\
+         # What programs see as TERM_PROGRAM; many only turn on features for names they know.\n\
+         # term-program = \"benches\"\n\
          # The folder new projects start in: a path, `~/...`, `home` or `inherit`; unset uses\n\
          # Ghostty's `working-directory`, then home.\n\
          # working-directory = \"~/dev\"\n\
@@ -609,6 +619,7 @@ impl Config {
             git_command: file.git_command,
             editor_command: file.editor_command,
             editor_in_tab: file.editor_in_tab.unwrap_or(defaults.editor_in_tab),
+            term_program: file.term_program.unwrap_or(defaults.term_program),
             working_directory: resolve_working_directory(
                 file.working_directory
                     .or_else(|| ghostty_value("working-directory"))

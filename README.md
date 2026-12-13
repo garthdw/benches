@@ -132,6 +132,9 @@ editor for clicked files, the starting folder, clipboard access and notification
 
 ## Terminfo and ssh
 
+Programs see `TERM_PROGRAM=ghostty`, as many turn on features such as hyperlinks only for terminals
+they know by name. Set `term-program` in the config to change it.
+
 The bundled app sets `TERM=xterm-ghostty` and points `TERMINFO` at a compiled copy of Ghostty's entry, so programs such as nvim see undercurl, synchronized output and true colour. So does a Linux build installed by `scripts/install-linux`. Builds run in place (`cargo run`) fall back to `xterm-256color`.
 
 ssh doesn't forward `TERMINFO`, so remote hosts need the entry installed once:

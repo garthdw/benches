@@ -220,6 +220,13 @@
         "null"
       ]
     },
+    "term-program": {
+      "description": "The terminal that new tabs' programs take Benches for, as `TERM_PROGRAM`. The default,\n`ghostty`, turns on features such as short hyperlinks in programs that only know some\nterminals by name.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
     "theme": {
       "description": "A Ghostty theme name or absolute path; `light:X,dark:Y` picks the dark one.\nFalls back to Ghostty's theme.",
       "type": [

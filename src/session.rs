@@ -179,7 +179,9 @@ impl Session {
             .current_dir(cwd)
             .env("TERM", terminfo_name(terminfo.as_deref()))
             .env("COLORTERM", "truecolor")
-            .env("TERM_PROGRAM", "benches")
+            .env("TERM_PROGRAM", &config.term_program)
+            // Another terminal's, if Benches was started from one.
+            .env_remove("TERM_PROGRAM_VERSION")
             .env("SHELL", &config.shell)
             .stdin(Stdio::from(pty.replica));
         if let Some(locale) = missing_locale(|name| std::env::var_os(name), system_locale) {
@@ -1217,6 +1219,25 @@ mod tests {
             || (session.cwd() == Some(PathBuf::from("/usr/bin"))).then_some(()),
         );
         assert_eq!(Session::fixture(Grid::default()).cwd(), None);
+    }
+
+    #[test]
+    fn programs_see_the_configured_term_program_without_another_terminals_version() {
+        for term_program in [None, Some("benches")] {
+            let mut config = default_config();
+            if let Some(term_program) = term_program {
+                config.term_program = term_program.to_owned();
+            }
+            let session = spawn_ready(&config);
+            type_line(
+                &session,
+                "echo \"is $TERM_PROGRAM${TERM_PROGRAM_VERSION-.}\"",
+            );
+            wait_for_line(
+                &session,
+                &format!("is {}.", term_program.unwrap_or("ghostty")),
+            );
+        }
     }
 
     #[test]
