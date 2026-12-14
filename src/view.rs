@@ -7,8 +7,8 @@ use rune::color::srgb_decode;
 use rune::tok;
 use rune::{
     Anim, Color, Cursor, Cx, Drag, El, Icon, ImePurpose, IntoTextStr, Phase, PointerButton,
-    PointerEvent, PopupItem, PopupMenu, PressActivation, Span, SystemMaterial, Tx, WheelEvent,
-    WindowBackdrop, col, effect, el, icon, row, text,
+    PointerEvent, PopupItem, PopupMenu, PressActivation, Span, SystemMaterial, Transition, Tx,
+    WheelEvent, WindowBackdrop, col, effect, el, icon, row, text,
 };
 
 use crate::app::{
@@ -338,6 +338,28 @@ fn attention_dot(accent: Color, attention: Attention) -> Option<El> {
     }
 }
 
+/// How long the modifiers are held before the digits show, so that ⌘C doesn't flash them.
+const DIGIT_DELAY: f32 = 0.25;
+/// How far a digit's badge sticks out of its item: the gap between tabs, so the next can't cover it.
+const DIGIT_OVERHANG: f32 = 4.0;
+
+/// The digit that picks item `index` of `list`, as a badge over the item's corner.
+fn digit_hint(state: &State, theme: &tok::Theme, list: List, index: usize) -> Option<El> {
+    (state.digits_shown == Some(list) && index < 9).then(|| {
+        row()
+            .key(format!("{}-digit", list.key(index)))
+            .pin(None, Some(-DIGIT_OVERHANG), Some(-DIGIT_OVERHANG), None)
+            .transition(Transition::opacity())
+            .enter_delay(DIGIT_DELAY)
+            .child(
+                // Opaque, as it covers the item's corner.
+                keycap(theme, (index + 1).to_string())
+                    .fill(theme.card)
+                    .border(1.0, theme.card_border),
+            )
+    })
+}
+
 const PROGRESS_WIDTH: f32 = 28.0;
 
 fn progress_bar(theme: &tok::Theme, accent: Color, progress: Option<Progress>) -> Option<El> {
@@ -437,6 +459,7 @@ fn sidebar(
                         .on_press(move |state: &mut State| request_close_project(state, index))
                 }))
             };
+            let project_tab = project_tab.children(digit_hint(state, theme, List::Projects, index));
             let project_tab =
                 List::Projects.place(project_tab, state, theme, index, &areas.projects);
             let item = Item::Project(project.root.clone());
@@ -533,6 +556,7 @@ fn tab_strip(
                     attention_dot(accent, tab.session.attention()),
                 )
                 .children(progress_bar(theme, accent, tab.progress))
+                .children(digit_hint(state, theme, List::Tabs, index))
                 .max_w(TAB_MAX_WIDTH);
                 let tab = if !active && split.is_some_and(|split| split.contains(session)) {
                     pill.fill(theme.control_track)
