@@ -13,12 +13,13 @@ use rune::{
 use crate::drag::{Arriving, Dragging, Place};
 use crate::find::{Find, open_find, poll_find};
 use crate::input::caret_rect;
-use crate::keymap::{COPY, Command, PASTE, pressed, shortcut};
+use crate::keymap::{COPY, Command, PASTE, digit_list, pressed, shortcut};
 use crate::palette::{
     Palette, open_palette, poll_busy, poll_history, poll_jump, poll_page, poll_selection,
 };
 use crate::plugins::poll_plugins;
 use crate::render::TerminalSource;
+use crate::reorder::List;
 use crate::secure_input::SecureInput;
 use crate::session::{Attention, Retarget, Session};
 use crate::split::{DIVIDER, Layout};
@@ -116,6 +117,8 @@ pub(crate) struct State {
     pub(crate) secure_input: SecureInput,
     /// Whether ⌘ is held, as the window last reported, which turns `!` rows into tray runs.
     pub(crate) command_held: bool,
+    /// The list whose items show their digits, as the modifiers that pick from it are held.
+    pub(crate) digits_shown: Option<List>,
     /// The session and window point of a right-click, whose menu opens once the session says
     /// the program left the click and whether there is a selection to copy.
     pub(crate) pending_menu: Option<(u64, (f32, f32))>,
@@ -155,6 +158,7 @@ impl Default for State {
             paths: Default::default(),
             secure_input: Default::default(),
             command_held: Default::default(),
+            digits_shown: Default::default(),
             pending_menu: Default::default(),
         }
     }
@@ -992,7 +996,10 @@ pub(crate) fn modifiers_changed(state: &mut State, mods: Mods) -> bool {
     for session in shown {
         session.modifiers(crate::input::vt_mods(mods));
     }
-    std::mem::replace(&mut state.command_held, mods.cmd) != mods.cmd
+    let digits = digit_list(mods);
+    let command_changed = std::mem::replace(&mut state.command_held, mods.cmd) != mods.cmd;
+    let digits_changed = std::mem::replace(&mut state.digits_shown, digits) != digits;
+    command_changed || digits_changed
 }
 
 /// Pastes the clipboard's text into the session once the clipboard answers.
@@ -1304,7 +1311,7 @@ mod tests {
     }
 
     #[test]
-    fn only_command_changes_the_view_when_modifiers_do() {
+    fn only_command_and_digit_modifiers_change_the_view() {
         let mut state = State::default();
         let shift = Mods {
             shift: true,
@@ -1997,6 +2004,45 @@ mod tests {
         let mut runtime = workspace_runtime();
         press_chord(&mut runtime, &format!("{}9", PROJECT_DIGIT.here()));
         assert_eq!(runtime.state.workspace.active, 1);
+    }
+
+    #[test]
+    fn holding_a_digit_chords_modifiers_numbers_its_list() {
+        let mut runtime = workspace_runtime();
+        let mut shown_after = |mods, seconds: f64| {
+            runtime.update_if(|state, _| modifiers_changed(state, mods));
+            for _ in 0..(seconds * 60.0) as usize {
+                runtime.frame(1.0 / 60.0);
+            }
+            ["tab-0-digit", "tab-2-digit", "project-1-digit"]
+                .map(|key| (runtime.presented(key)).is_some_and(|(_, opacity)| opacity > 0.0))
+        };
+        let tabs = chord_event(&format!("{}1", TAB_DIGIT.here())).mods;
+        let projects = chord_event(&format!("{}1", PROJECT_DIGIT.here())).mods;
+        let neither = Mods {
+            alt: true,
+            shift: true,
+            ..projects
+        };
+        let none = Mods::default();
+        assert_eq!(shown_after(tabs, 0.1), [false; 3], "a quick chord");
+        assert_eq!(shown_after(tabs, 1.0), [true, true, false]);
+        assert_eq!(shown_after(none, 1.0), [false; 3]);
+        assert_eq!(shown_after(projects, 1.0), [false, false, true]);
+        assert_eq!(shown_after(neither, 1.0), [false; 3]);
+    }
+
+    #[test]
+    fn only_the_first_nine_tabs_have_digits() {
+        let mut state = workspace_state();
+        for _ in 0..7 {
+            let tab = crate::scenes::fixture_tab("shell", b"");
+            state.workspace.projects[0].tabs.push(tab);
+        }
+        state.digits_shown = Some(List::Tabs);
+        let runtime = runtime_with(state);
+        assert!(runtime.find("tab-8-digit").is_some());
+        assert!(runtime.find("tab-9").is_some() && runtime.find("tab-9-digit").is_none());
     }
 
     #[test]

@@ -1,6 +1,7 @@
-use rune::{Chord, Key, KeyEvent, KeyPlatform, Tx};
+use rune::{Chord, Key, KeyEvent, KeyPlatform, Mods, Tx};
 
 use crate::app::{State, run_command};
+use crate::reorder::List;
 use crate::workspace::Workspace;
 use benches_core::config::Config;
 
@@ -278,6 +279,20 @@ impl Command {
     pub fn hint(self) -> Option<String> {
         self.chord().map(chord_hint)
     }
+}
+
+/// The list a digit would pick from while exactly `mods` are held.
+pub(crate) fn digit_list(mods: Mods) -> Option<List> {
+    let digit = KeyEvent {
+        key: Key::Text("1".to_owned()),
+        mods,
+    };
+    [(TAB_DIGIT, List::Tabs), (PROJECT_DIGIT, List::Projects)]
+        .into_iter()
+        .find(|(prefix, _)| {
+            Chord::parse(&format!("{}1", prefix.here())).is_ok_and(|chord| chord.matches(&digit))
+        })
+        .map(|(_, list)| list)
 }
 
 /// Workspace shortcuts. These keys never reach the terminal.
