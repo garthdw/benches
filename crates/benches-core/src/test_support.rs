@@ -1,5 +1,10 @@
+use std::path::Path;
+use std::time::{Duration, Instant};
+
 use libghostty_vt::color::Rgb;
 use libghostty_vt::{Terminal, key, mouse};
+use nix::sys::signal::kill;
+use nix::unistd::Pid;
 
 use crate::grid::{Metrics, Surface, new_terminal};
 use crate::terminal_input::{PointerInput, PointerPhase, WheelInput};
@@ -89,4 +94,37 @@ pub fn stub_plugin(manifest: &str, script: &str) -> tempfile::TempDir {
     std::fs::write(plugin.join("plugin.toml"), manifest).unwrap();
     write_executable(&plugin.join("run"), &format!("#!/bin/sh\n{script}\n"));
     directory
+}
+
+pub fn wait_until<T>(
+    timeout: Duration,
+    describe: impl Fn() -> String,
+    mut found: impl FnMut() -> Option<T>,
+) -> T {
+    let deadline = Instant::now() + timeout;
+    loop {
+        if let Some(value) = found() {
+            return value;
+        }
+        assert!(Instant::now() < deadline, "{}", describe());
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+/// The pid a test command wrote to `file`.
+pub fn wait_for_pid(file: &Path) -> i32 {
+    wait_until(
+        Duration::from_secs(15),
+        || format!("no pid in {}", file.display()),
+        || std::fs::read_to_string(file).ok()?.trim().parse().ok(),
+    )
+}
+
+/// Waits for `pid` to be reaped, as a zombie still answers `kill`.
+pub fn wait_for_pid_exit(pid: i32, timeout: Duration, what: &str) {
+    wait_until(
+        timeout,
+        || format!("{what} is still running"),
+        || kill(Pid::from_raw(pid), None).is_err().then_some(()),
+    );
 }

@@ -11,8 +11,8 @@ use benches_core::plugins::{self, Plugin};
 use benches_core::process::Cancel;
 use benches_platform::Link;
 use benches_plugin::{
-    Answer, Context, Effect, Enter, Filter, Method, PROTOCOL_VERSION, ProjectInfo, Request,
-    Response, Row, Subject, SubjectKind, When,
+    Answer, Context, Effect, Enter, Filter, Method, ProjectInfo, Request, Response, Row, Subject,
+    SubjectKind, When,
 };
 use rune::Tx;
 use serde_json::Value;
@@ -306,19 +306,17 @@ fn spawn_call<T: Send + 'static>(
         .position(|plugin| plugin.name() == call.plugin)
         .with_context(|| format!("The {} plugin is no longer loaded", call.plugin))?;
     let request = Request {
-        v: PROTOCOL_VERSION,
-        id: plugins::next_request_id(),
         method: if query.is_some() {
             Method::Query
         } else {
             Method::Invoke
         },
-        contribution: call.contribution.clone(),
         arg: call.arg.clone(),
         subject: call.subject.clone(),
         data: call.data.clone(),
         query,
         context: context(state),
+        ..Request::new(plugins::next_request_id(), call.contribution.clone())
     };
     let (shell, timeout, cancel) = (state.config.shell.clone(), call.timeout, cancel.clone());
     Ok(spawn_waking(state.waker.clone(), move || {

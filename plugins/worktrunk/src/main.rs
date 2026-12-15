@@ -6,8 +6,8 @@ use std::process::{Command, Output};
 
 use anyhow::{Context, Result, anyhow, bail};
 use benches_plugin::{
-    Alternative, Answer, Cancelled, Effect, Enter, Request, Row, Subject, abbreviate_home, serve,
-    strip_escapes,
+    Alternative, Answer, Cancel, Effect, Enter, Request, Row, Subject, abbreviate_home, command,
+    serve, strip_escapes,
 };
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
@@ -16,26 +16,28 @@ fn main() -> Result<()> {
     // Worktrunk's shell integration runs `WORKTRUNK_BIN` in place of `wt`.
     let program =
         std::env::var_os("WORKTRUNK_BIN").map_or_else(|| PathBuf::from("wt"), PathBuf::from);
-    serve(|request, cancelled| {
+    serve(|request, cancel| {
         let wt = Wt {
             program: &program,
-            cancelled: cancelled.clone(),
+            cancel,
         };
         answer(request, &wt).unwrap_or_else(|error| Answer::Error(format!("{error:#}")))
     })
     .context("serve requests")
 }
 
-/// How to run `wt`: as `program`, ended when the host cancels the request.
+/// How to run `wt`: as `program`, ended when the host cancels the request. Each request runs
+/// it once, as a `Cancel` serves one command.
 struct Wt<'a> {
     program: &'a Path,
-    cancelled: Cancelled,
+    cancel: &'a Cancel,
 }
 
 impl Wt<'_> {
     fn run(&self, root: &Path, args: &[&str]) -> Result<Output> {
-        self.cancelled
-            .output(Command::new(self.program).args(args).current_dir(root))
+        let mut wt = Command::new(self.program);
+        wt.args(args).current_dir(root);
+        command::output(&mut wt, &[], None, self.cancel)
             .with_context(|| format!("run {} in {}", self.program.display(), root.display()))
     }
 }
@@ -190,7 +192,7 @@ fn failure_reason(stderr: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     use benches_core::test_support::write_executable;
-    use benches_plugin::{Context, Method, PROTOCOL_VERSION, ProjectInfo};
+    use benches_plugin::{Context, ProjectInfo};
 
     use super::*;
 
@@ -215,7 +217,7 @@ mod tests {
             request,
             &Wt {
                 program,
-                cancelled: Cancelled::default(),
+                cancel: &Cancel::default(),
             },
         )
     }
@@ -226,14 +228,8 @@ mod tests {
 
     fn request(contribution: &str, arg: Option<&str>, subject: Option<Subject>) -> Request {
         Request {
-            v: PROTOCOL_VERSION,
-            id: 1,
-            method: Method::Invoke,
-            contribution: contribution.to_owned(),
             arg: arg.map(str::to_owned),
             subject,
-            data: None,
-            query: None,
             context: Context {
                 project: Some(ProjectInfo {
                     root: PathBuf::from("/"),
@@ -241,6 +237,7 @@ mod tests {
                 }),
                 ..Context::default()
             },
+            ..Request::new(1, contribution)
         }
     }
 
