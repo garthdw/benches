@@ -2,10 +2,10 @@
 //! `to` bookmark, then zoxide, would. See `docs/plugins.md` for the protocol.
 
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Command;
 
 use anyhow::{Context, Result, bail};
-use benches_plugin::{Answer, Request, Subject, serve};
+use benches_plugin::{Answer, Cancel, Request, Subject, command, serve};
 
 /// How many folders to offer, at most.
 const LIMIT: usize = 5;
@@ -15,7 +15,7 @@ fn main() -> Result<()> {
     let bookmarks = bookmarks_dir(env("TO_DIR"), env("HOME"), env("XDG_DATA_HOME"));
     let zoxide = Path::new("zoxide");
     serve(
-        |request, _| match folders(request, bookmarks.as_deref(), zoxide) {
+        |request, cancel| match folders(request, bookmarks.as_deref(), zoxide, cancel) {
             Ok(folders) => {
                 let subjects = folders.into_iter().map(|path| Subject::Folder { path });
                 Answer::Subjects(subjects.collect())
@@ -44,18 +44,30 @@ fn bookmarks_dir(
 }
 
 /// The folders matching the request's query: bookmarks first, then zoxide's, without repeats.
-fn folders(request: &Request, bookmarks: Option<&Path>, zoxide: &Path) -> Result<Vec<PathBuf>> {
+/// zoxide runs only if the bookmarks leave room, and ends should the host cancel the request.
+fn folders(
+    request: &Request,
+    bookmarks: Option<&Path>,
+    zoxide: &Path,
+    cancel: &Cancel,
+) -> Result<Vec<PathBuf>> {
     if request.contribution != "folders" {
         bail!("places has no “{}”", request.contribution);
     }
     let query = request.query.as_deref().unwrap_or_default().trim();
     let mut found = bookmarks.map_or_else(Vec::new, |dir| bookmarked(dir, query));
-    for path in ranked(zoxide, query)? {
-        if !found.contains(&path) {
+    found.truncate(LIMIT);
+    if found.len() == LIMIT {
+        return Ok(found);
+    }
+    for path in ranked(zoxide, query, cancel)? {
+        if found.len() == LIMIT {
+            break;
+        }
+        if path.is_dir() && !found.contains(&path) {
             found.push(path);
         }
     }
-    found.truncate(LIMIT);
     Ok(found)
 }
 
@@ -88,43 +100,32 @@ fn bookmarked(dir: &Path, query: &str) -> Vec<PathBuf> {
     found.into_iter().map(|(.., target)| target).collect()
 }
 
-/// The folders zoxide ranks for `query`'s words, best first. None is a match it couldn't find.
-fn ranked(zoxide: &Path, query: &str) -> Result<Vec<PathBuf>> {
-    let output = Command::new(zoxide)
-        .args(["query", "--list", "--"])
-        .args(query.split_whitespace())
-        .stdin(Stdio::null())
-        .stderr(Stdio::null())
-        .output()
+/// The folders zoxide ranks for `query`'s words, best first, which may since have gone. None is
+/// a match it couldn't find.
+fn ranked(zoxide: &Path, query: &str, cancel: &Cancel) -> Result<Vec<PathBuf>> {
+    let mut list = Command::new(zoxide);
+    list.args(["query", "--list", "--"])
+        .args(query.split_whitespace());
+    let output = command::output(&mut list, &[], None, cancel)
         .with_context(|| format!("run {}", zoxide.display()))?;
     if !output.status.success() {
         return Ok(Vec::new());
     }
     let listed = String::from_utf8_lossy(&output.stdout);
-    let folders = listed
-        .lines()
-        .map(PathBuf::from)
-        .filter(|path| path.is_dir());
-    Ok(folders.take(LIMIT).collect())
+    Ok(listed.lines().map(PathBuf::from).collect())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use benches_core::test_support::write_executable;
-    use benches_plugin::{Context, Method, PROTOCOL_VERSION};
+    use benches_plugin::Method;
 
     fn request(contribution: &str, query: &str) -> Request {
         Request {
-            v: PROTOCOL_VERSION,
-            id: 1,
             method: Method::Query,
-            contribution: contribution.to_owned(),
-            arg: None,
-            subject: None,
-            data: None,
             query: Some(query.to_owned()),
-            context: Context::default(),
+            ..Request::new(1, contribution)
         }
     }
 
@@ -173,7 +174,8 @@ mod tests {
 
         fn found(&self, query: &str) -> Vec<PathBuf> {
             let request = request("folders", query);
-            folders(&request, Some(&self.bookmarks()), &self.zoxide()).unwrap()
+            let cancel = Cancel::default();
+            folders(&request, Some(&self.bookmarks()), &self.zoxide(), &cancel).unwrap()
         }
     }
 
@@ -220,14 +222,35 @@ mod tests {
 
     #[test]
     fn at_most_five_folders_are_offered() {
-        let listed = ["a1", "a2", "a3", "a4", "a5", "a6"];
+        let listed = ["a0", "a1", "a2", "a3", "a4", "a5", "a6"];
         let places = Places::new(&[("a", "a0")], &listed);
+        let names: Vec<String> = places
+            .found("a")
+            .iter()
+            .map(|path| path.file_name().unwrap().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(names, ["a0", "a1", "a2", "a3", "a4"]);
+    }
+
+    #[test]
+    fn zoxide_is_not_asked_once_bookmarks_fill_the_folders() {
+        let bookmarks = [
+            ("a1", "1"),
+            ("a2", "2"),
+            ("a3", "3"),
+            ("a4", "4"),
+            ("a5", "5"),
+        ];
+        let places = Places::new(&bookmarks, &["listed"]);
         assert_eq!(places.found("a").len(), LIMIT);
+        assert!(!places.root.path().join("asked").exists());
     }
 
     #[test]
     fn other_contributions_are_errors() {
-        let error = folders(&request("list", "x"), None, Path::new("zoxide")).unwrap_err();
+        let cancel = Cancel::default();
+        let error = folders(&request("list", "x"), None, Path::new("zoxide"), &cancel);
+        let error = error.unwrap_err();
         assert_eq!(error.to_string(), "places has no “list”");
     }
 
