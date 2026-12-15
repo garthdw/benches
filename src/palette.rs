@@ -44,7 +44,7 @@ pub(crate) struct Palette {
     pub(crate) selected: usize,
     /// The query `selected` was chosen for.
     selected_query: String,
-    pub(crate) jump: Lookup<PathBuf>,
+    pub(crate) jump: Lookup<String, PathBuf>,
     pub(crate) page: Option<Page>,
     pub(crate) busy: Option<Busy>,
     /// Why the last action failed, shown in the command centre until the next edit.
@@ -79,11 +79,10 @@ pub(crate) struct Rows {
     ghost: Option<String>,
 }
 
-/// Something found for the command centre's query off the UI thread, such as the jump command's
-/// folder.
-#[derive(Default)]
-pub(crate) struct Lookup<T> {
-    pub(crate) query: String,
+/// Something found for a query off the UI thread, such as the jump command's folder for the
+/// command centre's text.
+pub(crate) struct Lookup<K, T> {
+    pub(crate) query: K,
     /// When to start the lookup, once typing pauses.
     due: Option<f64>,
     pending: Option<mpsc::Receiver<Option<T>>>,
@@ -91,32 +90,44 @@ pub(crate) struct Lookup<T> {
     pub(crate) found: Option<T>,
 }
 
-impl<T> Lookup<T> {
+impl<K: Default, T> Default for Lookup<K, T> {
+    fn default() -> Self {
+        Self {
+            query: K::default(),
+            due: None,
+            pending: None,
+            cancel: Cancel::default(),
+            found: None,
+        }
+    }
+}
+
+impl<K: Default + PartialEq + Clone, T> Lookup<K, T> {
     /// Follows `query`, cancelling the lookup a change supersedes, and calls `start` once typing
-    /// pauses to begin looking it up off the UI thread. An empty query looks nothing up. `wake`
-    /// is this lookup's own, so each keystroke moves the pause's wake instead of adding one.
-    /// Returns whether `found` changed.
+    /// pauses to begin looking it up off the UI thread. An empty (default) query looks nothing
+    /// up. `wake` is this lookup's own, so each keystroke moves the pause's wake instead of
+    /// adding one. Returns whether `found` changed.
     fn poll(
         &mut self,
-        query: &str,
+        query: K,
         now: f64,
         wake: WakeKey,
         tx: &mut Tx,
-        start: impl FnOnce(String, Cancel) -> mpsc::Receiver<Option<T>>,
+        start: impl FnOnce(K, Cancel) -> mpsc::Receiver<Option<T>>,
     ) -> bool {
         let mut changed = false;
         if query != self.query {
             changed = self.found.take().is_some();
-            self.query = query.to_owned();
             self.pending = None;
             self.cancel.cancel().log_err("cancel lookup");
-            self.due = if query.is_empty() {
+            self.due = if query == K::default() {
                 tx.cancel_wake(wake);
                 None
             } else {
                 tx.wake_after_key(wake, LOOKUP_DEBOUNCE);
                 Some(now + LOOKUP_DEBOUNCE.as_secs_f64())
             };
+            self.query = query;
         }
         if self.due.is_some_and(|due| now >= due) {
             self.due = None;
@@ -877,7 +888,7 @@ pub(crate) fn poll_jump(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     state
         .palette
         .jump
-        .poll(query, now, JUMP_LOOKUP, tx, |query, cancel| {
+        .poll(query.to_owned(), now, JUMP_LOOKUP, tx, |query, cancel| {
             let (shell, command) = (state.config.shell.clone(), command.clone());
             spawn_waking(state.waker.clone(), move || {
                 jump::lookup(&shell, &command, &query, LOOKUP_TIMEOUT, &cancel)

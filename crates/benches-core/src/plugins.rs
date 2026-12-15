@@ -13,7 +13,7 @@ use std::time::Duration;
 
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use benches_plugin::{
-    Answer, CancelRequest, Manifest, Mode, PrefixContribution, Request, Response, strip_escapes,
+    CancelRequest, Manifest, Mode, PrefixContribution, Request, Response, strip_escapes,
 };
 use nix::unistd::Pid;
 use regex_lite::Regex;
@@ -45,7 +45,7 @@ pub struct Plugin {
 
 /// The callers waiting on a persistent plugin's answers, by request id. `None` tells a caller
 /// it was cancelled.
-type Pending = Arc<Mutex<HashMap<u64, mpsc::Sender<Option<Result<Answer>>>>>>;
+type Pending = Arc<Mutex<HashMap<u64, mpsc::Sender<Option<Result<Response>>>>>>;
 
 /// A persistent plugin's running process. Its group is killed only under the slot's lock, which
 /// the thread waiting for it to exit takes before reaping it, so the group's id can't have been
@@ -92,7 +92,7 @@ impl Persistent {
         request: &Request,
         timeout: Duration,
         cancel: &Cancel,
-    ) -> Result<Answer> {
+    ) -> Result<Response> {
         let (sender, answer) = mpsc::channel();
         {
             let mut slot = lock(&self.0);
@@ -424,7 +424,7 @@ pub fn invoke(
     request: &Request,
     timeout: Duration,
     cancel: &Cancel,
-) -> Result<Answer> {
+) -> Result<Response> {
     match plugin.manifest.mode {
         Mode::Oneshot => invoke_once(shell, plugin, request, timeout, cancel),
         Mode::Persistent => (plugin.process).call(shell, plugin, request, timeout, cancel),
@@ -439,7 +439,7 @@ fn invoke_once(
     request: &Request,
     timeout: Duration,
     cancel: &Cancel,
-) -> Result<Answer> {
+) -> Result<Response> {
     let input = request_line(request)?;
     let output = run_with_input(
         shell,
@@ -470,13 +470,13 @@ fn request_line(request: &impl serde::Serialize) -> Result<Vec<u8>> {
 
 /// The id a line of the plugin's output answers and its answer, unless the line answers nothing.
 /// A login shell's rc may print escapes or a greeting ahead of the answer, even on its line.
-fn response_line(line: &str) -> Option<(u64, serde_json::Result<Answer>)> {
+fn response_line(line: &str) -> Option<(u64, serde_json::Result<Response>)> {
     let line = strip_escapes(line);
     let value = serde_json::from_str::<Value>(&line[line.find('{')?..]).ok()?;
     let id = value.get("id").and_then(Value::as_u64)?;
     Some((
         id,
-        serde_json::from_value::<Response>(value).map(|response| response.answer),
+        serde_json::from_value::<Response>(value),
     ))
 }
 
@@ -495,7 +495,7 @@ fn no_answer(name: &str, stderr: &[u8], status: ExitStatus) -> anyhow::Error {
 mod tests {
     use super::*;
     use crate::test_support::stub_plugin;
-    use benches_plugin::{Context, Effect, Method};
+    use benches_plugin::{Answer, Context, Effect, Method};
 
     const SHELL: &str = "/bin/sh";
 
@@ -664,6 +664,7 @@ label = "Open a worktree"
             Duration::from_secs(15),
             &Cancel::default(),
         )
+        .map(|response| response.answer)
     }
 
     #[test]

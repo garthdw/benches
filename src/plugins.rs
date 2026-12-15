@@ -2,6 +2,7 @@
 //! manifests offer, calling them, and running the effects they answer with.
 
 use std::path::{Path, PathBuf};
+use std::sync::mpsc;
 use std::time::Duration;
 
 use anyhow::{Context as _, Result, anyhow, bail, ensure};
@@ -10,8 +11,8 @@ use benches_core::plugins::{self, Plugin};
 use benches_core::process::Cancel;
 use benches_platform::Link;
 use benches_plugin::{
-    Answer, Context, Effect, Enter, Method, PROTOCOL_VERSION, ProjectInfo, Request, Row, Subject,
-    SubjectKind, When,
+    Answer, Context, Effect, Enter, Method, PROTOCOL_VERSION, ProjectInfo, Request, Response, Row,
+    Subject, SubjectKind, When,
 };
 use rune::Tx;
 use serde_json::Value;
@@ -205,35 +206,15 @@ pub(crate) fn row_action(plugins: &[Plugin], subject: &Subject) -> Option<RowAct
 /// Runs the plugin off the UI thread, keeping the command centre busy, or showing a page that
 /// loads, until it answers.
 pub(crate) fn invoke(state: &mut State, call: &PluginCall, tx: &mut Tx) {
-    let plugins = state.fleet.plugins();
-    let Some(index) = plugins
-        .iter()
-        .position(|plugin| plugin.name() == call.plugin)
-    else {
-        show_error(
-            state,
-            &anyhow!("The {} plugin is no longer loaded", call.plugin),
-        );
-        return;
-    };
-    let request = Request {
-        v: PROTOCOL_VERSION,
-        id: plugins::next_request_id(),
-        method: Method::Invoke,
-        contribution: call.contribution.clone(),
-        arg: call.arg.clone(),
-        subject: call.subject.clone(),
-        data: call.data.clone(),
-        context: context(state),
-    };
     let cancel = Cancel::default();
-    let answer = spawn_waking(state.waker.clone(), {
-        let (shell, call, cancel) = (state.config.shell.clone(), call.clone(), cancel.clone());
-        move || {
-            let answer = plugins::invoke(&shell, &plugins[index], &request, call.timeout, &cancel)?;
-            outcome(answer, &call)
-        }
+    let answer = spawn_call(state, call, Method::Invoke, &cancel, {
+        let call = call.clone();
+        move |response| outcome(response?.answer, &call)
     });
+    let answer = match answer {
+        Ok(answer) => answer,
+        Err(error) => return show_error(state, &error),
+    };
     match &call.busy {
         Some(label) => {
             let filter = call.arg.as_deref().unwrap_or_default();
@@ -252,6 +233,42 @@ pub(crate) fn invoke(state: &mut State, call: &PluginCall, tx: &mut Tx) {
             open_page(state, page, call.arg.as_deref().unwrap_or_default(), tx);
         }
     }
+}
+
+/// Sends `call` to its plugin off the UI thread, then wakes the window to take what `then` makes
+/// of the answer. Fails if the plugin is no longer loaded.
+fn spawn_call<T: Send + 'static>(
+    state: &State,
+    call: &PluginCall,
+    method: Method,
+    cancel: &Cancel,
+    then: impl FnOnce(Result<Response>) -> T + Send + 'static,
+) -> Result<mpsc::Receiver<T>> {
+    let plugins = state.fleet.plugins();
+    let index = plugins
+        .iter()
+        .position(|plugin| plugin.name() == call.plugin)
+        .with_context(|| format!("The {} plugin is no longer loaded", call.plugin))?;
+    let request = Request {
+        v: PROTOCOL_VERSION,
+        id: plugins::next_request_id(),
+        method,
+        contribution: call.contribution.clone(),
+        arg: call.arg.clone(),
+        subject: call.subject.clone(),
+        data: call.data.clone(),
+        context: context(state),
+    };
+    let (shell, timeout, cancel) = (state.config.shell.clone(), call.timeout, cancel.clone());
+    Ok(spawn_waking(state.waker.clone(), move || {
+        then(plugins::invoke(
+            &shell,
+            &plugins[index],
+            &request,
+            timeout,
+            &cancel,
+        ))
+    }))
 }
 
 fn context(state: &State) -> Context {
