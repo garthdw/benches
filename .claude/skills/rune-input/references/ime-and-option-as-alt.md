@@ -2,8 +2,8 @@
 
 ## IME
 
-- `.ime_cursor()` on the element you draw as the caret: while drawn and no text field has focus, the window (when focused) enables its input method and places the candidate window at that element's rect.
-- `App::on_ime` gets `Ime::Preedit(String, Option<(usize, usize)>, Vec<Clause>)` (empty ends it; match with `..`), `Ime::Commit(String)`, `Ime::Select(Range<usize>)` (reconversion of committed text; a terminal can ignore it), `Ime::Enabled`, `Ime::Disabled`. Return true if taken. Native windows only.
+- `.ime_cursor()` on the element you draw as the caret: while drawn and no text field has focus, the window (when focused) enables its input method and places the candidate window at that element's rect. A headless test reads that rect with `Runtime::ime_area()` (view points) or `window_ime_area()`, and an open field composition with `Runtime::focused_preedit()`; each is `None` while a secure field (or one inside `El::secure`) has focus.
+- `App::on_ime` gets `Ime::Preedit(String, Option<(usize, usize)>, Vec<Clause>)` (empty ends it; match with `..`), `Ime::Commit(String)`, `Ime::Select(Range<usize>)` (reconversion of committed text; a terminal can ignore it), `Ime::Enabled`, `Ime::Disabled`. Return true if taken. Native windows only. `tx.live_only()` is honoured there, so a preedit kept in a `Live` value needn't rebuild the view.
 - The window drops an empty `Preedit` or `Commit` outside a composition, and a repeated `Enabled` or `Disabled`, so `on_ime` hears an empty `Preedit` only when it closes a composition. A headless `Runtime::ime` call skips that filter, so still ignore an empty `Commit`.
 - Plain typing still arrives once, as `Key::Text`. `Commit` only carries what the IME composed, plus, on macOS, text an input method inserts for a key without marked text when it differs from the key's own characters (full-width punctuation such as `，` for `,` from a Chinese input method): that key arrives as `Ime::Commit` and never as a key event. Keys with ⌘ or Ctrl, and Option under `.ime_option_as_alt(true)`, are never taken this way (`platform/ime.rs`, `should_direct_commit`).
 - macOS: text inserted outside a key press (Emoji & Symbols, dictation, the press-and-hold accent popover) arrives as `Ime::Commit`.
@@ -19,4 +19,4 @@
 
 ## Option as Alt
 
-`.ime_option_as_alt(true)` beside `.ime_cursor()` sets winit's `OptionAsAlt::Both` while that caret has the input method (off again when a field takes it). Option and a key, dead keys such as ⌥E and ⌥U included, then arrive as that key with `mods.alt` and `tx.key_base()` its character, instead of the composed character or marked text. Benches always sets it on the terminal caret, so keep `.ime_cursor()` stable rather than toggling it on Option.
+`.ime_option_as_alt(true)` beside `.ime_cursor()` sets `rune-window`'s `OptionAsAlt::Both` while that caret has the input method (off again when a field takes it); `.ime_option_as_alt_mode(OptionAsAlt::Left | Right)` frees the other Option key for layout characters. Option and a key, dead keys such as ⌥E and ⌥U included, then arrive as that key with `mods.alt` and `tx.key_base()` its character, instead of the composed character or marked text. Benches always sets it on the terminal caret, so keep `.ime_cursor()` stable rather than toggling it on Option.

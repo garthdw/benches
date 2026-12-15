@@ -76,8 +76,8 @@ Each bullet below is a separate logical change. Commit them in the order of phas
 **Rust toolchain.** Set `rust-toolchain.toml` to the latest stable release, and never below Rune's. Fix new clippy lints in their own commit.
 
 **crates.io.** `cargo update`, then raise any requirement in `Cargo.toml`, `crates/*/Cargo.toml` or `plugins/*/Cargo.toml` that is behind its latest version (`cargo info <crate>`, or `cargo search`; `cargo-edit` isn't installed). Keep these in step with Rune rather than at their latest versions:
-- `wgpu`: `~` the same version Rune uses (its patched `wgpu-hal` and `naga` must match).
-- `fontique`, `harfrust`, `skrifa`, `swash` and `icu_properties`: Rune's versions, so that no second copy enters the lockfile (the comment on the swash backend says why).
+- `wgpu`: `~` the same version Rune vendors (its patched `wgpu`, `wgpu-hal` and `naga` must match). A `[[patch.unused]]` entry in `Cargo.lock` means the lock holds a newer release than the patch: `cargo update -p wgpu@LOCKED --precise RUNES`.
+- `fontique`, `harfrust`, `skrifa` and `icu_properties`: Rune's versions, so that no second copy enters the lockfile (the comment on the swash backend says why). Rune doesn't use `swash`, so hold it at the newest release whose `skrifa` is Rune's (`cargo update -p swash --precise VERSION`; currently 0.2.10, as 0.2.11 needs `skrifa` 0.50).
 - `crates/benches-platform`'s `zbus`: Rune's version.
 
 After the bump, `cargo tree -d -e normal` must show no new duplicates of these.
@@ -85,6 +85,8 @@ After the bump, `cargo tree -d -e normal` must show no new duplicates of these.
 `cargo update` also undoes versions Rune holds back only in its own `Cargo.lock`, which doesn't reach Benches. Match them with `cargo update -p CRATE --precise VERSION` and say why in the commit. Currently `blocking` 1.6.2 (Rune 2e4cf2cc: 1.7.0 wakes idle zbus worker threads every 500 ms on Linux); check `git -C <rune clone> show NEW:Cargo.lock` for others, and drop this line once Rune's lock moves on.
 
 **Rune.** Replace the old rev everywhere (`rg -l OLD_REV` should then find nothing outside `Cargo.lock`): the `rune` dependency and every `[patch.crates-io]` entry. Sync the patch list with Rune's own `[patch.crates-io]`: add newly vendored crates that Benches builds, drop removed ones, and update the comment above the list that says why each is patched. Run `cargo update -p rune`.
+
+Benches builds Rune with `default-features = false`, so a feature that leaves Rune's `default`, or a new one that something now requires, silently drops out. Diff `crates/rune/Cargo.toml`'s `[features]` between the revs and read the changelog for features made opt-in. Each `rune` feature Benches lists has a reason in the comment above it: `devtools` keeps the headless flags in debug builds, `metal-wgsl-compiler` compiles `cell.wgsl` on native Metal, and `png` decodes colour-emoji strikes and encodes snaps.
 
 **libghostty-rs.** Update the rev on `libghostty-vt`, then `cargo update -p libghostty-vt`. If `GHOSTTY_COMMIT` moved:
 - Zig: if `minimum_zig_version` changed, update `setup-zig`'s `version:` in `ci.yml` (both jobs) and `release.yml`, "Zig 0.17.x" in `AGENTS.md` and `README.md`, and the Zig note in the `libghostty-vt` skill's `references/terminal.md`.

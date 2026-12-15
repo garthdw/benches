@@ -28,7 +28,7 @@ Driving input (points, window space):
 - Click by key: `click(key)`, or `try_click(key) -> Result<(), ClickError>` (`NotFound`, `ZeroSize`, `NotVisible`; `#[non_exhaustive]`). It runs `settle_all()` (lands running animations), a 1/60 s frame, moves, presses and releases at the centre of the key's visible part (inside its clips and the viewport, so a row half-scrolled out of a list still gets hit), then another 1/60 s frame. Benches' `test_support::click` does none of the settling or clipping, so keep it where a test watches an animation mid-flight.
 - Pointer: `pointer_move, pointer_down, pointer_up, pointer_leave, button_down(x, y, PointerButton), button_up`.
 - Wheel: `wheel(x, y, dy)`, or `wheel_event(WheelEvent::new(dx, dy).at(x, y).mods(m).phase(p).precise(true))`.
-- Keys: `key, repeat_key, key_up, physical_input(PhysicalInput)`.
+- Keys: `key, repeat_key, key_up, physical_input(PhysicalInput)`, `physical_key_input(event, key, base)` and `_with_fallback` (Benches' minimize tests). `physical_key_input_with_modifier(event, Option<KeyEvent>, base, Option<Modifier>) -> bool` takes `None` for a bare modifier press or release and a logical override such as `Modifier::AltGraph`; it returns whether a frame is needed. `held_mods()` reads the modifiers held so far.
 - Text: `ime(Ime), finish_composition(), paste(text), paste_content(content)`. `finish_composition` is what window deactivation does: an open composition becomes text (see `rune-input`).
 - Gestures: `magnify_event, rotate_event, smart_magnify`.
 - Window: `window_focus(bool)` reaches `El::on_window_focus` handlers, but not `App::on_focus` (above); `window_focused()` reads it back. `set_window_origin((x, y)) -> bool` moves the window in screen points (`window_origin()` reads it) and queues `El::on_screen_layout` for the next frame (true if any was queued).
@@ -41,6 +41,7 @@ Inspect with:
 - `presented(key) -> Option<([x, y, w, h], opacity)>`: drawn rect as of the last frame, exiting elements included.
 - Both take a key or a key path such as `card-2/title`, skipping unkeyed wrappers between the keys.
 - `pointer()`, `cursor()`, `pressing()`, `has_focus()`, `has_pending_input()`, `wake_deadline()`.
+- `overflow_warnings() -> Vec<OverflowWarning>` (`path`, `kind`: `Escape`, `UnwrappedText` or `UnbreakableWord`, `overflow_pt`, `message`): computed on demand from the committed tree, the same messages `--tree` lists. `default_width_warnings()` separately flags text fields left at the 280 pt default in wide containers.
 - `stats.commits`: view re-runs. Unchanged across a `frame` means a paint-only frame. `live_pending()` is true while a live source has an update waiting.
 - `file_dialog()` shows the pending `Tx::open_file`/`save_file`/`open_folder` request; `resolve_file_dialog(Some(path))` or `None` (cancel) answers it, and the callback runs on the next frame. Errors if none is open.
 

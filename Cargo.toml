@@ -12,21 +12,25 @@ benches-core.workspace = true
 benches-font.workspace = true
 benches-platform.workspace = true
 benches-plugin.workspace = true
-# Rune's defaults without `hunspell`, as nothing spell-checks, and without media playback, which
-# would link AVFoundation. `wayland-csd-frame` draws the window frame where the compositor doesn't,
-# as on GNOME.
-rune = { git = "https://github.com/anomalyco/rune", rev = "ea50a8f3227a95d7dbbe3b8792b519f5c5bad5b0", default-features = false, features = [
+# Rune's defaults without `hunspell`, as nothing spell-checks, without media playback, which would
+# link AVFoundation, and without the wgpu Metal, GLES and CPU fallbacks. `devtools` keeps the
+# headless flags (`--snap`, `--scene`) in debug builds; release builds need `tooling` for them.
+# `metal-wgsl-compiler` compiles `cell.wgsl` on the native Metal backend, and `png` draws colour
+# emoji strikes in Rune's text and encodes snaps.
+rune = { git = "https://github.com/anomalyco/rune", rev = "3b71da00885acd84768d15678e0b613edb5ddf0a", default-features = false, features = [
   "accessibility",
   "dbus",
+  "devtools",
   "embedded-fonts",
   "metal-backend",
+  "metal-wgsl-compiler",
   "native-file-dialog",
+  "png",
   "svg",
-  "wayland-csd-frame",
   "x11",
 ] }
 libghostty-vt.workspace = true
-wgpu = { version = "~30.0.2", default-features = false }
+wgpu = { version = "~30.0.1", default-features = false }
 bytemuck = { version = "1", features = ["derive"] }
 crossbeam-channel.workspace = true
 libc.workspace = true
@@ -90,15 +94,16 @@ serde_json = "1.0.157"
 toml = "1.2.3"
 tempfile = "3.27.0"
 
-# Rune's vendored copies, as a dependency's `[patch]` doesn't reach the app's workspace: its macOS
-# IME calls need its winit, its winit's Wayland frame needs its sctk-adwaita, its shaders need its
-# naga, and its wgpu-hal loads only the compositor's Vulkan driver on Linux.
+# Rune's vendored copies, as a dependency's `[patch]` doesn't reach the app's workspace: its wgpu
+# leaves wgpu-core and wgpu-hal out of native Metal builds, its shaders need its naga, its wgpu-hal
+# loads only the compositor's Vulkan driver on Linux, and its winit (Windows only) and
+# parley_engine match the rest of its graph.
 [patch.crates-io]
-winit = { git = "https://github.com/anomalyco/rune", rev = "ea50a8f3227a95d7dbbe3b8792b519f5c5bad5b0" }
-sctk-adwaita = { git = "https://github.com/anomalyco/rune", rev = "ea50a8f3227a95d7dbbe3b8792b519f5c5bad5b0" }
-parley_engine = { git = "https://github.com/anomalyco/rune", rev = "ea50a8f3227a95d7dbbe3b8792b519f5c5bad5b0" }
-wgpu-hal = { git = "https://github.com/anomalyco/rune", rev = "ea50a8f3227a95d7dbbe3b8792b519f5c5bad5b0" }
-naga = { git = "https://github.com/anomalyco/rune", rev = "ea50a8f3227a95d7dbbe3b8792b519f5c5bad5b0" }
+wgpu = { git = "https://github.com/anomalyco/rune", rev = "3b71da00885acd84768d15678e0b613edb5ddf0a" }
+winit = { git = "https://github.com/anomalyco/rune", rev = "3b71da00885acd84768d15678e0b613edb5ddf0a" }
+parley_engine = { git = "https://github.com/anomalyco/rune", rev = "3b71da00885acd84768d15678e0b613edb5ddf0a" }
+wgpu-hal = { git = "https://github.com/anomalyco/rune", rev = "3b71da00885acd84768d15678e0b613edb5ddf0a" }
+naga = { git = "https://github.com/anomalyco/rune", rev = "3b71da00885acd84768d15678e0b613edb5ddf0a" }
 
 [profile.release]
 lto = "thin"
