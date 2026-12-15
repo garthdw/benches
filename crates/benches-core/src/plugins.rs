@@ -3,10 +3,11 @@
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
+use std::process::ExitStatus;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Context, Result, anyhow, bail, ensure};
 use benches_plugin::{Answer, Manifest, PrefixContribution, Request, Response, strip_escapes};
 use regex_lite::Regex;
 use serde_json::Value;
@@ -89,6 +90,15 @@ impl Plugin {
             .map(|dir| dir.join(exec))
             .find(|path| path.is_file())
             .map_or_else(|| exec.clone(), |path| path.display().to_string())
+    }
+
+    /// The login shell's arguments to start the plugin.
+    fn start_args(&self, shell: &Path) -> Vec<String> {
+        let app = std::env::current_exe().log_err("find the app's executable");
+        let exec = self.exec(app.as_deref().and_then(Path::parent));
+        // The path goes in as an argument, so nothing in it is interpreted by the shell.
+        let command = r"printf '\036' >&2; exec";
+        login_args(shell, command, "", [exec.as_str()].into_iter())
     }
 }
 
@@ -221,39 +231,54 @@ pub fn invoke(
     timeout: Duration,
     cancel: &Cancel,
 ) -> Result<Answer> {
-    let app = std::env::current_exe().log_err("find the app's executable");
-    let exec = plugin.exec(app.as_deref().and_then(Path::parent));
-    // The path goes in as an argument, so nothing in it is interpreted by the shell.
-    let command = r"printf '\036' >&2; exec";
-    let args = login_args(shell, command, "", [exec.as_str()].into_iter());
-    let mut input = serde_json::to_vec(request).context("encode request")?;
-    input.push(b'\n');
+    let input = request_line(request)?;
     let output = run_with_input(
         shell,
-        &args,
+        &plugin.start_args(shell),
         &plugin.dir,
         &input,
         timeout,
         plugin.name(),
         cancel,
     )?;
-    // A login shell's rc may print escapes or a greeting ahead of the answer, even on its line.
-    let stdout = strip_escapes(&String::from_utf8_lossy(&output.stdout));
+    let stdout = String::from_utf8_lossy(&output.stdout);
     let answer = stdout
         .lines()
-        .filter_map(|line| serde_json::from_str::<Value>(&line[line.find('{')?..]).ok())
-        .find(|value| value.get("id").and_then(Value::as_u64) == Some(request.id));
-    if let Some(answer) = answer {
-        let response: Response = serde_json::from_value(answer)
-            .with_context(|| format!("{} answered in a form Benches can't read", plugin.name()))?;
-        return Ok(response.answer);
+        .filter_map(response_line)
+        .find(|(id, _)| *id == request.id);
+    if let Some((_, answer)) = answer {
+        return answer
+            .with_context(|| format!("{} answered in a form Benches can't read", plugin.name()));
     }
-    let stderr = strip_escapes(&String::from_utf8_lossy(&output.stderr));
+    Err(no_answer(plugin, &output.stderr, output.status))
+}
+
+fn request_line(request: &impl serde::Serialize) -> Result<Vec<u8>> {
+    let mut line = serde_json::to_vec(request).context("encode request")?;
+    line.push(b'\n');
+    Ok(line)
+}
+
+/// The id a line of the plugin's output answers and its answer, unless the line answers nothing.
+/// A login shell's rc may print escapes or a greeting ahead of the answer, even on its line.
+fn response_line(line: &str) -> Option<(u64, serde_json::Result<Answer>)> {
+    let line = strip_escapes(line);
+    let value = serde_json::from_str::<Value>(&line[line.find('{')?..]).ok()?;
+    let id = value.get("id").and_then(Value::as_u64)?;
+    Some((
+        id,
+        serde_json::from_value::<Response>(value).map(|response| response.answer),
+    ))
+}
+
+/// Why the plugin ended without answering: its last line on stderr, else how it exited.
+fn no_answer(plugin: &Plugin, stderr: &[u8], status: ExitStatus) -> anyhow::Error {
+    let stderr = strip_escapes(&String::from_utf8_lossy(stderr));
     let stderr = stderr.rsplit(STDERR_MARK).next().unwrap_or_default();
     match stderr.lines().map(str::trim).rfind(|line| !line.is_empty()) {
-        Some(reason) => bail!("{}: {reason}", plugin.name()),
-        None if !output.status.success() => bail!("{} failed: {}", plugin.name(), output.status),
-        None => bail!("{} gave no answer", plugin.name()),
+        Some(reason) => anyhow!("{}: {reason}", plugin.name()),
+        None if !status.success() => anyhow!("{} failed: {status}", plugin.name()),
+        None => anyhow!("{} gave no answer", plugin.name()),
     }
 }
 
