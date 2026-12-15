@@ -113,7 +113,9 @@ impl<K, T> Default for Lookup<K, T> {
 impl<K: PartialEq + Clone, T> Lookup<K, T> {
     /// Follows `query`, cancelling the lookup a change supersedes, and calls `start` once typing
     /// pauses to begin looking it up off the UI thread. `wake` is this lookup's own, so each
-    /// keystroke moves the pause's wake instead of adding one. Returns whether `found` changed.
+    /// keystroke moves the pause's wake instead of adding one. The lookup may answer more than
+    /// once, as it learns more, until it drops its sender, and the latest answer is `found`.
+    /// Returns whether `found` changed.
     fn poll(
         &mut self,
         query: Option<K>,
@@ -143,9 +145,15 @@ impl<K: PartialEq + Clone, T> Lookup<K, T> {
             self.cancel = Cancel::default();
             self.pending = Some(start(query, self.cancel.clone()));
         }
-        if let Some(found) = take_answer(&mut self.pending) {
-            self.found = found;
-            changed = true;
+        while let Some(pending) = &self.pending {
+            match pending.try_recv() {
+                Ok(found) => {
+                    self.found = found;
+                    changed = true;
+                }
+                Err(TryRecvError::Empty) => break,
+                Err(TryRecvError::Disconnected) => self.pending = None,
+            }
         }
         changed
     }
