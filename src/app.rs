@@ -1234,7 +1234,8 @@ mod tests {
     use benches_core::terminal_input::{Hover, LinkPreview};
     use benches_core::test_support::TEST_SURFACE;
     use rune::{
-        Cursor, KeyFallback, KeyModifierState, PhysicalInput, PointerButton, Runtime, WheelEvent,
+        Cursor, Env, KeyFallback, KeyModifierState, PhysicalInput, PointerButton, Runtime,
+        WheelEvent,
     };
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::time::Duration;
@@ -2021,9 +2022,20 @@ mod tests {
 
     #[test]
     fn holding_a_digit_chords_modifiers_numbers_its_list() {
-        let mut runtime = workspace_runtime();
+        // Built from the app, so held modifiers go through its `on_modifiers` hook.
+        let env = Env {
+            system_dark: true,
+            scale: 2.0,
+        };
+        let mut runtime = window_app(&Fleet::default(), MAIN_WINDOW, false, |state| {
+            show_workspace_scene(state);
+            state.started = true;
+        })
+        .headless_runtime((960.0, 640.0), env);
+        runtime.window_focus(true);
+        runtime.frame(0.0);
         let mut shown_after = |mods, seconds: f64| {
-            runtime.update_if(|state, _| modifiers_changed(state, mods));
+            runtime.physical_input(PhysicalInput::Modifiers(mods));
             for _ in 0..(seconds * 60.0) as usize {
                 runtime.frame(1.0 / 60.0);
             }
