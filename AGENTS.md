@@ -28,7 +28,7 @@ scripts/film EVENTS.json OUT.mp4            # film (or `OUT.png --at 5`) the app
 scripts/install-linux [PREFIX]              # Linux: release build into PREFIX (default ~/.local): bin/, share/benches/{terminfo,plugins}
 ```
 
-`cargo run` builds only the app. A debug build also loads the source tree's `plugins/`, whose executables (`benches-worktrunk`) it finds beside its own once `cargo build` or `cargo test` has built them, and offers worktrunk only where `wt` is installed.
+`cargo run` builds only the app. A debug build also loads the source tree's `plugins/`, whose executables (`benches-worktrunk`, `benches-places`) it finds beside its own once `cargo build` or `cargo test` has built them, and offers worktrunk only where `wt` is installed and places only where `zoxide` is.
 
 On Linux, the tests also expect fontconfig's `monospace` family, an emoji font, Unifont, `/bin/bash` and `pgrep` (`sudo apt install fonts-dejavu-core fonts-noto-color-emoji fonts-unifont procps` on Debian and Ubuntu; add `zsh` for the tests that skip without it), and Monaspace Neon, the default font, which they don't package: install its static fonts from [its releases](https://github.com/githubnext/monaspace/releases) into `~/.local/share/fonts`. Without a GPU, `--snap` runs on Mesa's lavapipe.
 
@@ -50,7 +50,8 @@ The repository is a Cargo workspace:
 - `crates/benches-font` (`font.rs` is the crate root): `font`, `coretext`, `swash`, `colr`, `constraint`, `sprite` and `nerd_font_table`, with `DEFAULT_FONT_FAMILY` and the `Fnv` hasher.
 - `crates/benches-core` (`core.rs`, which also holds `LogErr`): `actor`, `effects`, `protocol`, `grid`, `terminal_input`, `link`, `search`, `images`, `config`, `history`, `process` and `plugins` (discovery, manifest checks, `requires` probing and the oneshot and persistent runners).
 - `crates/benches-plugin` (`plugin.rs`): the palette plugins' `plugin.toml` manifest and protocol v1, serde types, plus `strip_escapes` and `abbreviate_home`, shared by the host and plugins written in Rust. `docs/plugins.md` has the design.
-- `plugins/worktrunk` (`benches-worktrunk`, with its `plugin.toml`): the bundled worktrunk plugin, which runs `wt list` and `wt switch --create`. It depends only on `benches-plugin`. A plugin's executable is found in its folder, else beside the Benches executable (`Contents/MacOS`, `PREFIX/bin` or `target/debug`), else by the login shell.
+- `plugins/worktrunk` (`benches-worktrunk`, with its `plugin.toml`): the bundled worktrunk plugin, which runs `wt list` and `wt switch --create`. It depends only on `benches-plugin`.
+- `plugins/places` (`benches-places`): the bundled folder provider, from `to` bookmarks then `zoxide query --list`. `scripts/bundle` and `scripts/install-linux` install every folder under `plugins/`. A plugin's executable is found in its folder, else beside the Benches executable (`Contents/MacOS`, `PREFIX/bin` or `target/debug`), else by the login shell.
 - The root `benches` package: `app`, `view`, `input`, `render`, `reorder`, `drag`, `session`, `split`, `workspace`, `windows`, `palette`, `plugins`, `keymap`, `find`, `jump`, `scenes`, `secure_input` and `main`.
 
 Other platform differences stay where they're used, behind `cfg!(target_os = "macos")` or `#[cfg]` (`rg target_os` finds them), apart from `keymap.rs`'s `Keys`, which pairs each chord for macOS and Linux through Rune's `KeyPlatform`. Rune's native menu, which holds the Reload Config item, exists only on macOS.

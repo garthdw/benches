@@ -1,0 +1,11 @@
+#:schema ../../schema/plugin.schema.json
+name = "places"
+description = "Folders from `to` bookmarks and zoxide, offered beside the jump command's"
+exec = "benches-places"
+requires = ["zoxide"]
+# Asked after every pause in typing, so it skips starting the login shell each time.
+mode = "persistent"
+
+[[provider]]
+id = "folders"
+subject = "folder"

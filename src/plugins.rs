@@ -270,24 +270,106 @@ pub(crate) fn query_rows(
 ) -> mpsc::Receiver<Option<Vec<PageRow>>> {
     let rows = spawn_call(state, call, Some(query), cancel, {
         let call = call.clone();
-        move |response| {
-            let rows = match response.map(|response| response.answer) {
-                Ok(Answer::Rows(rows)) => Ok(rows),
-                Ok(Answer::Error(message)) => Err(anyhow!(message)),
-                Ok(Answer::Effects(_)) => {
-                    Err(anyhow!("{} answered a query with effects", call.plugin))
-                }
+        move |response| query_answer(response, &call).log_err("plugin query")
+    });
+    rows.unwrap_or_else(|error| answered(Err(error)))
+}
+
+fn query_answer(response: Result<Response>, call: &PluginCall) -> Result<Vec<PageRow>> {
+    let rows = match response?.answer {
+        Answer::Rows(rows) => rows,
+        Answer::Error(message) => bail!(message),
+        _ => bail!("{} answered a query without rows", call.plugin),
+    };
+    Ok(rows.into_iter().map(|row| page_row(row, call)).collect())
+}
+
+/// How many folders providers add to the command centre's rows, at most.
+const PROVIDED_FOLDERS: usize = 5;
+const DEFAULT_MIN_CHARS: usize = 2;
+
+/// Asks every provider, off the UI thread and side by side, for the folders matching `query`,
+/// merged in plugin order without repeats. Failures are logged, as for `query_rows`.
+pub(crate) fn provider_folders(
+    state: &State,
+    query: String,
+    cancel: &Cancel,
+) -> mpsc::Receiver<Option<Vec<PathBuf>>> {
+    let plugins = state.fleet.plugins();
+    let typed = query.chars().count();
+    let asks: Vec<(usize, Request, Duration, Cancel)> = (plugins.iter().enumerate())
+        .flat_map(|(index, plugin)| {
+            let providers = plugin.manifest.providers.iter();
+            providers.map(move |provider| (index, plugin, provider))
+        })
+        .filter(|(_, _, provider)| typed >= provider.min_chars.unwrap_or(DEFAULT_MIN_CHARS))
+        .map(|(index, plugin, provider)| {
+            let (busy, loading) = (None, None);
+            let timeout = provider.timeout.as_deref();
+            let call = PluginCall::new(
+                plugin,
+                &provider.id,
+                String::new(),
+                &busy,
+                &loading,
+                timeout,
+            );
+            let request = request(state, &call, Some(query.clone()));
+            (index, request, call.timeout, Cancel::default())
+        })
+        .collect();
+    if asks.is_empty() {
+        return answered(Ok(Vec::new()));
+    }
+    let (shell, cancel) = (state.config.shell.clone(), cancel.clone());
+    spawn_waking(state.waker.clone(), move || {
+        let cancels: Vec<Cancel> = asks.iter().map(|(.., cancel)| cancel.clone()).collect();
+        let waiting = cancel.wait_with(move || {
+            for cancel in cancels {
+                cancel.cancel().log_err("cancel a provider");
+            }
+        });
+        if !waiting {
+            return None;
+        }
+        let answers: Vec<Result<Response>> = std::thread::scope(|scope| {
+            let asking: Vec<_> = (asks.iter())
+                .map(|(index, request, timeout, cancel)| {
+                    let (plugin, shell) = (&plugins[*index], &shell);
+                    scope.spawn(move || plugins::invoke(shell, plugin, request, *timeout, cancel))
+                })
+                .collect();
+            let answers = asking.into_iter().map(|asked| asked.join());
+            answers
+                .map(|answer| answer.unwrap_or_else(|_| Err(anyhow!("a provider panicked"))))
+                .collect()
+        });
+        cancel.finish_waiting();
+        let mut folders = Vec::new();
+        for (answer, (index, ..)) in answers.into_iter().zip(&asks) {
+            let name = plugins[*index].name();
+            let subjects = match answer.map(|response| response.answer) {
+                Ok(Answer::Subjects(subjects)) => Ok(subjects),
+                Ok(Answer::Error(message)) => Err(anyhow!("{name}: {message}")),
+                Ok(_) => Err(anyhow!("{name} answered a provider query without subjects")),
                 Err(error) => Err(error),
             };
-            let rows = rows.log_err("plugin query")?;
-            Some(rows.into_iter().map(|row| page_row(row, &call)).collect())
+            for Subject::Folder { path } in subjects.log_err("provider").into_iter().flatten() {
+                if !folders.contains(&path) {
+                    folders.push(path);
+                }
+            }
         }
-    });
-    rows.log_err("plugin query").unwrap_or_else(|| {
-        let (sender, receiver) = mpsc::channel();
-        sender.send(None).ok();
-        receiver
+        folders.truncate(PROVIDED_FOLDERS);
+        Some(folders)
     })
+}
+
+/// A receiver already holding `answer`, or nothing if it failed, which is logged.
+fn answered<T>(answer: Result<T>) -> mpsc::Receiver<Option<T>> {
+    let (sender, receiver) = mpsc::channel();
+    sender.send(answer.log_err("plugin query")).ok();
+    receiver
 }
 
 /// Sends `call` to its plugin off the UI thread, as an invoke or, with `query`, a query, then
@@ -359,6 +441,10 @@ fn outcome(response: Response, call: &PluginCall) -> Result<Outcome> {
             requery: (response.filter == Filter::Plugin).then(|| call.clone()),
         }),
         Answer::Error(message) => Err(anyhow!(message)),
+        Answer::Subjects(_) => bail!(
+            "{} answered with subjects, which only providers do",
+            call.plugin
+        ),
     }
 }
 
@@ -757,6 +843,79 @@ esac"#;
             "unfiltered by the host"
         );
         assert_eq!(last_request(&dir).contribution, "everything");
+    }
+
+    /// A provider finding `/dev/site` and two folders named after the query, keeping its queries
+    /// in `queries`.
+    fn provider() -> (tempfile::TempDir, Plugin) {
+        let manifest = "name = \"places\"\nexec = \"run\"\n[[provider]]\nid = \"folders\"\nsubject = \"folder\"\n";
+        let script = r#"read -r line
+id=$(printf '%s' "$line" | sed 's/.*"id":\([0-9]*\).*/\1/')
+query=$(printf '%s' "$line" | sed 's/.*"query":"\([^"]*\)".*/\1/')
+echo "$query" >> queries
+printf '{"id":%s,"subjects":[{"folder":{"path":"/dev/site"}},{"folder":{"path":"/dev/%s-a"}},{"folder":{"path":"/dev/%s-b"}}]}\n' "$id" "$query" "$query""#;
+        let dir = stub_plugin(manifest, script);
+        let (mut plugins, errors) = plugins::discover(&[dir.path().to_owned()], &[]);
+        assert!(errors.is_empty(), "{errors:?}");
+        (dir, plugins.remove(0))
+    }
+
+    #[test]
+    fn provider_folders_follow_the_jump_folder_without_repeats_and_take_row_actions() {
+        let (stub_dir, mut plugins) = stub();
+        let (_provider_dir, provider) = provider();
+        plugins.push(provider);
+        let mut runtime = palette_runtime();
+        runtime.state.fleet.set_plugins(plugins);
+        press(&mut runtime, Key::Text("site".into()), Mods::default());
+        runtime.state.palette.jump.query = "site".to_owned();
+        runtime.state.palette.jump.found = Some(PathBuf::from("/dev/site"));
+        frame_until(&mut runtime, "the provider's folders", |runtime| {
+            runtime.state.palette.providers.found.is_some()
+        });
+        let actions = runtime.state.palette_rows(false).actions;
+        let folders: Vec<&Action> = (actions.iter())
+            .filter(|action| matches!(action, Action::Jump(_)))
+            .collect();
+        let jump = |path: &str| Action::Jump(PathBuf::from(path));
+        assert_eq!(
+            folders,
+            [
+                &jump("/dev/site"),
+                &jump("/dev/site-a"),
+                &jump("/dev/site-b")
+            ]
+        );
+        let first = actions
+            .iter()
+            .position(|action| *action == jump("/dev/site"));
+        let second = actions
+            .iter()
+            .position(|action| *action == jump("/dev/site-a"));
+        assert_eq!(second, first.map(|first| first + 1));
+        runtime.state.palette.selected = second.unwrap();
+        press(&mut runtime, Key::Enter, command());
+        wait_for_answer(&mut runtime);
+        assert_eq!(
+            last_request(&stub_dir).subject,
+            Some(Subject::Folder {
+                path: PathBuf::from("/dev/site-a")
+            })
+        );
+    }
+
+    #[test]
+    fn providers_wait_for_two_characters() {
+        let (dir, provider) = provider();
+        let state = workspace_state();
+        state.fleet.set_plugins(vec![provider]);
+        let found = |query: &str| {
+            let found = provider_folders(&state, query.to_owned(), &Cancel::default());
+            found.recv_timeout(Duration::from_secs(15)).unwrap()
+        };
+        assert_eq!(found("s"), Some(Vec::new()));
+        assert!(!dir.path().join("stub/queries").exists());
+        assert_eq!(found("si").map(|folders| folders.len()), Some(3));
     }
 
     #[test]

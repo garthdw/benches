@@ -36,6 +36,20 @@ pub struct Manifest {
     pub prefixes: Vec<PrefixContribution>,
     #[serde(default, rename = "row_action")]
     pub row_actions: Vec<RowActionContribution>,
+    #[serde(default, rename = "provider")]
+    pub providers: Vec<ProviderContribution>,
+}
+
+/// A search source asked, once typing pauses, for the subjects matching what the command centre
+/// is given, which it offers beside the jump command's folder.
+#[derive(Clone, Debug, Deserialize, JsonSchema, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct ProviderContribution {
+    pub id: String,
+    pub subject: SubjectKind,
+    /// How many characters must be typed before the plugin is asked. Defaults to 2.
+    pub min_chars: Option<usize>,
+    pub timeout: Option<String>,
 }
 
 /// A palette command, ranked with the built-in ones. It sets exactly one of `invoke` and `fill`.
@@ -124,7 +138,7 @@ pub enum When {
 #[derive(Clone, Copy, Debug, Deserialize, JsonSchema, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum SubjectKind {
-    /// The jump command's folder.
+    /// A folder, such as the jump command's or a provider's.
     Folder,
 }
 
@@ -157,7 +171,8 @@ pub struct Request {
 #[serde(rename_all = "snake_case")]
 pub enum Method {
     Invoke,
-    /// Asks for the rows matching `query`, for a dynamic prefix or a page the plugin filters.
+    /// Asks for what matches `query`: rows for a dynamic prefix or a page the plugin filters,
+    /// subjects for a provider.
     Query,
     Cancel,
 }
@@ -251,6 +266,8 @@ pub enum Answer {
     Effects(Vec<Effect>),
     /// Show these as a page the user filters by typing.
     Rows(Vec<Row>),
+    /// A provider's finds, best first, offered as rows the host owns.
+    Subjects(Vec<Subject>),
     /// Shown in the palette's error line.
     Error(String),
 }

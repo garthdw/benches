@@ -30,6 +30,7 @@ const LOOKUP_DEBOUNCE: Duration = Duration::from_millis(250);
 const JUMP_LOOKUP: WakeKey = WakeKey::new(1);
 const PREFIX_LOOKUP: WakeKey = WakeKey::new(2);
 const PAGE_LOOKUP: WakeKey = WakeKey::new(3);
+const PROVIDER_LOOKUP: WakeKey = WakeKey::new(4);
 const LOOKUP_TIMEOUT: Duration = Duration::from_secs(5);
 /// What a page that loads no rows says.
 const NOTHING_FOUND: &str = "Nothing found";
@@ -49,6 +50,8 @@ pub(crate) struct Palette {
     pub(crate) jump: Lookup<String, PathBuf>,
     /// The rows a dynamic prefix's plugin answered with, for its call.
     pub(crate) prefix: Lookup<Option<PluginCall>, Vec<PageRow>>,
+    /// The folders providers found for the query.
+    pub(crate) providers: Lookup<String, Vec<PathBuf>>,
     pub(crate) page: Option<Page>,
     pub(crate) busy: Option<Busy>,
     /// Why the last action failed, shown in the command centre until the next edit.
@@ -322,6 +325,20 @@ impl State {
             .filter(|_| self.palette.jump.query == self.palette.edit.text.trim())
     }
 
+    /// The jump command's folder, then the providers' others, found for what is typed.
+    fn found_folders(&self) -> Vec<&Path> {
+        let providers = &self.palette.providers;
+        let provided = (providers.found.iter().flatten())
+            .filter(|_| providers.query == self.palette.edit.text.trim());
+        let mut folders = Vec::from_iter(self.jump_target());
+        for folder in provided {
+            if !folders.contains(&folder.as_path()) {
+                folders.push(folder);
+            }
+        }
+        folders
+    }
+
     /// `tray` makes run rows run in the tray, as ⌘↵ would.
     pub(crate) fn palette_rows(&self, tray: bool) -> Rows {
         let Rows { actions, ghost } = match Query::of(&self.palette.edit.text) {
@@ -329,7 +346,7 @@ impl State {
             Query::Search(query) => Rows {
                 actions: self.with_prefix_rows(palette_actions(
                     query,
-                    &Vec::from_iter(self.jump_target()),
+                    &self.found_folders(),
                     &self.workspace,
                     &self.config,
                     self.is_torn_off(),
@@ -1001,6 +1018,21 @@ pub(crate) fn poll_jump(state: &mut State, now: f64, tx: &mut Tx) -> bool {
                     .flatten()
             })
         })
+}
+
+/// Asks the plugins' providers for folders matching the command centre's query once typing
+/// pauses.
+pub(crate) fn poll_providers(state: &mut State, now: f64, tx: &mut Tx) -> bool {
+    let query = match Query::of(&state.palette.edit.text) {
+        Query::Search(query) if state.palette.open => query.to_owned(),
+        _ => String::new(),
+    };
+    let mut lookup = std::mem::take(&mut state.palette.providers);
+    let changed = lookup.poll(query, now, PROVIDER_LOOKUP, tx, |query, cancel| {
+        plugins::provider_folders(state, query, &cancel)
+    });
+    state.palette.providers = lookup;
+    changed
 }
 
 /// Accents the matched characters of `shown` and dims what follows its label. `positions`

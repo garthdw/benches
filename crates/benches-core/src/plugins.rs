@@ -304,10 +304,12 @@ fn check(manifest: &Manifest) -> Result<Vec<Regex>> {
     let commands = manifest.commands.iter().map(|command| &command.id);
     let prefixes = manifest.prefixes.iter().map(|prefix| &prefix.id);
     let row_actions = manifest.row_actions.iter().map(|action| &action.id);
+    let providers = manifest.providers.iter().map(|provider| &provider.id);
     for (kind, ids) in [
         ("command", commands.collect::<Vec<_>>()),
         ("prefix", prefixes.collect()),
         ("row_action", row_actions.collect()),
+        ("provider", providers.collect()),
     ] {
         let mut seen = HashSet::new();
         if let Some(id) = ids.into_iter().find(|id| !seen.insert(*id)) {
@@ -325,7 +327,8 @@ fn check(manifest: &Manifest) -> Result<Vec<Regex>> {
         .into_iter()
         .chain(manifest.commands.iter().map(|command| &command.timeout))
         .chain(manifest.prefixes.iter().map(|prefix| &prefix.timeout))
-        .chain(manifest.row_actions.iter().map(|action| &action.timeout));
+        .chain(manifest.row_actions.iter().map(|action| &action.timeout))
+        .chain(manifest.providers.iter().map(|provider| &provider.timeout));
     for timeout in timeouts.flatten() {
         parse_duration(timeout).with_context(|| format!("`timeout = {timeout:?}`"))?;
     }

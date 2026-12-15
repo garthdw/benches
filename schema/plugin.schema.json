@@ -145,6 +145,38 @@
       ],
       "type": "object"
     },
+    "ProviderContribution": {
+      "additionalProperties": false,
+      "description": "A search source asked, once typing pauses, for the subjects matching what the command centre\nis given, which it offers beside the jump command's folder.",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "min_chars": {
+          "description": "How many characters must be typed before the plugin is asked. Defaults to 2.",
+          "format": "uint",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "subject": {
+          "$ref": "#/$defs/SubjectKind"
+        },
+        "timeout": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "subject"
+      ],
+      "type": "object"
+    },
     "RowActionContribution": {
       "additionalProperties": false,
       "description": "A secondary action on a row the host owns, invoked with that row's subject.",
@@ -199,7 +231,7 @@
       "oneOf": [
         {
           "const": "folder",
-          "description": "The jump command's folder.",
+          "description": "A folder, such as the jump command's or a provider's.",
           "type": "string"
         }
       ]
@@ -253,6 +285,12 @@
     "prefix": {
       "items": {
         "$ref": "#/$defs/PrefixContribution"
+      },
+      "type": "array"
+    },
+    "provider": {
+      "items": {
+        "$ref": "#/$defs/ProviderContribution"
       },
       "type": "array"
     },
