@@ -36,6 +36,6 @@ working-directory = "$home/project"
 TOML
 
 root=$(cd "$(dirname "$0")/.." && pwd)
-cargo build --quiet --manifest-path "$root/Cargo.toml"
+cargo build --quiet --manifest-path "$root/Cargo.toml" --features keys-overlay
 HOME=$home XDG_CONFIG_HOME=$home/.config XDG_STATE_HOME=$home/.local/state \
     "$root/target/debug/benches" --script "$events" --realtime "${capture[@]}" --size 720x330 "$@"
