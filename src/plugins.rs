@@ -305,6 +305,7 @@ pub(crate) fn provider_folders(
 ) -> mpsc::Receiver<Option<Vec<PathBuf>>> {
     let plugins = state.fleet.plugins();
     let typed = query.chars().count();
+    let context = context(state);
     let asks: Vec<(usize, Request, Duration, Cancel)> = (plugins.iter().enumerate())
         .flat_map(|(index, plugin)| {
             let providers = plugin.manifest.providers.iter();
@@ -312,18 +313,14 @@ pub(crate) fn provider_folders(
         })
         .filter(|(_, _, provider)| typed >= provider.min_chars.unwrap_or(DEFAULT_MIN_CHARS))
         .map(|(index, plugin, provider)| {
-            let (busy, loading) = (None, None);
-            let timeout = provider.timeout.as_deref();
-            let call = PluginCall::new(
-                plugin,
-                &provider.id,
-                String::new(),
-                &busy,
-                &loading,
-                timeout,
-            );
-            let request = request(state, &call, Some(query.clone()));
-            (index, request, call.timeout, Cancel::default())
+            let request = Request {
+                method: Method::Query,
+                query: Some(query.clone()),
+                context: context.clone(),
+                ..Request::new(plugins::next_request_id(), provider.id.clone())
+            };
+            let timeout = plugin.timeout(provider.timeout.as_deref());
+            (index, request, timeout, Cancel::default())
         })
         .collect();
     if asks.is_empty() {
@@ -395,22 +392,7 @@ fn spawn_call<T: Send + 'static>(
         .iter()
         .position(|plugin| plugin.name() == call.plugin)
         .with_context(|| format!("The {} plugin is no longer loaded", call.plugin))?;
-    let request = request(state, call, query);
-    let (shell, timeout, cancel) = (state.config.shell.clone(), call.timeout, cancel.clone());
-    Ok(spawn_waking(state.waker.clone(), move || {
-        then(plugins::invoke(
-            &shell,
-            &plugins[index],
-            &request,
-            timeout,
-            &cancel,
-        ))
-    }))
-}
-
-/// The request making `call`, as an invoke or, with `query`, a query.
-fn request(state: &State, call: &PluginCall, query: Option<String>) -> Request {
-    Request {
+    let request = Request {
         method: if query.is_some() {
             Method::Query
         } else {
@@ -422,7 +404,17 @@ fn request(state: &State, call: &PluginCall, query: Option<String>) -> Request {
         query,
         context: context(state),
         ..Request::new(plugins::next_request_id(), call.contribution.clone())
-    }
+    };
+    let (shell, timeout, cancel) = (state.config.shell.clone(), call.timeout, cancel.clone());
+    Ok(spawn_waking(state.waker.clone(), move || {
+        then(plugins::invoke(
+            &shell,
+            &plugins[index],
+            &request,
+            timeout,
+            &cancel,
+        ))
+    }))
 }
 
 fn context(state: &State) -> Context {
