@@ -36,6 +36,7 @@ working-directory = "$home/project"
 TOML
 
 root=$(cd "$(dirname "$0")/.." && pwd)
-cargo build --quiet --manifest-path "$root/Cargo.toml" --features keys-overlay
+# Its own target dir, so the overlay feature doesn't rebuild the everyday debug build each time.
+cargo build --quiet --manifest-path "$root/Cargo.toml" --target-dir "$root/target/film" --features keys-overlay
 HOME=$home XDG_CONFIG_HOME=$home/.config XDG_STATE_HOME=$home/.local/state \
-    "$root/target/debug/benches" --script "$events" --realtime "${capture[@]}" --size 720x330 "$@"
+    "$root/target/film/debug/benches" --script "$events" --realtime "${capture[@]}" --size 720x330 "$@"
