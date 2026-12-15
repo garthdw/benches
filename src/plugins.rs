@@ -18,6 +18,7 @@ use rune::Tx;
 use serde_json::Value;
 
 use crate::app::{State, move_project, open_project, open_tab, open_tray, run_command};
+use crate::jump;
 use crate::keymap::Command;
 use crate::palette::{
     Action, CancelOnDrop, Outcome, Page, PageRow, RowAction, open_page, open_palette_with,
@@ -292,13 +293,57 @@ fn query_answer(response: Result<Response>, call: &PluginCall) -> Result<Vec<Pag
     Ok(rows.into_iter().map(|row| page_row(row, call)).collect())
 }
 
-/// How many folders providers add to the command centre's rows, at most.
-const PROVIDED_FOLDERS: usize = 5;
+/// How many folders the command centre offers for its query, at most.
+const FOUND_FOLDERS: usize = 6;
 const DEFAULT_MIN_CHARS: usize = 2;
 
-/// Asks every provider, off the UI thread and side by side, for the folders matching `query`,
-/// merged in plugin order without repeats. Failures are logged, as for `query_rows`.
-pub(crate) fn provider_folders(
+/// What finds the command centre's folders, offered in this order.
+enum Source {
+    /// The jump command, such as `j`.
+    Jump { command: String, query: String },
+    Provider {
+        plugin: usize,
+        request: Box<Request>,
+        timeout: Duration,
+    },
+}
+
+impl Source {
+    /// Failures are logged, as for `query_rows`.
+    fn folders(&self, plugins: &[Plugin], shell: &Path, cancel: &Cancel) -> Vec<PathBuf> {
+        match self {
+            Source::Jump { command, query } => {
+                (jump::lookup(shell, command, query, jump::TIMEOUT, cancel))
+                    .log_err("jump command")
+                    .flatten()
+                    .into_iter()
+                    .collect()
+            }
+            Source::Provider {
+                plugin,
+                request,
+                timeout,
+            } => {
+                let plugin = &plugins[*plugin];
+                let name = plugin.name();
+                let answer = plugins::invoke(shell, plugin, request, *timeout, cancel);
+                let subjects = match answer.map(|response| response.answer) {
+                    Ok(Answer::Subjects(subjects)) => Ok(subjects),
+                    Ok(Answer::Error(message)) => Err(anyhow!("{name}: {message}")),
+                    Ok(_) => Err(anyhow!("{name} answered a provider query without subjects")),
+                    Err(error) => Err(error),
+                };
+                let subjects = subjects.log_err("provider").into_iter().flatten();
+                subjects.map(|Subject::Folder { path }| path).collect()
+            }
+        }
+    }
+}
+
+/// Asks the jump command and every provider, off the UI thread and side by side, for the folders
+/// matching `query`. It answers each time one of them does, with the folders found so far in
+/// `Source` order without repeats, so a slow provider holds up no other.
+pub(crate) fn find_folders(
     state: &State,
     query: String,
     cancel: &Cancel,
@@ -306,68 +351,79 @@ pub(crate) fn provider_folders(
     let plugins = state.fleet.plugins();
     let typed = query.chars().count();
     let context = context(state);
-    let asks: Vec<(usize, Request, Duration, Cancel)> = (plugins.iter().enumerate())
+    let jump = (state.config.jump_command.clone()).map(|command| Source::Jump {
+        command,
+        query: query.clone(),
+    });
+    let providers = (plugins.iter().enumerate())
         .flat_map(|(index, plugin)| {
             let providers = plugin.manifest.providers.iter();
             providers.map(move |provider| (index, plugin, provider))
         })
         .filter(|(_, _, provider)| typed >= provider.min_chars.unwrap_or(DEFAULT_MIN_CHARS))
-        .map(|(index, plugin, provider)| {
-            let request = Request {
+        .map(|(index, plugin, provider)| Source::Provider {
+            plugin: index,
+            request: Box::new(Request {
                 method: Method::Query,
                 query: Some(query.clone()),
                 context: context.clone(),
                 ..Request::new(plugins::next_request_id(), provider.id.clone())
-            };
-            let timeout = plugin.timeout(provider.timeout.as_deref());
-            (index, request, timeout, Cancel::default())
-        })
+            }),
+            timeout: plugin.timeout(provider.timeout.as_deref()),
+        });
+    let sources: Vec<(Source, Cancel)> = (jump.into_iter().chain(providers))
+        .map(|source| (source, Cancel::default()))
         .collect();
-    if asks.is_empty() {
+    if sources.is_empty() {
         return answered(Ok(Vec::new()));
     }
-    let (shell, cancel) = (state.config.shell.clone(), cancel.clone());
-    spawn_waking(state.waker.clone(), move || {
-        let cancels: Vec<Cancel> = asks.iter().map(|(.., cancel)| cancel.clone()).collect();
+    let (sender, receiver) = mpsc::channel();
+    let (shell, cancel, waker) = (
+        state.config.shell.clone(),
+        cancel.clone(),
+        state.waker.clone(),
+    );
+    std::thread::spawn(move || {
+        let cancels: Vec<Cancel> = sources.iter().map(|(_, cancel)| cancel.clone()).collect();
         let stop = move || {
             for cancel in cancels {
-                cancel.cancel().log_err("cancel a provider");
+                cancel.cancel().log_err("cancel a folder source");
             }
         };
-        let answers: Vec<Result<Response>> = cancel.waiting(stop, || {
+        cancel.waiting(stop, || {
             std::thread::scope(|scope| {
-                let asking: Vec<_> = (asks.iter())
-                    .map(|(index, request, timeout, cancel)| {
-                        let (plugin, shell) = (&plugins[*index], &shell);
-                        scope.spawn(move || {
-                            plugins::invoke(shell, plugin, request, *timeout, cancel)
-                        })
-                    })
-                    .collect();
-                let answers = asking.into_iter().map(|asked| asked.join());
-                answers
-                    .map(|answer| answer.unwrap_or_else(|_| Err(anyhow!("a provider panicked"))))
-                    .collect()
-            })
-        })?;
-        let mut folders = Vec::new();
-        for (answer, (index, ..)) in answers.into_iter().zip(&asks) {
-            let name = plugins[*index].name();
-            let subjects = match answer.map(|response| response.answer) {
-                Ok(Answer::Subjects(subjects)) => Ok(subjects),
-                Ok(Answer::Error(message)) => Err(anyhow!("{name}: {message}")),
-                Ok(_) => Err(anyhow!("{name} answered a provider query without subjects")),
-                Err(error) => Err(error),
-            };
-            for Subject::Folder { path } in subjects.log_err("provider").into_iter().flatten() {
-                if !folders.contains(&path) {
-                    folders.push(path);
+                let (found_sender, found) = mpsc::channel();
+                for (index, (source, cancel)) in sources.iter().enumerate() {
+                    let (found_sender, plugins, shell) = (found_sender.clone(), &plugins, &shell);
+                    scope.spawn(move || {
+                        // Fails only once nothing waits for the folders.
+                        found_sender
+                            .send((index, source.folders(plugins, shell, cancel)))
+                            .ok();
+                    });
                 }
-            }
-        }
-        folders.truncate(PROVIDED_FOLDERS);
-        Some(folders)
-    })
+                drop(found_sender);
+                let mut answered = vec![Vec::new(); sources.len()];
+                for (index, folders) in found {
+                    answered[index] = folders;
+                    let mut merged: Vec<PathBuf> = Vec::new();
+                    for folder in answered.iter().flatten() {
+                        if !merged.contains(folder) {
+                            merged.push(folder.clone());
+                        }
+                    }
+                    merged.truncate(FOUND_FOLDERS);
+                    if sender.send(Some(merged)).is_err() {
+                        break;
+                    }
+                    if let Some(waker) = &waker {
+                        waker();
+                    }
+                }
+            })
+        });
+    });
+    receiver
 }
 
 /// A receiver already holding `answer`, or nothing if it failed, which is logged.
@@ -854,18 +910,30 @@ esac"#;
 
     /// A provider finding `/dev/site` and two folders named after the query, keeping its queries
     /// in `queries`.
-    fn provider() -> (tempfile::TempDir, Plugin) {
+    /// A provider answering `/dev`, which the jump command `JUMP_TO_DEV` finds too, and two
+    /// folders named after the query, after running `before`.
+    fn provider_after(before: &str) -> (tempfile::TempDir, Plugin) {
         let manifest = "name = \"places\"\nexec = \"run\"\n[[provider]]\nid = \"folders\"\nsubject = \"folder\"\n";
-        let script = r#"read -r line
+        let script = format!(
+            r#"read -r line
+{before}
 id=$(printf '%s' "$line" | sed 's/.*"id":\([0-9]*\).*/\1/')
 query=$(printf '%s' "$line" | sed 's/.*"query":"\([^"]*\)".*/\1/')
 echo "$query" >> queries
-printf '{"id":%s,"subjects":[{"folder":{"path":"/dev/site"}},{"folder":{"path":"/dev/%s-a"}},{"folder":{"path":"/dev/%s-b"}}]}\n' "$id" "$query" "$query""#;
-        let dir = stub_plugin(manifest, script);
+printf '{{"id":%s,"subjects":[{{"folder":{{"path":"/dev"}}}},{{"folder":{{"path":"/dev/%s-a"}}}},{{"folder":{{"path":"/dev/%s-b"}}}}]}}\n' "$id" "$query" "$query""#
+        );
+        let dir = stub_plugin(manifest, &script);
         let (mut plugins, errors) = plugins::discover(&[dir.path().to_owned()], &[]);
         assert!(errors.is_empty(), "{errors:?}");
         (dir, plugins.remove(0))
     }
+
+    fn provider() -> (tempfile::TempDir, Plugin) {
+        provider_after("")
+    }
+
+    /// A jump command that finds `/dev` whatever the query.
+    const JUMP_TO_DEV: &str = "cd /dev; :";
 
     #[test]
     fn provider_folders_follow_the_jump_folder_without_repeats_and_take_row_actions() {
@@ -873,12 +941,11 @@ printf '{"id":%s,"subjects":[{"folder":{"path":"/dev/site"}},{"folder":{"path":"
         let (_provider_dir, provider) = provider();
         plugins.push(provider);
         let mut runtime = palette_runtime();
+        runtime.state.config.jump_command = Some(JUMP_TO_DEV.to_owned());
         runtime.state.fleet.set_plugins(plugins);
         press(&mut runtime, Key::Text("site".into()), Mods::default());
-        runtime.state.palette.jump.query = Some("site".to_owned());
-        runtime.state.palette.jump.found = Some(PathBuf::from("/dev/site"));
-        frame_until(&mut runtime, "the provider's folders", |runtime| {
-            runtime.state.palette.providers.found.is_some()
+        frame_until(&mut runtime, "both sources' folders", |runtime| {
+            runtime.state.found_folders().len() == 3
         });
         let actions = runtime.state.palette_rows(false).actions;
         let folders: Vec<&Action> = (actions.iter())
@@ -887,15 +954,9 @@ printf '{"id":%s,"subjects":[{"folder":{"path":"/dev/site"}},{"folder":{"path":"
         let jump = |path: &str| Action::Jump(PathBuf::from(path));
         assert_eq!(
             folders,
-            [
-                &jump("/dev/site"),
-                &jump("/dev/site-a"),
-                &jump("/dev/site-b")
-            ]
+            [&jump("/dev"), &jump("/dev/site-a"), &jump("/dev/site-b")]
         );
-        let first = actions
-            .iter()
-            .position(|action| *action == jump("/dev/site"));
+        let first = actions.iter().position(|action| *action == jump("/dev"));
         let second = actions
             .iter()
             .position(|action| *action == jump("/dev/site-a"));
@@ -917,12 +978,34 @@ printf '{"id":%s,"subjects":[{"folder":{"path":"/dev/site"}},{"folder":{"path":"
         let state = workspace_state();
         state.fleet.set_plugins(vec![provider]);
         let found = |query: &str| {
-            let found = provider_folders(&state, query.to_owned(), &Cancel::default());
+            let found = find_folders(&state, query.to_owned(), &Cancel::default());
             found.recv_timeout(Duration::from_secs(15)).unwrap()
         };
         assert_eq!(found("s"), Some(Vec::new()));
         assert!(!dir.path().join("stub/queries").exists());
         assert_eq!(found("si").map(|folders| folders.len()), Some(3));
+    }
+
+    #[test]
+    fn a_slow_provider_holds_up_no_jump_folder() {
+        let (_dir, provider) = provider_after("sleep 30");
+        let mut state = workspace_state();
+        state.config.jump_command = Some(JUMP_TO_DEV.to_owned());
+        state.fleet.set_plugins(vec![provider]);
+        let cancel = Cancel::default();
+        let found = find_folders(&state, "site".to_owned(), &cancel);
+        assert_eq!(
+            found.recv_timeout(Duration::from_secs(15)).unwrap(),
+            Some(vec![PathBuf::from("/dev")])
+        );
+        cancel.cancel().unwrap();
+        let ended = std::iter::from_fn(|| Some(found.recv_timeout(Duration::from_secs(15))))
+            .find_map(Result::err);
+        assert_eq!(
+            ended,
+            Some(mpsc::RecvTimeoutError::Disconnected),
+            "the lookup ends once cancelled"
+        );
     }
 
     #[test]
@@ -1013,8 +1096,8 @@ printf '{"id":%s,"subjects":[{"folder":{"path":"/dev/site"}},{"folder":{"path":"
     fn a_plugin_row_action_takes_command_enter_on_the_jump_folder() {
         let (dir, mut runtime) = plugin_runtime();
         press(&mut runtime, Key::Text("site".into()), Mods::default());
-        runtime.state.palette.jump.query = Some("site".to_owned());
-        runtime.state.palette.jump.found = Some(PathBuf::from("/dev/site"));
+        runtime.state.palette.folders.query = Some("site".to_owned());
+        runtime.state.palette.folders.found = Some(vec![PathBuf::from("/dev/site")]);
         runtime.invalidate();
         runtime.frame(0.0);
         let hint = runtime

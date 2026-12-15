@@ -27,11 +27,9 @@ const PALETTE_WIDTH: f32 = 520.0;
 const PALETTE_TOP: f32 = 96.0;
 /// Waits for typing to pause, as a lookup starts a login shell.
 const LOOKUP_DEBOUNCE: Duration = Duration::from_millis(250);
-const JUMP_LOOKUP: WakeKey = WakeKey::new(1);
+const FOLDER_LOOKUP: WakeKey = WakeKey::new(1);
 const PREFIX_LOOKUP: WakeKey = WakeKey::new(2);
 const PAGE_LOOKUP: WakeKey = WakeKey::new(3);
-const PROVIDER_LOOKUP: WakeKey = WakeKey::new(4);
-const LOOKUP_TIMEOUT: Duration = Duration::from_secs(5);
 /// What a page that loads no rows says.
 const NOTHING_FOUND: &str = "Nothing found";
 const HISTORY_ROWS: usize = 8;
@@ -47,11 +45,10 @@ pub(crate) struct Palette {
     pub(crate) selected: usize,
     /// The query `selected` was chosen for.
     selected_query: String,
-    pub(crate) jump: Lookup<String, PathBuf>,
+    /// The folders the jump command and providers found for the query.
+    pub(crate) folders: Lookup<String, Vec<PathBuf>>,
     /// The rows a dynamic prefix's plugin answered with, for its call.
     pub(crate) prefix: Lookup<PluginCall, Vec<PageRow>>,
-    /// The folders providers found for the query.
-    pub(crate) providers: Lookup<String, Vec<PathBuf>>,
     pub(crate) page: Option<Page>,
     pub(crate) busy: Option<Busy>,
     /// Why the last action failed, shown in the command centre until the next edit.
@@ -113,7 +110,9 @@ impl<K, T> Default for Lookup<K, T> {
 impl<K: PartialEq + Clone, T> Lookup<K, T> {
     /// Follows `query`, cancelling the lookup a change supersedes, and calls `start` once typing
     /// pauses to begin looking it up off the UI thread. `wake` is this lookup's own, so each
-    /// keystroke moves the pause's wake instead of adding one. Returns whether `found` changed.
+    /// keystroke moves the pause's wake instead of adding one. The lookup may answer more than
+    /// once, as it learns more, until it drops its sender, and the latest answer is `found`.
+    /// Returns whether `found` changed.
     fn poll(
         &mut self,
         query: Option<K>,
@@ -143,9 +142,15 @@ impl<K: PartialEq + Clone, T> Lookup<K, T> {
             self.cancel = Cancel::default();
             self.pending = Some(start(query, self.cancel.clone()));
         }
-        if let Some(found) = take_answer(&mut self.pending) {
-            self.found = found;
-            changed = true;
+        while let Some(pending) = &self.pending {
+            match pending.try_recv() {
+                Ok(found) => {
+                    self.found = found;
+                    changed = true;
+                }
+                Err(TryRecvError::Empty) => break,
+                Err(TryRecvError::Disconnected) => self.pending = None,
+            }
         }
         changed
     }
@@ -308,26 +313,13 @@ impl State {
             .map_or_else(Vec::new, |page| page.visible(self.palette.edit.text.trim()))
     }
 
-    fn jump_target(&self) -> Option<&Path> {
-        self.palette
-            .jump
-            .found
-            .as_deref()
-            .filter(|_| self.palette.jump.query.as_deref() == Some(self.palette.edit.text.trim()))
-    }
-
-    /// The jump command's folder, then the providers' others, found for what is typed.
-    fn found_folders(&self) -> Vec<&Path> {
-        let providers = &self.palette.providers;
-        let provided = (providers.found.iter().flatten())
-            .filter(|_| providers.query.as_deref() == Some(self.palette.edit.text.trim()));
-        let mut folders = Vec::from_iter(self.jump_target());
-        for folder in provided {
-            if !folders.contains(&folder.as_path()) {
-                folders.push(folder);
-            }
-        }
-        folders
+    /// The folders found for what is typed.
+    pub(crate) fn found_folders(&self) -> Vec<&Path> {
+        let folders = &self.palette.folders;
+        (folders.found.iter().flatten())
+            .filter(|_| folders.query.as_deref() == Some(self.palette.edit.text.trim()))
+            .map(PathBuf::as_path)
+            .collect()
     }
 
     /// `tray` makes run rows run in the tray, as ⌘↵ would.
@@ -993,40 +985,18 @@ pub(crate) fn poll_selection(state: &mut State) -> bool {
     true
 }
 
-/// Looks the command centre's query up with the jump command once typing pauses.
-pub(crate) fn poll_jump(state: &mut State, now: f64, tx: &mut Tx) -> bool {
-    let Some(command) = &state.config.jump_command else {
-        return false;
-    };
+/// Asks the jump command and the plugins' providers for folders matching the command centre's
+/// query once typing pauses.
+pub(crate) fn poll_folders(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     let query = match Query::of(&state.palette.edit.text) {
         Query::Search(query) if state.palette.open && !query.is_empty() => Some(query.to_owned()),
         _ => None,
     };
-    state
-        .palette
-        .jump
-        .poll(query, now, JUMP_LOOKUP, tx, |query, cancel| {
-            let (shell, command) = (state.config.shell.clone(), command.clone());
-            spawn_waking(state.waker.clone(), move || {
-                jump::lookup(&shell, &command, &query, LOOKUP_TIMEOUT, &cancel)
-                    .log_err("jump command")
-                    .flatten()
-            })
-        })
-}
-
-/// Asks the plugins' providers for folders matching the command centre's query once typing
-/// pauses.
-pub(crate) fn poll_providers(state: &mut State, now: f64, tx: &mut Tx) -> bool {
-    let query = match Query::of(&state.palette.edit.text) {
-        Query::Search(query) if state.palette.open && !query.is_empty() => Some(query.to_owned()),
-        _ => None,
-    };
-    let mut lookup = std::mem::take(&mut state.palette.providers);
-    let changed = lookup.poll(query, now, PROVIDER_LOOKUP, tx, |query, cancel| {
-        plugins::provider_folders(state, query, &cancel)
+    let mut lookup = std::mem::take(&mut state.palette.folders);
+    let changed = lookup.poll(query, now, FOLDER_LOOKUP, tx, |query, cancel| {
+        plugins::find_folders(state, query, &cancel)
     });
-    state.palette.providers = lookup;
+    state.palette.folders = lookup;
     changed
 }
 
@@ -1564,8 +1534,8 @@ mod tests {
     fn enter_on_the_jump_commands_folder_opens_it_as_a_project() {
         let mut runtime = palette_runtime();
         press(&mut runtime, Key::Text("site".into()), Mods::default());
-        runtime.state.palette.jump.query = Some("site".to_owned());
-        runtime.state.palette.jump.found = Some(PathBuf::from("/dev/site"));
+        runtime.state.palette.folders.query = Some("site".to_owned());
+        runtime.state.palette.folders.found = Some(vec![PathBuf::from("/dev/site")]);
         press(&mut runtime, Key::Enter, Mods::default());
         let workspace = &runtime.state.workspace;
         assert_eq!(workspace.projects.len(), 2);
@@ -1744,13 +1714,13 @@ mod tests {
     fn jump_runtime() -> Runtime<State> {
         let mut runtime = palette_runtime();
         press(&mut runtime, Key::Text("site".into()), Mods::default());
-        runtime.state.palette.jump.query = Some("site".to_owned());
-        runtime.state.palette.jump.found = Some(PathBuf::from("/dev/site"));
+        runtime.state.palette.folders.query = Some("site".to_owned());
+        runtime.state.palette.folders.found = Some(vec![PathBuf::from("/dev/site")]);
         runtime
     }
 
     #[test]
-    fn typing_on_leaves_one_jump_lookup_wake() {
+    fn typing_on_leaves_one_folder_lookup_wake() {
         let mut runtime = palette_runtime();
         runtime.state.config.jump_command = Some("false".to_owned());
         for letter in ["s", "i"] {
@@ -1761,8 +1731,8 @@ mod tests {
             runtime.frame(1.0 / 60.0);
             runtime.frame(1.0 / 60.0);
         }
-        assert_eq!(runtime.state.palette.jump.query.as_deref(), Some("si"));
-        assert_eq!(runtime.wake_deadline(), runtime.state.palette.jump.due);
+        assert_eq!(runtime.state.palette.folders.query.as_deref(), Some("si"));
+        assert_eq!(runtime.wake_deadline(), runtime.state.palette.folders.due);
     }
 
     #[test]
@@ -1966,12 +1936,12 @@ mod tests {
     }
 
     #[test]
-    fn a_stale_jump_folder_is_not_offered() {
+    fn stale_folders_are_not_offered() {
         let mut runtime = palette_runtime();
         press(&mut runtime, Key::Text("sit".into()), Mods::default());
-        runtime.state.palette.jump.query = Some("si".to_owned());
-        runtime.state.palette.jump.found = Some(PathBuf::from("/dev/site"));
-        assert_eq!(runtime.state.jump_target(), None);
+        runtime.state.palette.folders.query = Some("si".to_owned());
+        runtime.state.palette.folders.found = Some(vec![PathBuf::from("/dev/site")]);
+        assert!(runtime.state.found_folders().is_empty());
     }
 
     #[test]
@@ -2016,7 +1986,7 @@ mod tests {
         let pid = wait_for_pid(&pid_file);
         press(&mut runtime, Key::Text("x".into()), Mods::default());
         runtime.frame(2000.0);
-        wait_for_pid_exit(pid, LOOKUP_TIMEOUT / 2, "lookup");
+        wait_for_pid_exit(pid, jump::TIMEOUT / 2, "lookup");
     }
 
     #[test]
@@ -2305,14 +2275,14 @@ mod tests {
     }
 
     #[test]
-    fn a_bang_query_skips_the_jump_lookup() {
+    fn a_bang_query_skips_the_folder_lookup() {
         let mut state = workspace_state();
         state.config.jump_command = Some("j".to_owned());
         let mut runtime = runtime_with(state);
         press_command(&mut runtime, Command::Palette);
         press(&mut runtime, Key::Text("!site".into()), Mods::default());
         runtime.frame(0.5);
-        assert!(runtime.state.palette.jump.due.is_none());
+        assert!(runtime.state.palette.folders.due.is_none());
     }
 
     #[test]

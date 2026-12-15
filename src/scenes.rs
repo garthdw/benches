@@ -254,8 +254,8 @@ pub(crate) const SCENES: &[Scene] = &[
         show_workspace_scene(state);
         state.config.working_directory = PathBuf::from("/Users/me/dev");
         state.palette.edit = TextEdit::new("site");
-        state.palette.jump.query = Some("site".to_owned());
-        state.palette.jump.found = Some(PathBuf::from("/Users/me/dev/own/site"));
+        state.palette.folders.query = Some("site".to_owned());
+        state.palette.folders.found = Some(vec![PathBuf::from("/Users/me/dev/own/site")]);
         state.palette.open = true;
     }),
     ("palette-history", |state| {

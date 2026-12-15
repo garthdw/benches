@@ -42,7 +42,7 @@ A page filters on what each row shows, so every keystroke visibly narrows the li
 - **Host-side by default**: each keystroke ranks the page's rows with `fuzzy_match`, the scorer commands use, against the row's `label` and optional `detail`. Rows that don't match are hidden, best match first, with no round trip to the plugin.
 - **Highlighting**: matched characters are drawn emphasised, so it's clear why a row stayed.
 - **`keywords`**: a row may list extra words that match but aren't shown, such as a full path. A keyword-only match ranks below any label match.
-- **`"filter":"plugin"`**: a page too large to send whole answers its rows with `"filter":"plugin"`. The host then sends a debounced `query` with the typed text, through the `Lookup` the jump command uses, and shows the rows that come back in the plugin's order, highlighting what matches without hiding the rest.
+- **`"filter":"plugin"`**: a page too large to send whole answers its rows with `"filter":"plugin"`. The host then sends a debounced `query` with the typed text, through the `Lookup` the command centre's folders use, and shows the rows that come back in the plugin's order, highlighting what matches without hiding the rest.
 - **Selection**: it stays on the same row while that row still matches, else returns to the top, as `poll_selection` does for the main list.
 
 ## Manifest
@@ -99,7 +99,7 @@ hint = "worktrees"
 - **`busy`** keeps the palette busy until the plugin answers, and Esc cancels it. Without it, a page shows `loading` while the plugin runs.
 - **`dynamic = true`** on a prefix sends a `query` with `{arg}` once typing pauses. The template row shows until the rows come back and replace it, and Enter on the template row still invokes the prefix. A query that fails is only logged, as typing goes on.
 - **`subject`** is only `folder` (the jump command's or a provider's folder) for now, and `chord` only `mod+enter`. A plugin's row action replaces the built-in one for its subject.
-- **`[[provider]]`** (`id`, `subject = "folder"`, `min_chars`, default 2, and `timeout`) is sent a `query` with the command centre's text once typing pauses. Every provider is asked side by side, and their folders, in plugin order without repeats and at most five, rank right after the jump command's folder as `Open project …` rows, which take the folder's row actions. A provider is asked after each pause, so it suits `mode = "persistent"`.
+- **`[[provider]]`** (`id`, `subject = "folder"`, `min_chars`, default 2, and `timeout`) is sent a `query` with the command centre's text once typing pauses. The jump command is a built-in provider asked first, with no `min_chars`. Every provider is asked side by side in one lookup, which shows each one's folders as it answers, so a slow provider holds up no other. The folders, the jump command's then the plugins' in plugin order, without repeats and at most six, rank as `Open project …` rows, which take the folder's row actions. A provider is asked after each pause, so it suits `mode = "persistent"`.
 - **Errors**: a manifest that fails to parse or check leaves that plugin out and is named in a banner; the rest still load.
 
 ## Protocol v1
@@ -201,4 +201,4 @@ Five PRs; each lands its behaviour-preserving refactor as its own commit first.
 - Keybindings for plugin commands: a config `[keys]` table mapping chords to `plugin:command`?
 - Project-local plugins (`.benches/plugins` in a repo) need a trust prompt; out of v1?
 - Hooks beyond the palette (tab lifecycle, sidebar badges, notifications) are out of scope; subjects and effects are meant to extend to them.
-- Should `!` shell history and the jump command become built-in plugins? Proposed: both stay native, and the jump command emits `folder` subjects that plugins extend.
+- Should `!` shell history and the jump command become built-in plugins? Both stay native, and the jump command is a built-in folder provider beside the plugins' ones, whose folders plugins' row actions extend.
