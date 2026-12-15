@@ -1176,7 +1176,11 @@ pub(crate) fn window_app(
         .recover_panics(!cfg!(debug_assertions))
         .on_ime(on_ime)
         .on_modifiers(|state, mods, tx| {
-            if !modifiers_changed(state, mods) {
+            if modifiers_changed(state, mods) {
+                // A window reports modifiers without input causing the change, which Rune would
+                // apply at once, skipping the digits' enter delay.
+                tx.animated();
+            } else {
                 tx.live_only();
             }
         })
@@ -2022,7 +2026,8 @@ mod tests {
 
     #[test]
     fn holding_a_digit_chords_modifiers_numbers_its_list() {
-        // Built from the app, so held modifiers go through its `on_modifiers` hook.
+        // Built from the app, so held modifiers go through its `on_modifiers` hook and its rules
+        // for what animates.
         let env = Env {
             system_dark: true,
             scale: 2.0,
@@ -2035,7 +2040,9 @@ mod tests {
         runtime.window_focus(true);
         runtime.frame(0.0);
         let mut shown_after = |mods, seconds: f64| {
-            runtime.physical_input(PhysicalInput::Modifiers(mods));
+            // As a window reports them: no input causes the change, so nothing animates unasked.
+            let modifiers = PhysicalInput::Modifiers(mods);
+            runtime.physical_key_input_with_modifier(modifiers, None, None, None);
             for _ in 0..(seconds * 60.0) as usize {
                 runtime.frame(1.0 / 60.0);
             }
