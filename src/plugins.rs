@@ -305,7 +305,22 @@ fn spawn_call<T: Send + 'static>(
         .iter()
         .position(|plugin| plugin.name() == call.plugin)
         .with_context(|| format!("The {} plugin is no longer loaded", call.plugin))?;
-    let request = Request {
+    let request = request(state, call, query);
+    let (shell, timeout, cancel) = (state.config.shell.clone(), call.timeout, cancel.clone());
+    Ok(spawn_waking(state.waker.clone(), move || {
+        then(plugins::invoke(
+            &shell,
+            &plugins[index],
+            &request,
+            timeout,
+            &cancel,
+        ))
+    }))
+}
+
+/// The request making `call`, as an invoke or, with `query`, a query.
+fn request(state: &State, call: &PluginCall, query: Option<String>) -> Request {
+    Request {
         v: PROTOCOL_VERSION,
         id: plugins::next_request_id(),
         method: if query.is_some() {
@@ -319,17 +334,7 @@ fn spawn_call<T: Send + 'static>(
         data: call.data.clone(),
         query,
         context: context(state),
-    };
-    let (shell, timeout, cancel) = (state.config.shell.clone(), call.timeout, cancel.clone());
-    Ok(spawn_waking(state.waker.clone(), move || {
-        then(plugins::invoke(
-            &shell,
-            &plugins[index],
-            &request,
-            timeout,
-            &cancel,
-        ))
-    }))
+    }
 }
 
 fn context(state: &State) -> Context {
@@ -582,7 +587,7 @@ esac"#;
     fn a_prefix_offers_its_row_first_with_its_label_filled_in() {
         let (_dir, plugins) = stub();
         let actions = |query, workspace: &Workspace| {
-            palette_actions(query, None, workspace, &Config::default(), false, &plugins)
+            palette_actions(query, &[], workspace, &Config::default(), false, &plugins)
         };
         let workspace = one_project();
         assert_eq!(
@@ -613,7 +618,7 @@ esac"#;
         let actions = |query| {
             palette_actions(
                 query,
-                None,
+                &[],
                 &one_project(),
                 &Config::default(),
                 false,
@@ -882,7 +887,7 @@ esac"#;
     /// The worktrunk call `query` offers first, if any.
     fn worktrunk_call(query: &str, workspace: &Workspace) -> Option<PluginCall> {
         let plugins = worktrunk();
-        let actions = palette_actions(query, None, workspace, &Config::default(), false, &plugins);
+        let actions = palette_actions(query, &[], workspace, &Config::default(), false, &plugins);
         match actions.into_iter().next() {
             Some(Action::Plugin(call)) => Some(call),
             _ => None,
@@ -959,7 +964,7 @@ esac"#;
     fn worktree_commands_are_searchable_only_with_a_project() {
         let plugins = worktrunk();
         let labels = |query, workspace: &Workspace| -> Vec<String> {
-            palette_actions(query, None, workspace, &Config::default(), false, &plugins)
+            palette_actions(query, &[], workspace, &Config::default(), false, &plugins)
                 .iter()
                 .map(label)
                 .collect()

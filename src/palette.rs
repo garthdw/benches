@@ -329,7 +329,7 @@ impl State {
             Query::Search(query) => Rows {
                 actions: self.with_prefix_rows(palette_actions(
                     query,
-                    self.jump_target(),
+                    &Vec::from_iter(self.jump_target()),
                     &self.workspace,
                     &self.config,
                     self.is_torn_off(),
@@ -523,15 +523,12 @@ fn fuzzy_match(label: &str, query: &str) -> Option<Match> {
 }
 
 /// Open projects and tabs whose names contain the query's letters in order, as switch actions
-/// paired with their names. The jump folder's project is left out, as that action opens it.
-fn switch_actions(
-    query: &str,
-    jump: Option<&Path>,
-    workspace: &Workspace,
-) -> Vec<(String, Action)> {
+/// paired with their names. A found folder's project is left out, as that folder's action opens
+/// it.
+fn switch_actions(query: &str, folders: &[&Path], workspace: &Workspace) -> Vec<(String, Action)> {
     let mut found = Vec::new();
     for (index, project) in workspace.projects.iter().enumerate() {
-        if Some(project.root.as_path()) != jump {
+        if !folders.contains(&project.root.as_path()) {
             found.push((
                 project.name.clone(),
                 Action::SwitchProject(index, project.name.clone()),
@@ -549,15 +546,16 @@ fn switch_actions(
     found
 }
 
-/// The jump command's folder first, unless a command label or project or tab name equals the
-/// query, which goes just above it. Then the commands strongly matching the query, best first,
-/// then running the query, so Enter on a typed command always runs it. Below those come the commands
-/// matching only loosely, then the open projects and tabs matching the query, exact names first, then the active project's
-/// tray restarts and stops. Plugin prefixes the query starts with, such as worktrunk's `wt`, put
-/// their rows first. Everything but the fixed actions appears only once something is typed.
+/// The folders found for the query first, such as the jump command's, unless a command label or
+/// project or tab name equals the query, which goes just above them. Then the commands strongly
+/// matching the query, best first, then running the query, so Enter on a typed command always
+/// runs it. Below those come the commands matching only loosely, then the open projects and tabs
+/// matching the query, exact names first, then the active project's tray restarts and stops.
+/// Plugin prefixes the query starts with, such as worktrunk's `wt`, put their rows first.
+/// Everything but the fixed actions appears only once something is typed.
 pub(crate) fn palette_actions(
     query: &str,
-    jump: Option<&Path>,
+    folders: &[&Path],
     workspace: &Workspace,
     config: &Config,
     torn_off: bool,
@@ -566,6 +564,7 @@ pub(crate) fn palette_actions(
     let query = query.trim();
     let needle = query.to_lowercase();
     let mut actions = plugins::prefix_actions(query, plugins, workspace, torn_off);
+    let folder_actions = || folders.iter().map(|root| Action::Jump(root.to_path_buf()));
     if query.is_empty() {
         actions.extend(
             COMMANDS
@@ -573,7 +572,7 @@ pub(crate) fn palette_actions(
                 .filter(|spec| spec.default && (spec.enabled)(workspace, config, torn_off))
                 .map(|spec| Action::Command(spec.command)),
         );
-        actions.extend(jump.map(|root| Action::Jump(root.to_owned())));
+        actions.extend(folder_actions());
         return actions;
     }
     let built_in = COMMANDS
@@ -595,25 +594,25 @@ pub(crate) fn palette_actions(
         matched.into_iter().partition(|(_, _, found)| found.strong);
     let command = |(_, action, _): (String, Action, Match)| action;
     let (exact_switches, partial_switches): (Vec<_>, Vec<_>) =
-        switch_actions(&needle, jump, workspace)
+        switch_actions(&needle, folders, workspace)
             .into_iter()
             .partition(|(name, _)| name.to_lowercase() == needle);
-    // With a jump result, exact matches go just above it and everything else below.
-    let (exact_commands, strong) = if jump.is_some() {
+    // With folders found, exact matches go just above them and everything else below.
+    let (exact_commands, strong) = if folders.is_empty() {
+        (Vec::new(), strong)
+    } else {
         strong
             .into_iter()
             .partition(|(label, _, _)| label.to_lowercase() == needle)
-    } else {
-        (Vec::new(), strong)
     };
-    let (leading_switches, exact_switches) = if jump.is_some() {
-        (exact_switches, Vec::new())
-    } else {
+    let (leading_switches, exact_switches) = if folders.is_empty() {
         (Vec::new(), exact_switches)
+    } else {
+        (exact_switches, Vec::new())
     };
     actions.extend(exact_commands.into_iter().map(command));
     actions.extend(leading_switches.into_iter().map(|(_, action)| action));
-    actions.extend(jump.map(|root| Action::Jump(root.to_owned())));
+    actions.extend(folder_actions());
     actions.extend(strong.into_iter().map(command));
     actions.push(Action::Run(query.to_owned()));
     actions.extend(weak.into_iter().map(command));
@@ -1230,7 +1229,7 @@ mod tests {
         workspace: &Workspace,
         config: &Config,
     ) -> Vec<Action> {
-        palette_actions(query, jump, workspace, config, false, &[])
+        palette_actions(query, &Vec::from_iter(jump), workspace, config, false, &[])
     }
 
     #[test]
@@ -2299,7 +2298,7 @@ mod tests {
     fn rejoining_the_main_window_is_offered_only_in_a_torn_off_window() {
         let workspace = one_project();
         let rejoins = |query, torn_off| {
-            palette_actions(query, None, &workspace, &Config::default(), torn_off, &[])
+            palette_actions(query, &[], &workspace, &Config::default(), torn_off, &[])
                 .into_iter()
                 .filter(|action| {
                     matches!(
