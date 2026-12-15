@@ -7,6 +7,7 @@ use benches_plugin::{abbreviate_home, strip_escapes};
 
 /// Where the lookup starts, so a command that only `cd`s is told apart by the `pwd` after it.
 const START: &str = "/";
+pub(crate) const TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Runs the jump command (such as `j` or `zoxide query`) with the query's words through the
 /// login shell, so the user's functions and aliases resolve, and returns the folder it names.
