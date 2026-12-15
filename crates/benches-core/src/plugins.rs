@@ -12,17 +12,16 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError, mpsc};
 use std::time::Duration;
 
 use anyhow::{Context, Result, anyhow, bail, ensure};
+use benches_platform::command::{kill_group, read_from_start, wait_for_exit};
 use benches_plugin::{
     Answer, CancelRequest, Manifest, Mode, PrefixContribution, Request, Response, strip_escapes,
 };
-use nix::unistd::Pid;
 use regex_lite::Regex;
 use serde_json::Value;
 
 use crate::LogErr;
-use crate::actor::kill_group;
 use crate::config::parse_duration;
-use crate::process::{Cancel, login_args, read_from_start, run, run_with_input, wait_for_exit};
+use crate::process::{Cancel, login_args, run, run_with_input};
 
 const MANIFEST: &str = "plugin.toml";
 /// Written to stderr just before the plugin starts, so what the login shell printed as it
@@ -51,7 +50,7 @@ type Pending = Arc<Mutex<HashMap<u64, mpsc::Sender<Option<Result<Answer>>>>>>;
 /// the thread waiting for it to exit takes before reaping it, so the group's id can't have been
 /// reused.
 struct Running {
-    group: Pid,
+    group: libc::pid_t,
     stdin: ChildStdin,
     pending: Pending,
 }
@@ -105,15 +104,14 @@ impl Persistent {
             (running.stdin.write_all(&request_line(request)?))
                 .log_err("send a persistent plugin its request");
         }
-        let started = cancel.wait_with(move || {
-            sender.send(None).ok();
-        });
-        let answer = if started {
-            answer.recv_timeout(timeout)
-        } else {
-            Ok(None)
-        };
-        cancel.finish_waiting();
+        let answer = cancel
+            .waiting(
+                move || {
+                    sender.send(None).ok();
+                },
+                || answer.recv_timeout(timeout),
+            )
+            .unwrap_or(Ok(None));
         match answer {
             Ok(Some(answer)) => answer,
             Ok(None) => {
@@ -152,7 +150,7 @@ impl Persistent {
             .process_group(0)
             .spawn()
             .with_context(|| format!("start {name}"))?;
-        let group = Pid::from_raw(child.id() as i32);
+        let group = libc::pid_t::try_from(child.id())?;
         let stdin = child.stdin.take().context("no stdin")?;
         let stdout = child.stdout.take().context("no stdout")?;
         let pending = Pending::default();
@@ -176,8 +174,7 @@ impl Persistent {
                 };
                 let error = match (status, read_from_start(&mut stderr)) {
                     (Ok(status), Ok(stderr)) => no_answer(&name, &stderr, status),
-                    (Err(error), _) => anyhow!(error),
-                    (_, Err(error)) => error,
+                    (Err(error), _) | (_, Err(error)) => anyhow!(error),
                 };
                 for (_, caller) in lock(&pending).drain() {
                     caller.send(Some(Err(anyhow!("{error:#}")))).ok();
@@ -494,7 +491,7 @@ fn no_answer(name: &str, stderr: &[u8], status: ExitStatus) -> anyhow::Error {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support::stub_plugin;
+    use crate::test_support::{stub_plugin, wait_for_pid_exit, wait_until};
     use benches_plugin::{Context, Effect, Method};
 
     const SHELL: &str = "/bin/sh";
@@ -821,12 +818,12 @@ done"#;
         text.lines().map(str::to_owned).collect()
     }
 
-    fn wait_until(what: &str, mut done: impl FnMut() -> bool) {
-        let deadline = std::time::Instant::now() + Duration::from_secs(15);
-        while !done() {
-            assert!(std::time::Instant::now() < deadline, "timed out on {what}");
-            std::thread::sleep(Duration::from_millis(20));
-        }
+    fn wait_for_lines(path: &Path, count: usize) -> Vec<String> {
+        wait_until(
+            Duration::from_secs(15),
+            || format!("{count} lines in {}", path.display()),
+            || Some(read_lines(path)).filter(|lines| lines.len() == count),
+        )
     }
 
     #[test]
@@ -875,9 +872,7 @@ done"#;
         .unwrap_err();
         assert!(format!("{error:#}").contains("took longer"), "{error:#}");
         let cancels = dir.path().join("stub/cancels");
-        wait_until("the cancel", || {
-            read_lines(&cancels) == [hang.id.to_string()]
-        });
+        assert_eq!(wait_for_lines(&cancels, 1), [hang.id.to_string()]);
 
         let cancel = Cancel::default();
         std::thread::scope(|scope| {
@@ -896,7 +891,7 @@ done"#;
             let error = call.join().unwrap().unwrap_err();
             assert_eq!(format!("{error:#}"), "“stub” was cancelled");
         });
-        wait_until("the second cancel", || read_lines(&cancels).len() == 2);
+        wait_for_lines(&cancels, 2);
     }
 
     #[test]
@@ -904,9 +899,7 @@ done"#;
         let (_dir, plugin) = persistent();
         let pid: i32 = answering_pid(&plugin).parse().unwrap();
         plugin.shutdown();
-        wait_until("the plugin to exit", || {
-            nix::sys::signal::kill(Pid::from_raw(pid), None).is_err()
-        });
+        wait_for_pid_exit(pid, Duration::from_secs(15), "the plugin");
         assert_ne!(answering_pid(&plugin), pid.to_string());
     }
 
