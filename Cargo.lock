@@ -427,9 +427,12 @@ dependencies = [
 name = "benches-plugin"
 version = "0.4.1"
 dependencies = [
+ "benches-platform",
+ "nix",
  "schemars",
  "serde",
  "serde_json",
+ "tempfile",
  "toml",
 ]
 

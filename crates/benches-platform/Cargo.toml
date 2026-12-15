@@ -10,6 +10,7 @@ path = "src/platform.rs"
 
 [dependencies]
 libc.workspace = true
+tempfile.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2-core-foundation.workspace = true
@@ -40,6 +41,3 @@ zbus = { version = "5.19", default-features = false, features = ["async-io"] }
 async-io = "2"
 async-channel = "2"
 futures-util = "0.3"
-
-[dev-dependencies]
-tempfile.workspace = true

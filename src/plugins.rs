@@ -10,8 +10,7 @@ use benches_core::plugins::{self, Plugin};
 use benches_core::process::Cancel;
 use benches_platform::Link;
 use benches_plugin::{
-    Answer, Context, Effect, Enter, Method, PROTOCOL_VERSION, ProjectInfo, Request, Row, Subject,
-    SubjectKind, When,
+    Answer, Context, Effect, Enter, ProjectInfo, Request, Row, Subject, SubjectKind, When,
 };
 use rune::Tx;
 use serde_json::Value;
@@ -217,14 +216,11 @@ pub(crate) fn invoke(state: &mut State, call: &PluginCall, tx: &mut Tx) {
         return;
     };
     let request = Request {
-        v: PROTOCOL_VERSION,
-        id: plugins::next_request_id(),
-        method: Method::Invoke,
-        contribution: call.contribution.clone(),
         arg: call.arg.clone(),
         subject: call.subject.clone(),
         data: call.data.clone(),
         context: context(state),
+        ..Request::new(plugins::next_request_id(), call.contribution.clone())
     };
     let cancel = Cancel::default();
     let answer = spawn_waking(state.waker.clone(), {
@@ -572,6 +568,29 @@ esac"#;
         assert_eq!(request.contribution, "open");
         assert_eq!(request.data, Some(serde_json::json!({"n": 1})));
         assert_eq!(request.context.project.unwrap().name, "benches");
+    }
+
+    #[test]
+    fn a_persistent_plugin_answers_a_page_and_its_rows_from_one_process() {
+        let manifest = MANIFEST.replace("exec = \"run\"", "exec = \"run\"\nmode = \"persistent\"");
+        let body = SCRIPT.strip_prefix("read -r line\n").unwrap();
+        let script = format!("echo $$ >> pids\nwhile read -r line; do\n{body}\ndone");
+        let dir = stub_plugin(&manifest, &script);
+        let (plugins, errors) = plugins::discover(&[dir.path().to_owned()], &[]);
+        assert!(errors.is_empty(), "{errors:?}");
+        let mut runtime = palette_runtime();
+        runtime.state.fleet.set_plugins(plugins);
+        type_and_enter(&mut runtime, "stub feature");
+        wait_for_answer(&mut runtime);
+        press(&mut runtime, Key::Enter, Mods::default());
+        wait_for_answer(&mut runtime);
+        let workspace = &runtime.state.workspace;
+        assert_eq!(
+            workspace.projects.last().unwrap().root,
+            Path::new("/dev/feature")
+        );
+        let pids = std::fs::read_to_string(dir.path().join("stub/pids")).unwrap();
+        assert_eq!(pids.lines().count(), 1, "{pids}");
     }
 
     #[test]

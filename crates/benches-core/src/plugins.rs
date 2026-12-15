@@ -1,13 +1,21 @@
 //! Command palette plugins: finding them, checking their manifests and what they require, and
-//! running them once per request. See `docs/plugins.md`.
+//! running them once per request or keeping them running. See `docs/plugins.md`.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
+use std::fmt;
+use std::io::{BufRead, BufReader, Write};
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
+use std::process::{ChildStdin, ChildStdout, Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, mpsc};
 use std::time::Duration;
 
-use anyhow::{Context, Result, bail, ensure};
-use benches_plugin::{Answer, Manifest, PrefixContribution, Request, Response, strip_escapes};
+use anyhow::{Context, Result, anyhow, bail, ensure};
+use benches_platform::command::{kill_group, read_from_start, wait_for_exit};
+use benches_plugin::{
+    Answer, CancelRequest, Manifest, Mode, PrefixContribution, Request, Response, strip_escapes,
+};
 use regex_lite::Regex;
 use serde_json::Value;
 
@@ -30,6 +38,183 @@ pub struct Plugin {
     pub dir: PathBuf,
     /// `manifest.prefixes`' `arg` patterns, in order.
     args: Vec<Regex>,
+    /// A persistent plugin's process, once a request has started it.
+    process: Persistent,
+}
+
+/// The callers waiting on a persistent plugin's answers, by request id. `None` tells a caller
+/// it was cancelled.
+type Pending = Arc<Mutex<HashMap<u64, mpsc::Sender<Option<Result<Answer>>>>>>;
+
+/// A persistent plugin's running process. Its group is killed only under the slot's lock, which
+/// the thread waiting for it to exit takes before reaping it, so the group's id can't have been
+/// reused.
+struct Running {
+    group: libc::pid_t,
+    stdin: ChildStdin,
+    pending: Pending,
+}
+
+/// The slot a persistent plugin's process sits in while it runs. Dropping it ends the process.
+#[derive(Default)]
+struct Persistent(Arc<Mutex<Option<Running>>>);
+
+impl fmt::Debug for Persistent {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let running = lock(&self.0).as_ref().map(|running| running.group);
+        formatter.debug_tuple("Persistent").field(&running).finish()
+    }
+}
+
+impl Drop for Persistent {
+    fn drop(&mut self) {
+        self.shutdown();
+    }
+}
+
+impl Persistent {
+    fn shutdown(&self) {
+        let mut slot = lock(&self.0);
+        if let Some(running) = slot.take() {
+            // Closing stdin first lets a plugin that is between requests exit on its own.
+            drop(running.stdin);
+            kill_group(running.group).log_err("end a persistent plugin");
+        }
+    }
+
+    /// Stops waiting for the answer to request `id`, and tells the plugin.
+    fn give_up(&self, id: u64) {
+        let mut slot = lock(&self.0);
+        let Some(running) = &mut *slot else { return };
+        lock(&running.pending).remove(&id);
+        let line = request_line(&CancelRequest::new(id));
+        if let Some(line) = line.log_err("encode a cancel") {
+            (running.stdin.write_all(&line)).log_err("cancel a persistent plugin's request");
+        }
+    }
+}
+
+impl Plugin {
+    /// Sends `request` to the plugin's persistent process, starting it first if it isn't
+    /// running, and waits for the answer.
+    fn call_persistent(
+        &self,
+        shell: &Path,
+        request: &Request,
+        timeout: Duration,
+        cancel: &Cancel,
+    ) -> Result<Answer> {
+        let (sender, answer) = mpsc::channel();
+        {
+            let mut slot = lock(&self.process.0);
+            let running = match &mut *slot {
+                Some(running) => running,
+                running @ None => running.insert(self.start(shell)?),
+            };
+            lock(&running.pending).insert(request.id, sender.clone());
+            // Should the process have exited, the thread waiting for it fails the request.
+            (running.stdin.write_all(&request_line(request)?))
+                .log_err("send a persistent plugin its request");
+        }
+        let answer = cancel
+            .waiting(
+                move || {
+                    sender.send(None).ok();
+                },
+                || answer.recv_timeout(timeout),
+            )
+            .unwrap_or(Ok(None));
+        match answer {
+            Ok(Some(answer)) => answer,
+            Ok(None) => {
+                self.process.give_up(request.id);
+                bail!("“{}” was cancelled", self.name())
+            }
+            Err(_) => {
+                self.process.give_up(request.id);
+                bail!("“{}” took longer than {timeout:?}", self.name())
+            }
+        }
+    }
+
+    /// Starts the plugin through the login shell in its folder, with threads routing its answers
+    /// to their callers and failing those left waiting once it exits.
+    fn start(&self, shell: &Path) -> Result<Running> {
+        let name = self.name().to_owned();
+        let mut stderr = tempfile::tempfile().context("create output file")?;
+        let mut child = Command::new(shell)
+            .args(self.start_args(shell))
+            .current_dir(&self.dir)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(stderr.try_clone().context("share output file")?)
+            .process_group(0)
+            .spawn()
+            .with_context(|| format!("start {name}"))?;
+        let group = libc::pid_t::try_from(child.id())?;
+        let stdin = child.stdin.take().context("no stdin")?;
+        let stdout = child.stdout.take().context("no stdout")?;
+        let pending = Pending::default();
+        std::thread::spawn({
+            let (pending, name) = (pending.clone(), name.clone());
+            move || route_answers(stdout, &pending, &name)
+        });
+        std::thread::spawn({
+            let (slot, pending) = (self.process.0.clone(), pending.clone());
+            move || {
+                // Not the end of its stdout, which a process another thread forks can hold open:
+                // macOS can't make a pipe close-on-exec as it opens it.
+                wait_for_exit(group).log_err("wait for a persistent plugin");
+                let status = {
+                    let mut slot = lock(&slot);
+                    if slot.as_ref().is_some_and(|running| running.group == group) {
+                        *slot = None;
+                    }
+                    kill_group(group).log_err("end a persistent plugin's processes");
+                    child.wait()
+                };
+                let error = match (status, read_from_start(&mut stderr)) {
+                    (Ok(status), Ok(stderr)) => no_answer(&name, &stderr, status),
+                    (Err(error), _) | (_, Err(error)) => anyhow!(error),
+                };
+                for (_, caller) in lock(&pending).drain() {
+                    caller.send(Some(Err(anyhow!("{error:#}")))).ok();
+                }
+            }
+        });
+        Ok(Running {
+            group,
+            stdin,
+            pending,
+        })
+    }
+}
+
+/// Hands each answer the plugin prints to the caller waiting on its id.
+fn route_answers(stdout: ChildStdout, pending: &Pending, name: &str) {
+    let mut stdout = BufReader::new(stdout);
+    let mut line = Vec::new();
+    loop {
+        line.clear();
+        match stdout.read_until(b'\n', &mut line) {
+            Ok(0) => return,
+            Ok(_) => {}
+            Err(error) => {
+                eprintln!("benches: read {name}'s answers: {error}");
+                return;
+            }
+        }
+        let Some((id, answer)) = response_line(name, &String::from_utf8_lossy(&line)) else {
+            continue;
+        };
+        if let Some(caller) = lock(pending).remove(&id) {
+            caller.send(Some(answer)).ok();
+        }
+    }
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 impl Plugin {
@@ -48,11 +233,18 @@ impl Plugin {
             manifest,
             dir: dir.to_owned(),
             args,
+            process: Persistent::default(),
         }))
     }
 
     pub fn name(&self) -> &str {
         &self.manifest.name
+    }
+
+    /// Ends a persistent plugin's process, failing the requests it hasn't answered. The next
+    /// request starts it again.
+    pub fn shutdown(&self) {
+        self.process.shutdown();
     }
 
     /// The prefix contributions `query` starts with whose rest matches `arg`, each with that rest
@@ -89,6 +281,15 @@ impl Plugin {
             .map(|dir| dir.join(exec))
             .find(|path| path.is_file())
             .map_or_else(|| exec.clone(), |path| path.display().to_string())
+    }
+
+    /// The login shell's arguments to start the plugin.
+    fn start_args(&self, shell: &Path) -> Vec<String> {
+        let app = std::env::current_exe().log_err("find the app's executable");
+        let exec = self.exec(app.as_deref().and_then(Path::parent));
+        // The path goes in as an argument, so nothing in it is interpreted by the shell.
+        let command = r"printf '\036' >&2; exec";
+        login_args(shell, command, "", [exec.as_str()].into_iter())
     }
 }
 
@@ -212,8 +413,7 @@ pub fn next_request_id() -> u64 {
     NEXT.fetch_add(1, Ordering::Relaxed)
 }
 
-/// Runs the plugin once through the login shell in its folder, with `request` on its stdin, and
-/// returns its answer to it. Lines before the answer, such as a shell's banner, are skipped.
+/// Sends `request` to the plugin, as its manifest's `mode` says, and returns its answer to it.
 pub fn invoke(
     shell: &Path,
     plugin: &Plugin,
@@ -221,47 +421,77 @@ pub fn invoke(
     timeout: Duration,
     cancel: &Cancel,
 ) -> Result<Answer> {
-    let app = std::env::current_exe().log_err("find the app's executable");
-    let exec = plugin.exec(app.as_deref().and_then(Path::parent));
-    // The path goes in as an argument, so nothing in it is interpreted by the shell.
-    let command = r"printf '\036' >&2; exec";
-    let args = login_args(shell, command, "", [exec.as_str()].into_iter());
-    let mut input = serde_json::to_vec(request).context("encode request")?;
-    input.push(b'\n');
+    match plugin.manifest.mode {
+        Mode::Oneshot => invoke_once(shell, plugin, request, timeout, cancel),
+        Mode::Persistent => plugin.call_persistent(shell, request, timeout, cancel),
+    }
+}
+
+/// Runs the plugin once through the login shell in its folder, with `request` on its stdin, and
+/// returns its answer to it. Lines before the answer, such as a shell's banner, are skipped.
+fn invoke_once(
+    shell: &Path,
+    plugin: &Plugin,
+    request: &Request,
+    timeout: Duration,
+    cancel: &Cancel,
+) -> Result<Answer> {
+    let input = request_line(request)?;
     let output = run_with_input(
         shell,
-        &args,
+        &plugin.start_args(shell),
         &plugin.dir,
         &input,
         timeout,
         plugin.name(),
         cancel,
     )?;
-    // A login shell's rc may print escapes or a greeting ahead of the answer, even on its line.
-    let stdout = strip_escapes(&String::from_utf8_lossy(&output.stdout));
+    let stdout = String::from_utf8_lossy(&output.stdout);
     let answer = stdout
         .lines()
-        .filter_map(|line| serde_json::from_str::<Value>(&line[line.find('{')?..]).ok())
-        .find(|value| value.get("id").and_then(Value::as_u64) == Some(request.id));
-    if let Some(answer) = answer {
-        let response: Response = serde_json::from_value(answer)
-            .with_context(|| format!("{} answered in a form Benches can't read", plugin.name()))?;
-        return Ok(response.answer);
+        .filter_map(|line| response_line(plugin.name(), line))
+        .find(|(id, _)| *id == request.id);
+    if let Some((_, answer)) = answer {
+        return answer;
     }
-    let stderr = strip_escapes(&String::from_utf8_lossy(&output.stderr));
+    Err(no_answer(plugin.name(), &output.stderr, output.status))
+}
+
+fn request_line(request: &impl serde::Serialize) -> Result<Vec<u8>> {
+    let mut line = serde_json::to_vec(request).context("encode request")?;
+    line.push(b'\n');
+    Ok(line)
+}
+
+/// The id a line of plugin `name`'s output answers and its answer, unless the line answers
+/// nothing. A login shell's rc may print escapes or a greeting ahead of the answer, even on its
+/// line.
+fn response_line(name: &str, line: &str) -> Option<(u64, Result<Answer>)> {
+    let line = strip_escapes(line);
+    let value = serde_json::from_str::<Value>(&line[line.find('{')?..]).ok()?;
+    let id = value.get("id").and_then(Value::as_u64)?;
+    let answer = serde_json::from_value::<Response>(value)
+        .map(|response| response.answer)
+        .with_context(|| format!("{name} answered in a form Benches can't read"));
+    Some((id, answer))
+}
+
+/// Why the plugin ended without answering: its last line on stderr, else how it exited.
+fn no_answer(name: &str, stderr: &[u8], status: ExitStatus) -> anyhow::Error {
+    let stderr = strip_escapes(&String::from_utf8_lossy(stderr));
     let stderr = stderr.rsplit(STDERR_MARK).next().unwrap_or_default();
     match stderr.lines().map(str::trim).rfind(|line| !line.is_empty()) {
-        Some(reason) => bail!("{}: {reason}", plugin.name()),
-        None if !output.status.success() => bail!("{} failed: {}", plugin.name(), output.status),
-        None => bail!("{} gave no answer", plugin.name()),
+        Some(reason) => anyhow!("{name}: {reason}"),
+        None if !status.success() => anyhow!("{name} failed: {status}"),
+        None => anyhow!("{name} gave no answer"),
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support::stub_plugin;
-    use benches_plugin::{Context, Effect, Method};
+    use crate::test_support::{stub_plugin, wait_for_pid_exit, wait_until};
+    use benches_plugin::Effect;
 
     const SHELL: &str = "/bin/sh";
 
@@ -306,7 +536,7 @@ mod tests {
     fn a_broken_manifest_is_reported_and_the_rest_still_load() {
         let dir = plugins_dir(&[
             ("bad-toml", "name = "),
-            ("unknown-key", &manifest("u", "mode = \"persistent\"")),
+            ("unknown-key", &manifest("u", "sandbox = true")),
             (
                 "both",
                 &manifest(
@@ -403,14 +633,8 @@ label = "Open a worktree"
 
     fn request(contribution: &str) -> Request {
         Request {
-            v: benches_plugin::PROTOCOL_VERSION,
-            id: next_request_id(),
-            method: Method::Invoke,
-            contribution: contribution.to_owned(),
             arg: Some("feature x".to_owned()),
-            subject: None,
-            data: None,
-            context: Context::default(),
+            ..Request::new(next_request_id(), contribution)
         }
     }
 
@@ -546,6 +770,130 @@ printf '{before}{{"id":%s,{answer}}}\n' "$id""#
         let beside_app = app.path().join("run").display().to_string();
         assert_eq!(plugin.exec(Some(app.path())), beside_app);
         assert_eq!(plugin.exec(None), "run");
+    }
+
+    /// Answers each request until stdin closes: `fill` with its own pid, after a second for
+    /// `slow`, never for `hang`, and exiting for `crash`. Keeps its pid in `pids` once per start
+    /// and the ids of cancelled requests in `cancels`.
+    const PERSISTENT: &str = r#"echo $$ >> pids
+while read -r line; do
+    id=$(printf '%s' "$line" | sed 's/.*"id":\([0-9]*\).*/\1/')
+    case "$line" in
+    *'"method":"cancel"'*) echo "$id" >> cancels ;;
+    *'"contribution":"slow"'*) (sleep 1; printf '{"id":%s,"effects":["close"]}\n' "$id") & ;;
+    *'"contribution":"hang"'*) ;;
+    *'"contribution":"crash"'*) echo '✗ crashed' >&2; exit 3 ;;
+    *) printf '{"id":%s,"effects":[{"fill":{"text":"%s"}}]}\n' "$id" "$$" ;;
+    esac
+done"#;
+
+    fn persistent() -> (tempfile::TempDir, Plugin) {
+        let dir = stub_plugin(&manifest("stub", "mode = \"persistent\""), PERSISTENT);
+        let plugin = Plugin::load(&dir.path().join("stub"), &[])
+            .unwrap()
+            .unwrap();
+        (dir, plugin)
+    }
+
+    /// The pid the persistent stub answered with.
+    fn answering_pid(plugin: &Plugin) -> String {
+        match call(plugin, &request("pid")).unwrap() {
+            Answer::Effects(effects) => match effects.as_slice() {
+                [Effect::Fill { text }] => text.clone(),
+                _ => panic!("{effects:?}"),
+            },
+            answer => panic!("{answer:?}"),
+        }
+    }
+
+    fn read_lines(path: &Path) -> Vec<String> {
+        let text = std::fs::read_to_string(path).unwrap_or_default();
+        text.lines().map(str::to_owned).collect()
+    }
+
+    fn wait_for_lines(path: &Path, count: usize) -> Vec<String> {
+        wait_until(
+            Duration::from_secs(15),
+            || format!("{count} lines in {}", path.display()),
+            || Some(read_lines(path)).filter(|lines| lines.len() == count),
+        )
+    }
+
+    #[test]
+    fn a_persistent_plugin_serves_every_request_from_one_process() {
+        let (dir, plugin) = persistent();
+        let first = answering_pid(&plugin);
+        assert_eq!(answering_pid(&plugin), first);
+        assert_eq!(read_lines(&dir.path().join("stub/pids")), [first]);
+    }
+
+    #[test]
+    fn answers_reach_their_callers_in_whatever_order_they_come() {
+        let (_dir, plugin) = persistent();
+        std::thread::scope(|scope| {
+            let slow = scope.spawn(|| call(&plugin, &request("slow")));
+            let started = std::time::Instant::now();
+            answering_pid(&plugin);
+            assert!(started.elapsed() < Duration::from_secs(1));
+            assert_eq!(
+                slow.join().unwrap().unwrap(),
+                Answer::Effects(vec![Effect::Close])
+            );
+        });
+    }
+
+    #[test]
+    fn a_crashed_persistent_plugin_reports_why_and_starts_again() {
+        let (_dir, plugin) = persistent();
+        let first = answering_pid(&plugin);
+        let error = call(&plugin, &request("crash")).unwrap_err();
+        assert_eq!(format!("{error:#}"), "stub: ✗ crashed");
+        assert_ne!(answering_pid(&plugin), first);
+    }
+
+    #[test]
+    fn a_persistent_plugin_is_told_of_requests_that_time_out_or_are_cancelled() {
+        let (dir, plugin) = persistent();
+        let hang = request("hang");
+        let error = invoke(
+            Path::new(SHELL),
+            &plugin,
+            &hang,
+            Duration::from_millis(300),
+            &Cancel::default(),
+        )
+        .unwrap_err();
+        assert!(format!("{error:#}").contains("took longer"), "{error:#}");
+        let cancels = dir.path().join("stub/cancels");
+        assert_eq!(wait_for_lines(&cancels, 1), [hang.id.to_string()]);
+
+        let cancel = Cancel::default();
+        std::thread::scope(|scope| {
+            let call = scope.spawn(|| {
+                let timeout = Duration::from_secs(15);
+                invoke(
+                    Path::new(SHELL),
+                    &plugin,
+                    &request("hang"),
+                    timeout,
+                    &cancel,
+                )
+            });
+            std::thread::sleep(Duration::from_millis(100));
+            cancel.cancel().unwrap();
+            let error = call.join().unwrap().unwrap_err();
+            assert_eq!(format!("{error:#}"), "“stub” was cancelled");
+        });
+        wait_for_lines(&cancels, 2);
+    }
+
+    #[test]
+    fn shutting_a_persistent_plugin_down_ends_its_process() {
+        let (_dir, plugin) = persistent();
+        let pid: i32 = answering_pid(&plugin).parse().unwrap();
+        plugin.shutdown();
+        wait_for_pid_exit(pid, Duration::from_secs(15), "the plugin");
+        assert_ne!(answering_pid(&plugin), pid.to_string());
     }
 
     #[test]

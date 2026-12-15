@@ -9,9 +9,12 @@ publish.workspace = true
 path = "src/plugin.rs"
 
 [dependencies]
+benches-platform.workspace = true
 schemars.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 
 [dev-dependencies]
+nix.workspace = true
+tempfile.workspace = true
 toml.workspace = true

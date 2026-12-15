@@ -266,8 +266,11 @@ impl Fleet {
         match plugins.pending.as_ref().map(mpsc::Receiver::try_recv) {
             Some(Ok(found)) => {
                 plugins.pending = None;
-                plugins.loaded = Arc::new(found);
+                let replaced = std::mem::replace(&mut plugins.loaded, Arc::new(found));
                 plugins.generation += 1;
+                // A call still running holds the old plugins, so they're ended rather than left
+                // until it lets go. Off the UI thread, as ending a process group can take a while.
+                std::thread::spawn(move || replaced.iter().for_each(Plugin::shutdown));
             }
             Some(Err(mpsc::TryRecvError::Disconnected)) => plugins.pending = None,
             Some(Err(mpsc::TryRecvError::Empty)) | None => {}
@@ -634,6 +637,40 @@ mod tests {
             },
         );
         assert!(fleet.plugins().is_empty());
+    }
+
+    #[test]
+    fn reloading_plugins_ends_the_old_persistent_ones() {
+        let dir = benches_core::test_support::stub_plugin(
+            "name = \"stub\"\nexec = \"run\"\nmode = \"persistent\"\n",
+            "echo $$ > pid\nwhile read -r line; do :; done",
+        );
+        let fleet = Fleet::default();
+        let shell = Path::new("/bin/sh").to_owned();
+        let load = || {
+            fleet.load_plugins(&[dir.path().to_owned()], &[], shell.clone());
+            wait_until(
+                std::time::Duration::from_secs(15),
+                || "plugins to load".to_owned(),
+                || {
+                    fleet.poll_plugins();
+                    fleet.0.borrow().plugins.pending.is_none().then_some(())
+                },
+            );
+        };
+        load();
+        let request = benches_plugin::Request::new(plugins::next_request_id(), "start");
+        let started = plugins::invoke(
+            &shell,
+            &fleet.plugins()[0],
+            &request,
+            std::time::Duration::from_millis(100),
+            &benches_core::process::Cancel::default(),
+        );
+        assert!(started.is_err(), "the stub never answers");
+        let pid = wait_for_pid(&dir.path().join("stub/pid"));
+        load();
+        wait_for_pid_exit(pid, std::time::Duration::from_secs(15), "old plugin");
     }
 
     #[test]

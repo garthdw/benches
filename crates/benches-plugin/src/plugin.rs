@@ -1,8 +1,12 @@
 //! Command palette plugins: the `plugin.toml` manifest and protocol v1, which the host and
 //! plugins written in Rust share, with helpers for both. See `docs/plugins.md`.
 
+use std::collections::HashMap;
+use std::io::{self, BufRead, Write};
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
+pub use benches_platform::command::{self, Cancel};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -23,6 +27,8 @@ pub struct Manifest {
     /// Commands the login shell must find, or the plugin stays hidden.
     #[serde(default)]
     pub requires: Vec<String>,
+    #[serde(default)]
+    pub mode: Mode,
     /// How long a call may take, such as `5s` or `2m`, unless a contribution sets its own.
     /// Defaults to 5 seconds.
     pub timeout: Option<String>,
@@ -86,6 +92,18 @@ pub struct RowActionContribution {
     pub timeout: Option<String>,
 }
 
+/// How the host runs the plugin.
+#[derive(Clone, Copy, Debug, Default, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum Mode {
+    /// Once per request, which reads one request and exits.
+    #[default]
+    Oneshot,
+    /// Started on the first request and kept for the rest, answering each by its `id` in
+    /// whatever order they finish, until its stdin closes. Reload Config restarts it.
+    Persistent,
+}
+
 /// When a contribution is offered.
 #[derive(Clone, Copy, Debug, Deserialize, JsonSchema, PartialEq, Eq)]
 pub enum When {
@@ -130,10 +148,46 @@ pub struct Request {
     pub context: Context,
 }
 
+impl Request {
+    /// An `invoke` of `contribution` with no argument, subject or data, from no window.
+    pub fn new(id: u64, contribution: impl Into<String>) -> Self {
+        Self {
+            v: PROTOCOL_VERSION,
+            id,
+            method: Method::Invoke,
+            contribution: contribution.into(),
+            arg: None,
+            subject: None,
+            data: None,
+            context: Context::default(),
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum Method {
     Invoke,
+    Cancel,
+}
+
+/// Tells a persistent plugin the host no longer waits for the request with this `id`, which
+/// it may stop working on. Its answer, should one come, is dropped.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+pub struct CancelRequest {
+    pub v: u32,
+    pub method: Method,
+    pub id: u64,
+}
+
+impl CancelRequest {
+    pub fn new(id: u64) -> Self {
+        Self {
+            v: PROTOCOL_VERSION,
+            method: Method::Cancel,
+            id,
+        }
+    }
 }
 
 /// A row the host owns, passed to a plugin as what it acts on.
@@ -258,6 +312,64 @@ pub fn schema() -> String {
     format!("{:#}\n", schemars::schema_for!(Manifest).as_value())
 }
 
+/// Answers each request on stdin with `answer` until stdin closes, which suits both modes. Each
+/// request runs on its own thread, so a slow one holds up none of the others. A `cancel` line
+/// fires the request's `Cancel`, which ends the command it runs through `command::output`.
+pub fn serve(answer: impl Fn(&Request, &Cancel) -> Answer + Sync) -> io::Result<()> {
+    serve_lines(io::stdin().lock(), io::stdout(), answer)
+}
+
+/// `serve`, reading requests from `input` and writing answers to `output`.
+fn serve_lines(
+    input: impl BufRead,
+    output: impl Write + Send,
+    answer: impl Fn(&Request, &Cancel) -> Answer + Sync,
+) -> io::Result<()> {
+    let output = Mutex::new(output);
+    let respond = |response: Response| -> io::Result<()> {
+        let line = serde_json::to_string(&response)?;
+        let mut output = output.lock().unwrap_or_else(PoisonError::into_inner);
+        writeln!(output, "{line}")?;
+        output.flush()
+    };
+    let running = Mutex::new(HashMap::<u64, Cancel>::new());
+    let running = &running;
+    std::thread::scope(|scope| {
+        for line in input.lines() {
+            let Ok(value) = serde_json::from_str::<Value>(&line?) else {
+                continue;
+            };
+            let id = value.get("id").and_then(Value::as_u64).unwrap_or_default();
+            if value.get("method") == Some(&Value::from("cancel")) {
+                if let Some(cancel) = lock(running).get(&id)
+                    && let Err(error) = cancel.cancel()
+                {
+                    eprintln!("cancel request {id}: {error}");
+                }
+                continue;
+            }
+            let cancel = Cancel::default();
+            lock(running).insert(id, cancel.clone());
+            let (answer, respond) = (&answer, &respond);
+            scope.spawn(move || {
+                let answer = match serde_json::from_value::<Request>(value) {
+                    Ok(request) => answer(&request, &cancel),
+                    Err(error) => Answer::Error(format!("Unreadable request: {error}")),
+                };
+                lock(running).remove(&id);
+                if let Err(error) = respond(Response { id, answer }) {
+                    eprintln!("answer request {id}: {error}");
+                }
+            });
+        }
+        Ok(())
+    })
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
 /// Drops CSI sequences such as colours, which is all the commands plugins and their host run
 /// print.
 pub fn strip_escapes(text: &str) -> String {
@@ -292,6 +404,11 @@ pub fn abbreviate_home(path: &Path) -> String {
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
+    use nix::sys::signal::kill;
+    use nix::unistd::Pid;
+
     use super::*;
 
     #[test]
@@ -349,22 +466,32 @@ hint = "worktrees"
 
     #[test]
     fn unknown_manifest_keys_are_errors() {
-        let error = toml::from_str::<Manifest>("name = \"x\"\nexec = \"x\"\nmode = \"persistent\"")
-            .unwrap_err();
-        assert!(error.to_string().contains("mode"), "{error}");
+        let error =
+            toml::from_str::<Manifest>("name = \"x\"\nexec = \"x\"\nsandbox = true").unwrap_err();
+        assert!(error.to_string().contains("sandbox"), "{error}");
+    }
+
+    #[test]
+    fn plugins_run_once_per_request_unless_persistent() {
+        let parse =
+            |rest| toml::from_str::<Manifest>(&format!("name = \"x\"\nexec = \"x\"\n{rest}"));
+        assert_eq!(parse("").unwrap().mode, Mode::Oneshot);
+        assert_eq!(
+            parse("mode = \"persistent\"").unwrap().mode,
+            Mode::Persistent
+        );
+        assert!(parse("mode = \"forever\"").is_err());
+        assert_eq!(
+            serde_json::to_string(&CancelRequest::new(7)).unwrap(),
+            r#"{"v":1,"method":"cancel","id":7}"#
+        );
     }
 
     #[test]
     fn requests_and_responses_read_as_the_docs_show() {
         let request = Request {
-            v: PROTOCOL_VERSION,
-            id: 7,
-            method: Method::Invoke,
-            contribution: "create".to_owned(),
             arg: Some("feature-x".to_owned()),
-            subject: None,
-            data: None,
-            context: Context::default(),
+            ..Request::new(7, "create")
         };
         let line = serde_json::to_string(&request).unwrap();
         assert!(
@@ -415,6 +542,91 @@ hint = "worktrees"
                 invoke: "open".to_owned()
             }
         );
+    }
+
+    #[test]
+    fn serve_answers_every_request_by_id_but_not_cancels() {
+        let request = |id: u64, contribution: &str| {
+            serde_json::to_string(&Request::new(id, contribution)).unwrap()
+        };
+        let cancel = serde_json::to_string(&CancelRequest::new(1)).unwrap();
+        let input = [
+            request(1, "slow"),
+            cancel,
+            "a banner".to_owned(),
+            r#"{"id":3}"#.to_owned(),
+            request(2, "quick"),
+        ]
+        .join("\n");
+        let mut output = Vec::new();
+        serve_lines(input.as_bytes(), &mut output, |request, _| {
+            if request.contribution == "slow" {
+                std::thread::sleep(std::time::Duration::from_millis(200));
+            }
+            Answer::Error(request.contribution.clone())
+        })
+        .unwrap();
+        let responses: Vec<Response> = String::from_utf8(output)
+            .unwrap()
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        assert_eq!(responses.len(), 3, "{responses:?}");
+        assert!(
+            matches!(&responses[2], Response { id: 1, answer: Answer::Error(text) } if text == "slow")
+        );
+        let unreadable = responses.iter().find(|response| response.id == 3).unwrap();
+        assert!(
+            matches!(&unreadable.answer, Answer::Error(text) if text.starts_with("Unreadable request")),
+            "{unreadable:?}"
+        );
+    }
+
+    #[test]
+    fn a_cancel_ends_the_commands_its_request_runs() {
+        let dir = tempfile::tempdir().unwrap();
+        let pid_file = dir.path().join("pid");
+        let request = serde_json::to_string(&Request::new(1, "slow")).unwrap();
+        let cancel = serde_json::to_string(&CancelRequest::new(1)).unwrap();
+        // The request reads the cancel line only once its command has started.
+        let (input, mut writer) = std::io::pipe().unwrap();
+        writeln!(writer, "{request}").unwrap();
+        let started = std::time::Instant::now();
+        let mut output = Vec::new();
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                while !pid_file.exists() {
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                writeln!(writer, "{cancel}").unwrap();
+                drop(writer);
+            });
+            serve_lines(io::BufReader::new(input), &mut output, |_, cancel| {
+                let script = format!("sleep 30 & echo $! > '{}'; wait", pid_file.display());
+                let mut sh = std::process::Command::new("sh");
+                match command::output(sh.args(["-c", &script]), &[], None, cancel) {
+                    Ok(output) => Answer::Error(format!("finished: {output:?}")),
+                    Err(error) => Answer::Error(error.to_string()),
+                }
+            })
+            .unwrap();
+        });
+        assert!(started.elapsed() < Duration::from_secs(10));
+        let response: Response = serde_json::from_slice(&output).unwrap();
+        assert_eq!(response.answer, Answer::Error("cancelled".to_owned()));
+        let sleep: i32 = std::fs::read_to_string(&pid_file)
+            .unwrap()
+            .trim()
+            .parse()
+            .unwrap();
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while kill(Pid::from_raw(sleep), None).is_ok() {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "sleep outlived its cancel"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
     }
 
     #[test]
