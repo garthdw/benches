@@ -15,7 +15,7 @@ fn main() -> Result<()> {
     let bookmarks = bookmarks_dir(env("TO_DIR"), env("HOME"), env("XDG_DATA_HOME"));
     let zoxide = Path::new("zoxide");
     serve(
-        |request| match folders(request, bookmarks.as_deref(), zoxide) {
+        |request, _| match folders(request, bookmarks.as_deref(), zoxide) {
             Ok(folders) => {
                 let subjects = folders.into_iter().map(|path| Subject::Folder { path });
                 Answer::Subjects(subjects.collect())
