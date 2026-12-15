@@ -659,17 +659,7 @@ mod tests {
             );
         };
         load();
-        let request = benches_plugin::Request {
-            v: benches_plugin::PROTOCOL_VERSION,
-            id: plugins::next_request_id(),
-            method: benches_plugin::Method::Invoke,
-            contribution: "start".to_owned(),
-            arg: None,
-            subject: None,
-            data: None,
-            query: None,
-            context: benches_plugin::Context::default(),
-        };
+        let request = benches_plugin::Request::new(plugins::next_request_id(), "start");
         let started = plugins::invoke(
             &shell,
             &fleet.plugins()[0],
