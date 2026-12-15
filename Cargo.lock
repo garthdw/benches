@@ -348,7 +348,7 @@ checksum = "ac07cdecf99051d9a5238b80f35af32cdeba5b336e55d957b318b50137e18da5"
 
 [[package]]
 name = "benches"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "anyhow",
  "benches-core",
@@ -370,7 +370,7 @@ dependencies = [
 
 [[package]]
 name = "benches-core"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "anyhow",
  "base64",
@@ -392,7 +392,7 @@ dependencies = [
 
 [[package]]
 name = "benches-font"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "anyhow",
  "fontique",
@@ -408,7 +408,7 @@ dependencies = [
 
 [[package]]
 name = "benches-platform"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "async-channel",
  "async-io",
@@ -425,7 +425,7 @@ dependencies = [
 
 [[package]]
 name = "benches-plugin"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "schemars",
  "serde",
@@ -435,7 +435,7 @@ dependencies = [
 
 [[package]]
 name = "benches-worktrunk"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "anyhow",
  "benches-core",
