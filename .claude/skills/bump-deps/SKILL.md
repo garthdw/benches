@@ -33,6 +33,12 @@ git clone --filter=blob:none https://github.com/Uzaaft/libghostty-rs <scratchpad
 git clone --filter=blob:none https://github.com/ghostty-org/ghostty <scratchpad>/ghostty   # only if GHOSTTY_COMMIT moves
 ```
 
+If Rune moved, install the new rev's `rune` CLI into the scratchpad, for phase 5:
+
+```sh
+cargo install --git https://github.com/anomalyco/rune --rev NEW rune-cli --root <scratchpad>/rune-cli
+```
+
 Read the new `GHOSTTY_COMMIT` from the new libghostty-rs rev's `crates/libghostty-vt-sys/build.rs` (`git -C … show NEW:crates/libghostty-vt-sys/build.rs`).
 
 If neither Rune nor libghostty-rs moved, skip to phase 5 and say so.
@@ -84,7 +90,7 @@ After the bump, `cargo tree -d -e normal` must show no new duplicates of these.
 
 `cargo update` also undoes versions Rune holds back only in its own `Cargo.lock`, which doesn't reach Benches. Match them with `cargo update -p CRATE --precise VERSION` and say why in the commit. Currently `blocking` 1.6.2 (Rune 2e4cf2cc: 1.7.0 wakes idle zbus worker threads every 500 ms on Linux); check `git -C <rune clone> show NEW:Cargo.lock` for others, and drop this line once Rune's lock moves on.
 
-**Rune.** Replace the old rev everywhere (`rg -l OLD_REV` should then find nothing outside `Cargo.lock`): the `rune` dependency and every `[patch.crates-io]` entry. Sync the patch list with Rune's own `[patch.crates-io]`: add newly vendored crates that Benches builds, drop removed ones, and update the comment above the list that says why each is patched. Run `cargo update -p rune`.
+**Rune.** Run `<scratchpad>/rune-cli/bin/rune pins sync --rev NEW` from the repo root. It moves the `rune` dependency and every `[patch.crates-io]` entry to the new rev, makes the patch list match the one Rune requires at that rev (adding and removing entries) and refreshes `Cargo.lock`. Then run `rune pins check`, which reads the `.rune-pin.json` that the sync wrote, and delete that file: Benches doesn't commit it. `rg -l OLD_REV` should find nothing. Update the comment above `[patch.crates-io]`, which says why each crate is patched, for any entry the sync added or removed.
 
 Benches builds Rune with `default-features = false`, so a feature that leaves Rune's `default`, or a new one that something now requires, silently drops out. Diff `crates/rune/Cargo.toml`'s `[features]` between the revs and read the changelog for features made opt-in. Each `rune` feature Benches lists has a reason in the comment above it: `devtools` keeps the headless flags in debug builds, `metal-wgsl-compiler` compiles `cell.wgsl` on native Metal, and `png` decodes colour-emoji strikes and encodes snaps.
 
