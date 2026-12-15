@@ -137,12 +137,12 @@ pub fn output(
     exits.iter().for_each(drop);
     let status = child.wait()?;
     killed?;
+    // A cancel's kill also ends the command, which isn't then taken for its own exit.
+    if cancelled {
+        return Err(io::Error::new(io::ErrorKind::Interrupted, "cancelled"));
+    }
     if !exited {
-        return Err(if cancelled {
-            io::Error::new(io::ErrorKind::Interrupted, "cancelled")
-        } else {
-            io::Error::new(io::ErrorKind::TimedOut, "timed out")
-        });
+        return Err(io::Error::new(io::ErrorKind::TimedOut, "timed out"));
     }
     Ok(Output {
         status,

@@ -2,16 +2,11 @@
 //! plugins written in Rust share, with helpers for both. See `docs/plugins.md`.
 
 use std::collections::HashMap;
-use std::io::{self, BufRead, Read, Write};
-use std::os::unix::process::CommandExt;
+use std::io::{self, BufRead, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::time::Duration;
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
-use nix::sys::signal::{Signal, killpg};
-use nix::unistd::Pid;
+pub use benches_platform::command::{self, Cancel};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -303,8 +298,8 @@ pub fn schema() -> String {
 
 /// Answers each request on stdin with `answer` until stdin closes, which suits both modes. Each
 /// request runs on its own thread, so a slow one holds up none of the others. A `cancel` line
-/// sets the request's `Cancelled`, which ends the commands it runs through `Cancelled::output`.
-pub fn serve(answer: impl Fn(&Request, &Cancelled) -> Answer + Sync) -> io::Result<()> {
+/// fires the request's `Cancel`, which ends the command it runs through `command::output`.
+pub fn serve(answer: impl Fn(&Request, &Cancel) -> Answer + Sync) -> io::Result<()> {
     serve_lines(io::stdin().lock(), io::stdout(), answer)
 }
 
@@ -312,7 +307,7 @@ pub fn serve(answer: impl Fn(&Request, &Cancelled) -> Answer + Sync) -> io::Resu
 fn serve_lines(
     input: impl BufRead,
     output: impl Write + Send,
-    answer: impl Fn(&Request, &Cancelled) -> Answer + Sync,
+    answer: impl Fn(&Request, &Cancel) -> Answer + Sync,
 ) -> io::Result<()> {
     let output = Mutex::new(output);
     let respond = |response: Response| -> io::Result<()> {
@@ -321,7 +316,7 @@ fn serve_lines(
         writeln!(output, "{line}")?;
         output.flush()
     };
-    let running = Mutex::new(HashMap::<u64, Cancelled>::new());
+    let running = Mutex::new(HashMap::<u64, Cancel>::new());
     let running = &running;
     std::thread::scope(|scope| {
         for line in input.lines() {
@@ -330,17 +325,19 @@ fn serve_lines(
             };
             let id = value.get("id").and_then(Value::as_u64).unwrap_or_default();
             if value.get("method") == Some(&Value::from("cancel")) {
-                if let Some(cancelled) = lock(running).get(&id) {
-                    cancelled.set();
+                if let Some(cancel) = lock(running).get(&id)
+                    && let Err(error) = cancel.cancel()
+                {
+                    eprintln!("cancel request {id}: {error}");
                 }
                 continue;
             }
-            let cancelled = Cancelled::default();
-            lock(running).insert(id, cancelled.clone());
+            let cancel = Cancel::default();
+            lock(running).insert(id, cancel.clone());
             let (answer, respond) = (&answer, &respond);
             scope.spawn(move || {
                 let answer = match serde_json::from_value::<Request>(value) {
-                    Ok(request) => answer(&request, &cancelled),
+                    Ok(request) => answer(&request, &cancel),
                     Err(error) => Answer::Error(format!("Unreadable request: {error}")),
                 };
                 lock(running).remove(&id);
@@ -355,68 +352,6 @@ fn serve_lines(
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
-}
-
-/// Whether the host has cancelled a request `serve` is answering.
-#[derive(Clone, Debug, Default)]
-pub struct Cancelled(Arc<AtomicBool>);
-
-impl Cancelled {
-    pub fn is_set(&self) -> bool {
-        self.0.load(Ordering::Relaxed)
-    }
-
-    fn set(&self) {
-        self.0.store(true, Ordering::Relaxed);
-    }
-
-    /// `command`'s output, as `Command::output` collects it, with stdin closed. A cancel kills
-    /// the command's process group, so what it started goes too, and fails with `Interrupted`.
-    pub fn output(&self, command: &mut Command) -> io::Result<Output> {
-        let mut child = command
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .process_group(0)
-            .spawn()?;
-        let (Some(mut stdout), Some(mut stderr)) = (child.stdout.take(), child.stderr.take())
-        else {
-            return Err(io::Error::other("no pipes"));
-        };
-        std::thread::scope(|scope| {
-            let stdout = scope.spawn(move || read_all(&mut stdout));
-            let stderr = scope.spawn(move || read_all(&mut stderr));
-            // Polled, so the group is killed before `child` is reaped and its id can be reused.
-            let status = loop {
-                if let Some(status) = child.try_wait()? {
-                    break status;
-                }
-                if self.is_set() {
-                    let group = Pid::from_raw(i32::try_from(child.id()).map_err(io::Error::other)?);
-                    killpg(group, Signal::SIGKILL)?;
-                    child.wait()?;
-                    return Err(io::Error::new(io::ErrorKind::Interrupted, "cancelled"));
-                }
-                std::thread::sleep(Duration::from_millis(20));
-            };
-            let joined = |reader: std::thread::ScopedJoinHandle<io::Result<Vec<u8>>>| {
-                reader
-                    .join()
-                    .unwrap_or_else(|_| Err(io::Error::other("reader panicked")))
-            };
-            Ok(Output {
-                status,
-                stdout: joined(stdout)?,
-                stderr: joined(stderr)?,
-            })
-        })
-    }
-}
-
-fn read_all(reader: &mut impl Read) -> io::Result<Vec<u8>> {
-    let mut bytes = Vec::new();
-    reader.read_to_end(&mut bytes)?;
-    Ok(bytes)
 }
 
 /// Drops CSI sequences such as colours, which is all the commands plugins and their host run
@@ -453,7 +388,10 @@ pub fn abbreviate_home(path: &Path) -> String {
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
     use nix::sys::signal::kill;
+    use nix::unistd::Pid;
 
     use super::*;
 
@@ -673,9 +611,10 @@ hint = "worktrees"
                 writeln!(writer, "{cancel}").unwrap();
                 drop(writer);
             });
-            serve_lines(io::BufReader::new(input), &mut output, |_, cancelled| {
+            serve_lines(io::BufReader::new(input), &mut output, |_, cancel| {
                 let script = format!("sleep 30 & echo $! > '{}'; wait", pid_file.display());
-                match cancelled.output(Command::new("sh").args(["-c", &script])) {
+                let mut sh = std::process::Command::new("sh");
+                match command::output(sh.args(["-c", &script]), &[], None, cancel) {
                     Ok(output) => Answer::Error(format!("finished: {output:?}")),
                     Err(error) => Answer::Error(error.to_string()),
                 }
