@@ -1,10 +1,17 @@
 //! Command palette plugins: the `plugin.toml` manifest and protocol v1, which the host and
 //! plugins written in Rust share, with helpers for both. See `docs/plugins.md`.
 
-use std::io::{self, BufRead, Write};
+use std::collections::HashMap;
+use std::io::{self, BufRead, Read, Write};
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, PoisonError};
+use std::process::{Command, Output, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
 
+use nix::sys::signal::{Signal, killpg};
+use nix::unistd::Pid;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -334,9 +341,9 @@ pub fn schema() -> String {
 }
 
 /// Answers each request on stdin with `answer` until stdin closes, which suits both modes. Each
-/// request runs on its own thread, so a slow one holds up none of the others, and `cancel` lines
-/// are skipped: the host drops an answer it no longer waits for.
-pub fn serve(answer: impl Fn(&Request) -> Answer + Sync) -> io::Result<()> {
+/// request runs on its own thread, so a slow one holds up none of the others. A `cancel` line
+/// sets the request's `Cancelled`, which ends the commands it runs through `Cancelled::output`.
+pub fn serve(answer: impl Fn(&Request, &Cancelled) -> Answer + Sync) -> io::Result<()> {
     serve_lines(io::stdin().lock(), io::stdout(), answer)
 }
 
@@ -344,7 +351,7 @@ pub fn serve(answer: impl Fn(&Request) -> Answer + Sync) -> io::Result<()> {
 fn serve_lines(
     input: impl BufRead,
     output: impl Write + Send,
-    answer: impl Fn(&Request) -> Answer + Sync,
+    answer: impl Fn(&Request, &Cancelled) -> Answer + Sync,
 ) -> io::Result<()> {
     let output = Mutex::new(output);
     let respond = |response: Response| -> io::Result<()> {
@@ -353,21 +360,29 @@ fn serve_lines(
         writeln!(output, "{line}")?;
         output.flush()
     };
+    let running = Mutex::new(HashMap::<u64, Cancelled>::new());
+    let running = &running;
     std::thread::scope(|scope| {
         for line in input.lines() {
             let Ok(value) = serde_json::from_str::<Value>(&line?) else {
                 continue;
             };
+            let id = value.get("id").and_then(Value::as_u64).unwrap_or_default();
             if value.get("method") == Some(&Value::from("cancel")) {
+                if let Some(cancelled) = lock(running).get(&id) {
+                    cancelled.set();
+                }
                 continue;
             }
-            let id = value.get("id").and_then(Value::as_u64).unwrap_or_default();
+            let cancelled = Cancelled::default();
+            lock(running).insert(id, cancelled.clone());
             let (answer, respond) = (&answer, &respond);
             scope.spawn(move || {
                 let answer = match serde_json::from_value::<Request>(value) {
-                    Ok(request) => answer(&request),
+                    Ok(request) => answer(&request, &cancelled),
                     Err(error) => Answer::Error(format!("Unreadable request: {error}")),
                 };
+                lock(running).remove(&id);
                 if let Err(error) = respond(Response::new(id, answer)) {
                     eprintln!("answer request {id}: {error}");
                 }
@@ -375,6 +390,72 @@ fn serve_lines(
         }
         Ok(())
     })
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Whether the host has cancelled a request `serve` is answering.
+#[derive(Clone, Debug, Default)]
+pub struct Cancelled(Arc<AtomicBool>);
+
+impl Cancelled {
+    pub fn is_set(&self) -> bool {
+        self.0.load(Ordering::Relaxed)
+    }
+
+    fn set(&self) {
+        self.0.store(true, Ordering::Relaxed);
+    }
+
+    /// `command`'s output, as `Command::output` collects it, with stdin closed. A cancel kills
+    /// the command's process group, so what it started goes too, and fails with `Interrupted`.
+    pub fn output(&self, command: &mut Command) -> io::Result<Output> {
+        let mut child = command
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .process_group(0)
+            .spawn()?;
+        let (Some(mut stdout), Some(mut stderr)) = (child.stdout.take(), child.stderr.take())
+        else {
+            return Err(io::Error::other("no pipes"));
+        };
+        std::thread::scope(|scope| {
+            let stdout = scope.spawn(move || read_all(&mut stdout));
+            let stderr = scope.spawn(move || read_all(&mut stderr));
+            // Polled, so the group is killed before `child` is reaped and its id can be reused.
+            let status = loop {
+                if let Some(status) = child.try_wait()? {
+                    break status;
+                }
+                if self.is_set() {
+                    let group = Pid::from_raw(i32::try_from(child.id()).map_err(io::Error::other)?);
+                    killpg(group, Signal::SIGKILL)?;
+                    child.wait()?;
+                    return Err(io::Error::new(io::ErrorKind::Interrupted, "cancelled"));
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            };
+            let joined = |reader: std::thread::ScopedJoinHandle<io::Result<Vec<u8>>>| {
+                reader
+                    .join()
+                    .unwrap_or_else(|_| Err(io::Error::other("reader panicked")))
+            };
+            Ok(Output {
+                status,
+                stdout: joined(stdout)?,
+                stderr: joined(stderr)?,
+            })
+        })
+    }
+}
+
+fn read_all(reader: &mut impl Read) -> io::Result<Vec<u8>> {
+    let mut bytes = Vec::new();
+    reader.read_to_end(&mut bytes)?;
+    Ok(bytes)
 }
 
 /// Drops CSI sequences such as colours, which is all the commands plugins and their host run
@@ -411,6 +492,8 @@ pub fn abbreviate_home(path: &Path) -> String {
 
 #[cfg(test)]
 mod tests {
+    use nix::sys::signal::kill;
+
     use super::*;
 
     #[test]
@@ -559,7 +642,7 @@ hint = "worktrees"
     }
 
     #[test]
-    fn serve_answers_every_request_by_id_and_skips_cancels() {
+    fn serve_answers_every_request_by_id_but_not_cancels() {
         let request = |id: u64, contribution: &str| {
             serde_json::to_string(&Request {
                 v: PROTOCOL_VERSION,
@@ -584,7 +667,7 @@ hint = "worktrees"
         ]
         .join("\n");
         let mut output = Vec::new();
-        serve_lines(input.as_bytes(), &mut output, |request| {
+        serve_lines(input.as_bytes(), &mut output, |request, _| {
             if request.contribution == "slow" {
                 std::thread::sleep(std::time::Duration::from_millis(200));
             }
@@ -605,6 +688,63 @@ hint = "worktrees"
             matches!(&unreadable.answer, Answer::Error(text) if text.starts_with("Unreadable request")),
             "{unreadable:?}"
         );
+    }
+
+    #[test]
+    fn a_cancel_ends_the_commands_its_request_runs() {
+        let dir = tempfile::tempdir().unwrap();
+        let pid_file = dir.path().join("pid");
+        let request = serde_json::to_string(&Request {
+            v: PROTOCOL_VERSION,
+            id: 1,
+            method: Method::Invoke,
+            contribution: "slow".to_owned(),
+            arg: None,
+            subject: None,
+            data: None,
+            query: None,
+            context: Context::default(),
+        })
+        .unwrap();
+        let cancel = serde_json::to_string(&CancelRequest::new(1)).unwrap();
+        // The request reads the cancel line only once its command has started.
+        let (input, mut writer) = std::io::pipe().unwrap();
+        writeln!(writer, "{request}").unwrap();
+        let started = std::time::Instant::now();
+        let mut output = Vec::new();
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                while !pid_file.exists() {
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                writeln!(writer, "{cancel}").unwrap();
+                drop(writer);
+            });
+            serve_lines(io::BufReader::new(input), &mut output, |_, cancelled| {
+                let script = format!("sleep 30 & echo $! > '{}'; wait", pid_file.display());
+                match cancelled.output(Command::new("sh").args(["-c", &script])) {
+                    Ok(output) => Answer::Error(format!("finished: {output:?}")),
+                    Err(error) => Answer::Error(error.to_string()),
+                }
+            })
+            .unwrap();
+        });
+        assert!(started.elapsed() < Duration::from_secs(10));
+        let response: Response = serde_json::from_slice(&output).unwrap();
+        assert_eq!(response.answer, Answer::Error("cancelled".to_owned()));
+        let sleep: i32 = std::fs::read_to_string(&pid_file)
+            .unwrap()
+            .trim()
+            .parse()
+            .unwrap();
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while kill(Pid::from_raw(sleep), None).is_ok() {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "sleep outlived its cancel"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
     }
 
     #[test]
