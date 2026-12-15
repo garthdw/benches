@@ -43,6 +43,9 @@ toml.workspace = true
 [features]
 # Rune's headless flags (`--snap`, `--scene`) in a release build.
 tooling = ["rune/tooling"]
+# Rune's `--keys` and `--pointer` overlays, for `scripts/film`'s videos. Left out of other builds,
+# as Rune draws them with a second runtime that costs every build its code.
+keys-overlay = ["rune/keys-overlay"]
 # The fontique, harfrust and swash font backend on macOS, for comparing it against CoreText.
 swash = ["benches-font/swash"]
 
