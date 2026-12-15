@@ -474,10 +474,7 @@ fn response_line(line: &str) -> Option<(u64, serde_json::Result<Response>)> {
     let line = strip_escapes(line);
     let value = serde_json::from_str::<Value>(&line[line.find('{')?..]).ok()?;
     let id = value.get("id").and_then(Value::as_u64)?;
-    Some((
-        id,
-        serde_json::from_value::<Response>(value),
-    ))
+    Some((id, serde_json::from_value::<Response>(value)))
 }
 
 /// Why the plugin ended without answering: its last line on stderr, else how it exited.
@@ -644,6 +641,7 @@ label = "Open a worktree"
             arg: Some("feature x".to_owned()),
             subject: None,
             data: None,
+            query: None,
             context: Context::default(),
         }
     }

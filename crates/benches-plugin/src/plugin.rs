@@ -69,6 +69,10 @@ pub struct PrefixContribution {
     pub label: String,
     /// The label when `{arg}` isn't empty. Defaults to `label`.
     pub label_with_arg: Option<String>,
+    /// Asks the plugin for rows matching `{arg}` once typing pauses, which replace this row
+    /// once they come. The row stays meanwhile, and Enter on it invokes the plugin as usual.
+    #[serde(default)]
+    pub dynamic: bool,
     pub when: Option<When>,
     pub busy: Option<String>,
     pub loading: Option<String>,
@@ -143,6 +147,9 @@ pub struct Request {
     /// A page row's `data`, echoed back when the row invokes the plugin.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub data: Option<Value>,
+    /// What is typed, for a `query`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub query: Option<String>,
     pub context: Context,
 }
 
@@ -150,6 +157,8 @@ pub struct Request {
 #[serde(rename_all = "snake_case")]
 pub enum Method {
     Invoke,
+    /// Asks for the rows matching `query`, for a dynamic prefix or a page the plugin filters.
+    Query,
     Cancel,
 }
 
@@ -203,6 +212,36 @@ pub struct Response {
     pub id: u64,
     #[serde(flatten)]
     pub answer: Answer,
+    /// Who narrows a page of `rows` as the user types.
+    #[serde(default, skip_serializing_if = "Filter::is_host")]
+    pub filter: Filter,
+}
+
+impl Response {
+    pub fn new(id: u64, answer: Answer) -> Self {
+        Self {
+            id,
+            answer,
+            filter: Filter::Host,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum Filter {
+    /// The host ranks the rows it has against what is typed.
+    #[default]
+    Host,
+    /// The host sends a `query` with what is typed, once typing pauses, and shows the rows the
+    /// plugin answers with in its order. For lists too large to send whole.
+    Plugin,
+}
+
+impl Filter {
+    fn is_host(&self) -> bool {
+        *self == Filter::Host
+    }
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
@@ -329,7 +368,7 @@ fn serve_lines(
                     Ok(request) => answer(&request),
                     Err(error) => Answer::Error(format!("Unreadable request: {error}")),
                 };
-                if let Err(error) = respond(Response { id, answer }) {
+                if let Err(error) = respond(Response::new(id, answer)) {
                     eprintln!("answer request {id}: {error}");
                 }
             });
@@ -460,6 +499,7 @@ hint = "worktrees"
             arg: Some("feature-x".to_owned()),
             subject: None,
             data: None,
+            query: None,
             context: Context::default(),
         };
         let line = serde_json::to_string(&request).unwrap();
@@ -481,15 +521,15 @@ hint = "worktrees"
             parse(
                 r#"{"id":7,"effects":[{"open_project":{"path":"/dev/site.feature-x"}},"close"]}"#
             ),
-            Response {
-                id: 7,
-                answer: Answer::Effects(vec![
+            Response::new(
+                7,
+                Answer::Effects(vec![
                     Effect::OpenProject {
                         path: PathBuf::from("/dev/site.feature-x")
                     },
                     Effect::Close
                 ]),
-            }
+            )
         );
         assert_eq!(
             parse(r#"{"id":7,"error":"✗ Branch feature-x already exists"}"#).answer,
@@ -501,9 +541,14 @@ hint = "worktrees"
                 {"label":"feature","keywords":["/dev/site.feature"],"enter":{"invoke":"open"}}
             ]}"#,
         );
+        assert_eq!(rows.filter, Filter::Host);
         let Answer::Rows(rows) = rows.answer else {
             panic!("not rows");
         };
+        assert_eq!(
+            parse(r#"{"id":9,"rows":[],"filter":"plugin"}"#).filter,
+            Filter::Plugin
+        );
         assert_eq!(rows[0].data, Some(serde_json::json!({"path": "/dev/site"})));
         assert_eq!(
             rows[1].enter,
@@ -524,6 +569,7 @@ hint = "worktrees"
                 arg: None,
                 subject: None,
                 data: None,
+                query: None,
                 context: Context::default(),
             })
             .unwrap()
@@ -552,7 +598,7 @@ hint = "worktrees"
             .collect();
         assert_eq!(responses.len(), 3, "{responses:?}");
         assert!(
-            matches!(&responses[2], Response { id: 1, answer: Answer::Error(text) } if text == "slow")
+            matches!(&responses[2], Response { id: 1, answer: Answer::Error(text), .. } if text == "slow")
         );
         let unreadable = responses.iter().find(|response| response.id == 3).unwrap();
         assert!(

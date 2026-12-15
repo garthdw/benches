@@ -93,6 +93,11 @@
             "null"
           ]
         },
+        "dynamic": {
+          "default": false,
+          "description": "Asks the plugin for rows matching `{arg}` once typing pauses, which replace this row\nonce they come. The row stays meanwhile, and Enter on it invokes the plugin as usual.",
+          "type": "boolean"
+        },
         "id": {
           "type": "string"
         },

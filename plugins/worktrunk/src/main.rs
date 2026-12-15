@@ -215,6 +215,7 @@ mod tests {
             arg: arg.map(str::to_owned),
             subject,
             data: None,
+            query: None,
             context: Context {
                 project: Some(ProjectInfo {
                     root: PathBuf::from("/"),

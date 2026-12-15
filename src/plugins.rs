@@ -11,8 +11,8 @@ use benches_core::plugins::{self, Plugin};
 use benches_core::process::Cancel;
 use benches_platform::Link;
 use benches_plugin::{
-    Answer, Context, Effect, Enter, Method, PROTOCOL_VERSION, ProjectInfo, Request, Response, Row,
-    Subject, SubjectKind, When,
+    Answer, Context, Effect, Enter, Filter, Method, PROTOCOL_VERSION, ProjectInfo, Request,
+    Response, Row, Subject, SubjectKind, When,
 };
 use rune::Tx;
 use serde_json::Value;
@@ -112,8 +112,32 @@ pub(crate) fn prefix_actions(
     workspace: &Workspace,
     torn_off: bool,
 ) -> Vec<Action> {
+    let calls = prefix_calls(query, plugins, workspace, torn_off).into_iter();
+    calls.map(|(_, call)| Action::Plugin(call)).collect()
+}
+
+/// The first dynamic prefix `query` starts with, whose plugin is asked for rows to replace it.
+pub(crate) fn dynamic_prefix(
+    query: &str,
+    plugins: &[Plugin],
+    workspace: &Workspace,
+    torn_off: bool,
+) -> Option<PluginCall> {
+    let calls = prefix_calls(query, plugins, workspace, torn_off).into_iter();
+    calls
+        .filter_map(|(dynamic, call)| dynamic.then_some(call))
+        .next()
+}
+
+/// The calls of the prefixes `query` starts with, each with whether it is dynamic.
+fn prefix_calls(
+    query: &str,
+    plugins: &[Plugin],
+    workspace: &Workspace,
+    torn_off: bool,
+) -> Vec<(bool, PluginCall)> {
     let project = workspace.project().map_or("", |project| &project.name);
-    let mut actions = Vec::new();
+    let mut calls = Vec::new();
     for plugin in plugins {
         for (prefix, arg) in plugin.prefixes(query) {
             if !holds(prefix.when, workspace, torn_off) {
@@ -126,7 +150,7 @@ pub(crate) fn prefix_actions(
             let label = template
                 .replace("{arg}", arg)
                 .replace("{project.name}", project);
-            actions.push(Action::Plugin(PluginCall {
+            let call = PluginCall {
                 arg: Some(arg.to_owned()),
                 ..PluginCall::new(
                     plugin,
@@ -136,10 +160,11 @@ pub(crate) fn prefix_actions(
                     &prefix.loading,
                     prefix.timeout.as_deref(),
                 )
-            }));
+            };
+            calls.push((prefix.dynamic, call));
         }
     }
-    actions
+    calls
 }
 
 /// The plugin commands offered here, ranked with the built-in ones.
@@ -207,9 +232,9 @@ pub(crate) fn row_action(plugins: &[Plugin], subject: &Subject) -> Option<RowAct
 /// loads, until it answers.
 pub(crate) fn invoke(state: &mut State, call: &PluginCall, tx: &mut Tx) {
     let cancel = Cancel::default();
-    let answer = spawn_call(state, call, Method::Invoke, &cancel, {
+    let answer = spawn_call(state, call, None, &cancel, {
         let call = call.clone();
-        move |response| outcome(response?.answer, &call)
+        move |response| outcome(response?, &call)
     });
     let answer = match answer {
         Ok(answer) => answer,
@@ -235,12 +260,43 @@ pub(crate) fn invoke(state: &mut State, call: &PluginCall, tx: &mut Tx) {
     }
 }
 
-/// Sends `call` to its plugin off the UI thread, then wakes the window to take what `then` makes
-/// of the answer. Fails if the plugin is no longer loaded.
+/// Asks the plugin `call` names, off the UI thread, for the rows matching `query`. Its failures
+/// are logged, as the typing they follow goes on regardless.
+pub(crate) fn query_rows(
+    state: &State,
+    call: &PluginCall,
+    query: String,
+    cancel: &Cancel,
+) -> mpsc::Receiver<Option<Vec<PageRow>>> {
+    let rows = spawn_call(state, call, Some(query), cancel, {
+        let call = call.clone();
+        move |response| {
+            let rows = match response.map(|response| response.answer) {
+                Ok(Answer::Rows(rows)) => Ok(rows),
+                Ok(Answer::Error(message)) => Err(anyhow!(message)),
+                Ok(Answer::Effects(_)) => {
+                    Err(anyhow!("{} answered a query with effects", call.plugin))
+                }
+                Err(error) => Err(error),
+            };
+            let rows = rows.log_err("plugin query")?;
+            Some(rows.into_iter().map(|row| page_row(row, &call)).collect())
+        }
+    });
+    rows.log_err("plugin query").unwrap_or_else(|| {
+        let (sender, receiver) = mpsc::channel();
+        sender.send(None).ok();
+        receiver
+    })
+}
+
+/// Sends `call` to its plugin off the UI thread, as an invoke or, with `query`, a query, then
+/// wakes the window to take what `then` makes of the answer. Fails if the plugin is no longer
+/// loaded.
 fn spawn_call<T: Send + 'static>(
     state: &State,
     call: &PluginCall,
-    method: Method,
+    query: Option<String>,
     cancel: &Cancel,
     then: impl FnOnce(Result<Response>) -> T + Send + 'static,
 ) -> Result<mpsc::Receiver<T>> {
@@ -252,11 +308,16 @@ fn spawn_call<T: Send + 'static>(
     let request = Request {
         v: PROTOCOL_VERSION,
         id: plugins::next_request_id(),
-        method,
+        method: if query.is_some() {
+            Method::Query
+        } else {
+            Method::Invoke
+        },
         contribution: call.contribution.clone(),
         arg: call.arg.clone(),
         subject: call.subject.clone(),
         data: call.data.clone(),
+        query,
         context: context(state),
     };
     let (shell, timeout, cancel) = (state.config.shell.clone(), call.timeout, cancel.clone());
@@ -285,12 +346,13 @@ fn context(state: &State) -> Context {
     }
 }
 
-fn outcome(answer: Answer, call: &PluginCall) -> Result<Outcome> {
-    match answer {
+fn outcome(response: Response, call: &PluginCall) -> Result<Outcome> {
+    match response.answer {
         Answer::Effects(effects) => Ok(Outcome::Run(Action::Effects(call.label.clone(), effects))),
-        Answer::Rows(rows) => Ok(Outcome::Rows(
-            rows.into_iter().map(|row| page_row(row, call)).collect(),
-        )),
+        Answer::Rows(rows) => Ok(Outcome::Rows {
+            rows: rows.into_iter().map(|row| page_row(row, call)).collect(),
+            requery: (response.filter == Filter::Plugin).then(|| call.clone()),
+        }),
         Answer::Error(message) => Err(anyhow!(message)),
     }
 }
@@ -431,6 +493,18 @@ label = "Stub things of {project.name}"
 label_with_arg = "Stub things of {project.name} matching “{arg}”"
 when = "project"
 
+[[prefix]]
+id = "search"
+prefix = "search "
+arg = '^\S+$'
+label = "Search for {arg}"
+dynamic = true
+
+[[prefix]]
+id = "everything"
+prefix = "everything"
+label = "Everything"
+
 [[row_action]]
 id = "list"
 subject = "folder"
@@ -442,6 +516,12 @@ hint = "stub things"
 printf '%s\n' "$line" > request.json
 id=$(printf '%s' "$line" | sed 's/.*"id":\([0-9]*\).*/\1/')
 case "$line" in
+*'"method":"query"'*)
+    query=$(printf '%s' "$line" | sed 's/.*"query":"\([^"]*\)".*/\1/')
+    echo "$query" >> queries
+    printf '{"id":%s,"rows":[{"label":"%s first","enter":["close"]},{"label":"zz second","enter":["close"]}]}\n' "$id" "$query" ;;
+*'"contribution":"everything"'*)
+    printf '{"id":%s,"rows":[{"label":"alpha","enter":["close"]},{"label":"beta","enter":["close"]}],"filter":"plugin"}\n' "$id" ;;
 *'"contribution":"list"'*)
     printf '{"id":%s,"rows":[{"label":"main","detail":"~/dev/main","enter":[{"open_project":{"path":"/dev/main"}}]},{"label":"feature","data":{"n":1},"enter":{"invoke":"open"},"alt":{"hint":"move here","enter":[{"move_project":{"path":"/dev/feature"}}]}}]}\n' "$id" ;;
 *'"contribution":"open"'*)
@@ -612,6 +692,66 @@ esac"#;
         );
         let pids = std::fs::read_to_string(dir.path().join("stub/pids")).unwrap();
         assert_eq!(pids.lines().count(), 1, "{pids}");
+    }
+
+    fn shown_labels(runtime: &Runtime<State>) -> Vec<String> {
+        let actions = runtime.state.palette_rows(false).actions;
+        actions.iter().map(label).collect()
+    }
+
+    fn queries(dir: &tempfile::TempDir) -> Vec<String> {
+        let queries = std::fs::read_to_string(dir.path().join("stub/queries")).unwrap_or_default();
+        queries.lines().map(str::to_owned).collect()
+    }
+
+    #[test]
+    fn a_dynamic_prefix_asks_once_typing_pauses_and_its_rows_replace_it() {
+        let (dir, mut runtime) = plugin_runtime();
+        press(&mut runtime, Key::Text("search fo".into()), Mods::default());
+        assert_eq!(shown_labels(&runtime)[0], "Search for fo");
+        press(&mut runtime, Key::Text("o".into()), Mods::default());
+        frame_until(&mut runtime, "the plugin's rows", |runtime| {
+            shown_labels(runtime)[0] == "foo first"
+        });
+        assert_eq!(shown_labels(&runtime)[1], "zz second");
+        assert_eq!(queries(&dir), ["foo"], "one query once typing paused");
+        let request = last_request(&dir);
+        assert_eq!(
+            (request.method, request.contribution.as_str()),
+            (Method::Query, "search")
+        );
+        press(&mut runtime, Key::Text("d".into()), Mods::default());
+        assert_eq!(
+            shown_labels(&runtime)[0],
+            "Search for food",
+            "rows for another query don't stay"
+        );
+        press(&mut runtime, Key::Enter, Mods::default());
+        wait_for_answer(&mut runtime);
+    }
+
+    #[test]
+    fn a_page_the_plugin_filters_asks_it_with_what_is_typed_and_keeps_its_order() {
+        let (dir, mut runtime) = plugin_runtime();
+        type_and_enter(&mut runtime, "everything");
+        wait_for_answer(&mut runtime);
+        let shown = |runtime: &Runtime<State>| -> Vec<String> {
+            let page = runtime.state.palette.page.as_ref().unwrap();
+            page.rows.iter().map(|row| row.label.clone()).collect()
+        };
+        assert_eq!(shown(&runtime), ["alpha", "beta"]);
+        assert!(queries(&dir).is_empty());
+        press(&mut runtime, Key::Text("al".into()), Mods::default());
+        frame_until(&mut runtime, "the plugin's rows", |runtime| {
+            shown(runtime) == ["al first", "zz second"]
+        });
+        assert_eq!(queries(&dir), ["al"]);
+        assert_eq!(
+            runtime.state.visible_rows().len(),
+            2,
+            "unfiltered by the host"
+        );
+        assert_eq!(last_request(&dir).contribution, "everything");
     }
 
     #[test]

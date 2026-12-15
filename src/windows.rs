@@ -667,6 +667,7 @@ mod tests {
             arg: None,
             subject: None,
             data: None,
+            query: None,
             context: benches_plugin::Context::default(),
         };
         let started = plugins::invoke(

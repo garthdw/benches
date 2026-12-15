@@ -28,6 +28,8 @@ const PALETTE_TOP: f32 = 96.0;
 /// Waits for typing to pause, as a lookup starts a login shell.
 const LOOKUP_DEBOUNCE: Duration = Duration::from_millis(250);
 const JUMP_LOOKUP: WakeKey = WakeKey::new(1);
+const PREFIX_LOOKUP: WakeKey = WakeKey::new(2);
+const PAGE_LOOKUP: WakeKey = WakeKey::new(3);
 const LOOKUP_TIMEOUT: Duration = Duration::from_secs(5);
 /// What a page that loads no rows says.
 const NOTHING_FOUND: &str = "Nothing found";
@@ -45,6 +47,8 @@ pub(crate) struct Palette {
     /// The query `selected` was chosen for.
     selected_query: String,
     pub(crate) jump: Lookup<String, PathBuf>,
+    /// The rows a dynamic prefix's plugin answered with, for its call.
+    pub(crate) prefix: Lookup<Option<PluginCall>, Vec<PageRow>>,
     pub(crate) page: Option<Page>,
     pub(crate) busy: Option<Busy>,
     /// Why the last action failed, shown in the command centre until the next edit.
@@ -146,8 +150,12 @@ impl<K: Default + PartialEq + Clone, T> Lookup<K, T> {
 pub(crate) enum Outcome {
     /// Closes the command centre and runs this.
     Run(Action),
-    /// Shows these as a page.
-    Rows(Vec<PageRow>),
+    /// Shows these as a page, which, with `requery`, asks that call's plugin for the rows
+    /// matching what is typed instead of filtering them itself.
+    Rows {
+        rows: Vec<PageRow>,
+        requery: Option<PluginCall>,
+    },
 }
 
 pub(crate) type Answer = mpsc::Receiver<anyhow::Result<Outcome>>;
@@ -180,6 +188,10 @@ pub(crate) struct Page {
     pub(crate) loading: String,
     pub(crate) pending: Option<Answer>,
     pub(crate) rows: Vec<PageRow>,
+    /// The call whose plugin filters the rows, asked again with what is typed.
+    pub(crate) requery: Option<PluginCall>,
+    /// The rows the plugin answers for the text typed.
+    pub(crate) lookup: Lookup<Option<String>, Vec<PageRow>>,
     pub(crate) _cancel: CancelOnDrop,
 }
 
@@ -245,8 +257,29 @@ impl Page {
             loading: String::new(),
             pending: None,
             rows,
+            requery: None,
+            lookup: Lookup::default(),
             _cancel: CancelOnDrop::default(),
         }
+    }
+
+    /// The rows to show for `query`: those it matches, best first, unless the plugin filters
+    /// them, which keeps its order.
+    fn visible(&self, query: &str) -> Vec<VisibleRow<'_>> {
+        if self.requery.is_none() {
+            return rank_page(&self.rows, query);
+        }
+        let visible = self.rows.iter().map(|row| {
+            let shown = row.shown();
+            let positions =
+                fuzzy_match(&shown, query).map_or_else(Vec::new, |found| found.positions);
+            VisibleRow {
+                row,
+                shown,
+                positions,
+            }
+        });
+        visible.collect()
     }
 }
 
@@ -258,10 +291,27 @@ pub(crate) struct RowAction {
 }
 
 impl State {
-    fn visible_rows(&self) -> Vec<VisibleRow<'_>> {
-        self.palette.page.as_ref().map_or_else(Vec::new, |page| {
-            rank_page(&page.rows, self.palette.edit.text.trim())
-        })
+    pub(crate) fn visible_rows(&self) -> Vec<VisibleRow<'_>> {
+        self.palette
+            .page
+            .as_ref()
+            .map_or_else(Vec::new, |page| page.visible(self.palette.edit.text.trim()))
+    }
+
+    /// The rows a dynamic prefix's plugin answered with, in place of that prefix's row among
+    /// `actions`.
+    fn with_prefix_rows(&self, mut actions: Vec<Action>) -> Vec<Action> {
+        let lookup = &self.palette.prefix;
+        if let (Some(call), Some(rows)) = (&lookup.query, &lookup.found)
+            && !rows.is_empty()
+            && let Some(index) = actions
+                .iter()
+                .position(|action| matches!(action, Action::Plugin(row) if row == call))
+        {
+            let rows = rows.iter().map(|row| row.action.clone());
+            actions.splice(index..=index, rows);
+        }
+        actions
     }
 
     fn jump_target(&self) -> Option<&Path> {
@@ -277,14 +327,14 @@ impl State {
         let Rows { actions, ghost } = match Query::of(&self.palette.edit.text) {
             Query::Shell(typed) => self.shell_rows(typed),
             Query::Search(query) => Rows {
-                actions: palette_actions(
+                actions: self.with_prefix_rows(palette_actions(
                     query,
                     self.jump_target(),
                     &self.workspace,
                     &self.config,
                     self.is_torn_off(),
                     &self.fleet.plugins(),
-                ),
+                )),
                 ghost: None,
             },
         };
@@ -685,7 +735,7 @@ pub(crate) fn poll_busy(state: &mut State, tx: &mut Tx) -> bool {
         return false;
     };
     let busy = state.palette.busy.take();
-    if let (Some(busy), Ok(Outcome::Rows(_))) = (busy, &result) {
+    if let (Some(busy), Ok(Outcome::Rows { .. })) = (busy, &result) {
         let page = Page::loaded(Vec::new());
         open_page(state, page, &busy.filter, tx);
     }
@@ -697,7 +747,7 @@ pub(crate) fn poll_busy(state: &mut State, tx: &mut Tx) -> bool {
 fn take_outcome(state: &mut State, result: anyhow::Result<Outcome>, tx: &mut Tx) {
     match result {
         Ok(Outcome::Run(action)) => close_and_run(state, &action, tx),
-        Ok(Outcome::Rows(rows)) => fill_page(state, rows),
+        Ok(Outcome::Rows { rows, requery }) => fill_page(state, rows, requery),
         Err(error) => show_error(state, &error),
     }
 }
@@ -768,16 +818,72 @@ pub(crate) fn poll_page(state: &mut State, tx: &mut Tx) -> bool {
     true
 }
 
-/// Gives the page its rows, or says it found none.
-fn fill_page(state: &mut State, rows: Vec<PageRow>) {
+/// Gives the page its rows, or says it found none, and with `requery`, has that call's plugin
+/// filter them from now on.
+fn fill_page(state: &mut State, rows: Vec<PageRow>, requery: Option<PluginCall>) {
     let Some(page) = &mut state.palette.page else {
         return;
     };
     if rows.is_empty() {
         state.palette.error = Some(NOTHING_FOUND.to_owned());
-    } else {
-        page.rows = rows;
     }
+    page.rows = rows;
+    if requery.is_some() {
+        // These rows already answer what is typed.
+        page.lookup.query = Some(state.palette.edit.text.trim().to_owned());
+    }
+    page.requery = requery;
+}
+
+/// Asks the plugin filtering a page for the rows matching what is typed, once typing pauses.
+pub(crate) fn poll_page_query(state: &mut State, now: f64, tx: &mut Tx) -> bool {
+    let Some(page) = &mut state.palette.page else {
+        return false;
+    };
+    let Some(call) = page.requery.clone() else {
+        return false;
+    };
+    let mut lookup = std::mem::take(&mut page.lookup);
+    let query = Some(state.palette.edit.text.trim().to_owned());
+    let changed = lookup.poll(query, now, PAGE_LOOKUP, tx, |query, cancel| {
+        plugins::query_rows(state, &call, query.unwrap_or_default(), &cancel)
+    });
+    let found = lookup.found.take();
+    let Some(page) = &mut state.palette.page else {
+        return changed;
+    };
+    page.lookup = lookup;
+    if let Some(rows) = found {
+        if rows.is_empty() {
+            state.palette.error = Some(NOTHING_FOUND.to_owned());
+        }
+        page.rows = rows;
+        state.palette.selected = 0;
+    }
+    changed
+}
+
+/// Asks the plugin of a dynamic prefix the command centre's query starts with for rows, once
+/// typing pauses.
+pub(crate) fn poll_prefix(state: &mut State, now: f64, tx: &mut Tx) -> bool {
+    let call = match Query::of(&state.palette.edit.text) {
+        Query::Search(query) if state.palette.open && state.palette.page.is_none() => {
+            let plugins = state.fleet.plugins();
+            plugins::dynamic_prefix(query, &plugins, &state.workspace, state.is_torn_off())
+        }
+        _ => None,
+    };
+    let mut lookup = std::mem::take(&mut state.palette.prefix);
+    let changed = lookup.poll(call, now, PREFIX_LOOKUP, tx, |call, cancel| {
+        // `poll` looks nothing up for `None`.
+        let Some(call) = call else {
+            return mpsc::channel().1;
+        };
+        let arg = call.arg.clone().unwrap_or_default();
+        plugins::query_rows(state, &call, arg, &cancel)
+    });
+    state.palette.prefix = lookup;
+    changed
 }
 
 /// Whether the key was one of the list's; typing edits the palette's input, which filters it.
@@ -866,9 +972,9 @@ pub(crate) fn poll_selection(state: &mut State) -> bool {
         .page
         .as_ref()
         .and_then(|page| {
-            let before = rank_page(&page.rows, before.trim());
+            let before = page.visible(before.trim());
             let selected = before.get(palette.selected.min(before.len().saturating_sub(1)))?;
-            rank_page(&page.rows, palette.edit.text.trim())
+            page.visible(palette.edit.text.trim())
                 .iter()
                 .position(|visible| std::ptr::eq(visible.row, selected.row))
         })
@@ -1780,7 +1886,11 @@ mod tests {
             ..Page::loaded(Vec::new())
         });
         assert!(!poll_page(&mut runtime.state, &mut Tx::default()));
-        sender.send(Ok(Outcome::Rows(Vec::new()))).unwrap();
+        let rows = Outcome::Rows {
+            rows: Vec::new(),
+            requery: None,
+        };
+        sender.send(Ok(rows)).unwrap();
         assert!(poll_page(&mut runtime.state, &mut Tx::default()));
         assert!(runtime.state.palette.open);
         assert_eq!(runtime.state.palette.error.as_deref(), Some(NOTHING_FOUND));
