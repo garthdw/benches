@@ -1428,6 +1428,20 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_triple_click_keeps_a_lines_indentation() {
+        let mut terminal = new_terminal(20, 3).unwrap();
+        terminal.vt_write(b"    indented  ");
+        let mut input = input_for_test();
+        for _ in 0..3 {
+            click(&terminal, &mut input, pointer_at(PointerPhase::Press, 1, 0));
+        }
+        assert_eq!(
+            selection_text(&terminal).unwrap().as_deref(),
+            Some("    indented")
+        );
+    }
+
     fn right_press(column: u16, row: u16) -> PointerInput {
         PointerInput {
             button: Some(mouse::Button::Right),
