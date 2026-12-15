@@ -1927,6 +1927,19 @@ mod tests {
     }
 
     #[test]
+    fn a_sideways_wheel_reaches_a_tracking_program() {
+        let mut runtime = mouse_reporting_runtime();
+        let (x, y) = cell_point(&runtime, 2, 0);
+        let column = f32::from(TEST_SURFACE.metrics.cell_width);
+        runtime.wheel_event(WheelEvent::new(-column, 0.0).at(x, y));
+        // Button 7 (wheel right, 67).
+        assert_eq!(
+            reports_through(&mut runtime, "67;3;1m"),
+            ["67;3;1M", "67;3;1m"]
+        );
+    }
+
+    #[test]
     fn the_click_that_focuses_the_window_stays_out_of_the_program() {
         let mut runtime = mouse_reporting_runtime();
         let (x, y) = cell_point(&runtime, 0, 0);
