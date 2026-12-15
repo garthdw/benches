@@ -55,6 +55,7 @@ pub fn pointer_at(phase: PointerPhase, column: u16, row: u16) -> PointerInput {
 
 pub fn wheel_by(dy: f32) -> WheelInput {
     WheelInput {
+        dx: 0.0,
         dy,
         x: 5.0,
         y: 10.0,

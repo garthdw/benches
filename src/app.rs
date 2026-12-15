@@ -1176,7 +1176,11 @@ pub(crate) fn window_app(
         .recover_panics(!cfg!(debug_assertions))
         .on_ime(on_ime)
         .on_modifiers(|state, mods, tx| {
-            if !modifiers_changed(state, mods) {
+            if modifiers_changed(state, mods) {
+                // A window reports modifiers without input causing the change, which Rune would
+                // apply at once, skipping the digits' enter delay.
+                tx.animated();
+            } else {
                 tx.live_only();
             }
         })
@@ -1234,7 +1238,8 @@ mod tests {
     use benches_core::terminal_input::{Hover, LinkPreview};
     use benches_core::test_support::TEST_SURFACE;
     use rune::{
-        Cursor, KeyFallback, KeyModifierState, PhysicalInput, PointerButton, Runtime, WheelEvent,
+        Cursor, Env, KeyFallback, KeyModifierState, PhysicalInput, PointerButton, Runtime,
+        WheelEvent,
     };
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::time::Duration;
@@ -1927,6 +1932,19 @@ mod tests {
     }
 
     #[test]
+    fn a_sideways_wheel_reaches_a_tracking_program() {
+        let mut runtime = mouse_reporting_runtime();
+        let (x, y) = cell_point(&runtime, 2, 0);
+        let column = f32::from(TEST_SURFACE.metrics.cell_width);
+        runtime.wheel_event(WheelEvent::new(-column, 0.0).at(x, y));
+        // Button 7 (wheel right, 67).
+        assert_eq!(
+            reports_through(&mut runtime, "67;3;1m"),
+            ["67;3;1M", "67;3;1m"]
+        );
+    }
+
+    #[test]
     fn the_click_that_focuses_the_window_stays_out_of_the_program() {
         let mut runtime = mouse_reporting_runtime();
         let (x, y) = cell_point(&runtime, 0, 0);
@@ -2008,9 +2026,23 @@ mod tests {
 
     #[test]
     fn holding_a_digit_chords_modifiers_numbers_its_list() {
-        let mut runtime = workspace_runtime();
+        // Built from the app, so held modifiers go through its `on_modifiers` hook and its rules
+        // for what animates.
+        let env = Env {
+            system_dark: true,
+            scale: 2.0,
+        };
+        let mut runtime = window_app(&Fleet::default(), MAIN_WINDOW, false, |state| {
+            show_workspace_scene(state);
+            state.started = true;
+        })
+        .headless_runtime((960.0, 640.0), env);
+        runtime.window_focus(true);
+        runtime.frame(0.0);
         let mut shown_after = |mods, seconds: f64| {
-            runtime.update_if(|state, _| modifiers_changed(state, mods));
+            // As a window reports them: no input causes the change, so nothing animates unasked.
+            let modifiers = PhysicalInput::Modifiers(mods);
+            runtime.physical_key_input_with_modifier(modifiers, None, None, None);
             for _ in 0..(seconds * 60.0) as usize {
                 runtime.frame(1.0 / 60.0);
             }

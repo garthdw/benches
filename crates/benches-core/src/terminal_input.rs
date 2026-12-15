@@ -75,6 +75,8 @@ pub enum Hover {
 
 #[derive(Clone, Copy, Debug)]
 pub struct WheelInput {
+    /// Points, positive moving content right: a scroll to the left.
+    pub dx: f32,
     pub dy: f32,
     pub x: f32,
     pub y: f32,
@@ -214,6 +216,7 @@ pub struct TerminalInput {
     position: (f32, f32),
     pub(crate) next_autoscroll: Option<Instant>,
     wheel_remainder: f32,
+    wheel_column_remainder: f32,
     /// How far below the thumb's top the pointer holds it, while dragging the scrollbar.
     pub(crate) scrollbar_grab: Option<f32>,
     /// Set by `select` for the actor to take, as libghostty doesn't mark the render state dirty.
@@ -251,6 +254,7 @@ impl TerminalInput {
             position: (0.0, 0.0),
             next_autoscroll: None,
             wheel_remainder: 0.0,
+            wheel_column_remainder: 0.0,
             scrollbar_grab: None,
             selection_changed: false,
             hover: Hover::Text,
@@ -879,31 +883,34 @@ impl TerminalInput {
         let Some(surface) = self.surface else {
             return Ok(Some(Vec::new()));
         };
-        let line_height = f32::from(surface.metrics.cell_height) / surface.metrics.scale;
+        let metrics = surface.metrics;
+        let line_height = f32::from(metrics.cell_height) / metrics.scale;
+        let column_width = f32::from(metrics.cell_width) / metrics.scale;
         let lines = whole_lines(&mut self.wheel_remainder, input.dy / line_height);
+        let columns = whole_lines(&mut self.wheel_column_remainder, input.dx / column_width);
         let mut bytes = Vec::new();
+        if terminal.is_mouse_tracking()? {
+            self.position = (input.x * metrics.scale, input.y * metrics.scale);
+            let buttons = [
+                (lines, mouse::Button::Four, mouse::Button::Five),
+                (columns, mouse::Button::Six, mouse::Button::Seven),
+            ];
+            for (count, positive, negative) in buttons {
+                let button = Some(if count > 0 { positive } else { negative });
+                for _ in 0..count.unsigned_abs() {
+                    for action in [mouse::Action::Press, mouse::Action::Release] {
+                        bytes.extend(self.report(terminal, surface, action, button, input.mods)?);
+                    }
+                }
+            }
+            return Ok(Some(bytes));
+        }
+        // Only a program that tracks the mouse hears sideways scrolling.
         if lines == 0 {
             return Ok(Some(bytes));
         }
         let toward_history = lines > 0;
-        if terminal.is_mouse_tracking()? {
-            self.position = (
-                input.x * surface.metrics.scale,
-                input.y * surface.metrics.scale,
-            );
-            let button = Some(if toward_history {
-                mouse::Button::Four
-            } else {
-                mouse::Button::Five
-            });
-            for _ in 0..lines.unsigned_abs() {
-                for action in [mouse::Action::Press, mouse::Action::Release] {
-                    bytes.extend(self.report(terminal, surface, action, button, input.mods)?);
-                }
-            }
-        } else if terminal.active_screen()? == Screen::Alternate
-            && terminal.mode(Mode::ALT_SCROLL)?
-        {
+        if terminal.active_screen()? == Screen::Alternate && terminal.mode(Mode::ALT_SCROLL)? {
             let arrow = if toward_history {
                 key::Key::ArrowUp
             } else {
@@ -1428,6 +1435,20 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_triple_click_keeps_a_lines_indentation() {
+        let mut terminal = new_terminal(20, 3).unwrap();
+        terminal.vt_write(b"    indented  ");
+        let mut input = input_for_test();
+        for _ in 0..3 {
+            click(&terminal, &mut input, pointer_at(PointerPhase::Press, 1, 0));
+        }
+        assert_eq!(
+            selection_text(&terminal).unwrap().as_deref(),
+            Some("    indented")
+        );
+    }
+
     fn right_press(column: u16, row: u16) -> PointerInput {
         PointerInput {
             button: Some(mouse::Button::Right),
@@ -1642,6 +1663,37 @@ mod tests {
             .unwrap()
             .unwrap();
         assert!(bytes.starts_with(b"\x1b[<64;1;1M"), "{bytes:?}");
+    }
+
+    #[test]
+    fn a_sideways_wheel_reports_buttons_six_and_seven_by_columns() {
+        let mut terminal = new_terminal(20, 5).unwrap();
+        terminal.vt_write(b"\x1b[?1000h\x1b[?1006h");
+        let mut input = input_for_test();
+        let mut sideways = |dx| {
+            let wheel = WheelInput {
+                dx,
+                ..wheel_by(0.0)
+            };
+            input.wheel(&mut terminal, wheel).unwrap().unwrap()
+        };
+        // Content moving right is a scroll to the left: button 6 (66).
+        assert_eq!(sideways(10.0), b"\x1b[<66;1;1M\x1b[<66;1;1m");
+        assert_eq!(sideways(-6.0), b"");
+        assert_eq!(sideways(-8.0), b"\x1b[<67;1;1M\x1b[<67;1;1m");
+    }
+
+    #[test]
+    fn a_sideways_wheel_leaves_an_untracked_terminal_alone() {
+        let mut terminal = scrolled_terminal();
+        let before = top_line(&terminal);
+        let wheel = WheelInput {
+            dx: 30.0,
+            ..wheel_by(0.0)
+        };
+        let bytes = input_for_test().wheel(&mut terminal, wheel).unwrap();
+        assert_eq!(bytes.as_deref(), Some(&b""[..]));
+        assert_eq!(top_line(&terminal), before);
     }
 
     #[test]

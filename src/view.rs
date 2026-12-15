@@ -195,9 +195,14 @@ fn terminal_surface(mark: u32, key: &str, state: &State, pane: Pane) -> El {
         })
         .on_wheel(move |state: &mut State, event: WheelEvent, tx: &mut Tx| {
             if let Some(session) = pane.session(&state.workspace) {
+                // Off macOS, Rune turns a Shift+wheel horizontal; a terminal only scrolls.
+                let (dx, dy) = match event.unrouted_dy {
+                    Some(dy) => (0.0, dy),
+                    None => (event.dx, event.dy),
+                };
                 session.wheel(WheelInput {
-                    // Off macOS, Rune turns a Shift+wheel horizontal; a terminal only scrolls.
-                    dy: event.unrouted_dy.unwrap_or(event.dy),
+                    dx,
+                    dy,
                     x: event.x,
                     y: event.y,
                     mods: input::vt_mods(event.mods),
