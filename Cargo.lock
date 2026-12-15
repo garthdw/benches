@@ -407,6 +407,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "benches-places"
+version = "0.4.1"
+dependencies = [
+ "anyhow",
+ "benches-core",
+ "benches-plugin",
+ "tempfile",
+]
+
+[[package]]
 name = "benches-platform"
 version = "0.4.1"
 dependencies = [

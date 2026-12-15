@@ -2,6 +2,7 @@
 //! manifests offer, calling them, and running the effects they answer with.
 
 use std::path::{Path, PathBuf};
+use std::sync::mpsc;
 use std::time::Duration;
 
 use anyhow::{Context as _, Result, anyhow, bail, ensure};
@@ -10,7 +11,8 @@ use benches_core::plugins::{self, Plugin};
 use benches_core::process::Cancel;
 use benches_platform::Link;
 use benches_plugin::{
-    Answer, Context, Effect, Enter, ProjectInfo, Request, Row, Subject, SubjectKind, When,
+    Answer, Context, Effect, Enter, Filter, Method, ProjectInfo, Request, Response, Row, Subject,
+    SubjectKind, When,
 };
 use rune::Tx;
 use serde_json::Value;
@@ -103,15 +105,47 @@ fn holds(when: Option<When>, workspace: &Workspace, torn_off: bool) -> bool {
     }
 }
 
-/// The rows of the prefixes `query` starts with.
+/// The rows of the prefixes `query` starts with, a dynamic prefix's replaced by the rows its
+/// plugin `answered` its call with, once it has.
 pub(crate) fn prefix_actions(
     query: &str,
+    answered: Option<(&PluginCall, &[PageRow])>,
     plugins: &[Plugin],
     workspace: &Workspace,
     torn_off: bool,
 ) -> Vec<Action> {
+    let calls = prefix_calls(query, plugins, workspace, torn_off).into_iter();
+    calls
+        .flat_map(|(dynamic, call)| match answered {
+            Some((answered, rows)) if dynamic && !rows.is_empty() && *answered == call => {
+                rows.iter().map(|row| row.action.clone()).collect()
+            }
+            _ => vec![Action::Plugin(call)],
+        })
+        .collect()
+}
+
+/// The first dynamic prefix `query` starts with, whose plugin is asked for rows to replace it.
+pub(crate) fn dynamic_prefix(
+    query: &str,
+    plugins: &[Plugin],
+    workspace: &Workspace,
+    torn_off: bool,
+) -> Option<PluginCall> {
+    prefix_calls(query, plugins, workspace, torn_off)
+        .into_iter()
+        .find_map(|(dynamic, call)| dynamic.then_some(call))
+}
+
+/// The calls of the prefixes `query` starts with, each with whether it is dynamic.
+fn prefix_calls(
+    query: &str,
+    plugins: &[Plugin],
+    workspace: &Workspace,
+    torn_off: bool,
+) -> Vec<(bool, PluginCall)> {
     let project = workspace.project().map_or("", |project| &project.name);
-    let mut actions = Vec::new();
+    let mut calls = Vec::new();
     for plugin in plugins {
         for (prefix, arg) in plugin.prefixes(query) {
             if !holds(prefix.when, workspace, torn_off) {
@@ -124,7 +158,7 @@ pub(crate) fn prefix_actions(
             let label = template
                 .replace("{arg}", arg)
                 .replace("{project.name}", project);
-            actions.push(Action::Plugin(PluginCall {
+            let call = PluginCall {
                 arg: Some(arg.to_owned()),
                 ..PluginCall::new(
                     plugin,
@@ -134,10 +168,11 @@ pub(crate) fn prefix_actions(
                     &prefix.loading,
                     prefix.timeout.as_deref(),
                 )
-            }));
+            };
+            calls.push((prefix.dynamic, call));
         }
     }
-    actions
+    calls
 }
 
 /// The plugin commands offered here, ranked with the built-in ones.
@@ -204,32 +239,15 @@ pub(crate) fn row_action(plugins: &[Plugin], subject: &Subject) -> Option<RowAct
 /// Runs the plugin off the UI thread, keeping the command centre busy, or showing a page that
 /// loads, until it answers.
 pub(crate) fn invoke(state: &mut State, call: &PluginCall, tx: &mut Tx) {
-    let plugins = state.fleet.plugins();
-    let Some(index) = plugins
-        .iter()
-        .position(|plugin| plugin.name() == call.plugin)
-    else {
-        show_error(
-            state,
-            &anyhow!("The {} plugin is no longer loaded", call.plugin),
-        );
-        return;
-    };
-    let request = Request {
-        arg: call.arg.clone(),
-        subject: call.subject.clone(),
-        data: call.data.clone(),
-        context: context(state),
-        ..Request::new(plugins::next_request_id(), call.contribution.clone())
-    };
     let cancel = Cancel::default();
-    let answer = spawn_waking(state.waker.clone(), {
-        let (shell, call, cancel) = (state.config.shell.clone(), call.clone(), cancel.clone());
-        move || {
-            let answer = plugins::invoke(&shell, &plugins[index], &request, call.timeout, &cancel)?;
-            outcome(answer, &call)
-        }
+    let answer = spawn_call(state, call, None, &cancel, {
+        let call = call.clone();
+        move |response| outcome(response?, &call)
     });
+    let answer = match answer {
+        Ok(answer) => answer,
+        Err(error) => return show_error(state, &error),
+    };
     match &call.busy {
         Some(label) => {
             let filter = call.arg.as_deref().unwrap_or_default();
@@ -250,6 +268,155 @@ pub(crate) fn invoke(state: &mut State, call: &PluginCall, tx: &mut Tx) {
     }
 }
 
+/// Asks the plugin `call` names, off the UI thread, for the rows matching `query`. Its failures
+/// are logged, as the typing they follow goes on regardless.
+pub(crate) fn query_rows(
+    state: &State,
+    call: &PluginCall,
+    query: String,
+    cancel: &Cancel,
+) -> mpsc::Receiver<Option<Vec<PageRow>>> {
+    let rows = spawn_call(state, call, Some(query), cancel, {
+        let call = call.clone();
+        move |response| query_answer(response, &call).log_err("plugin query")
+    });
+    rows.unwrap_or_else(|error| answered(Err(error)))
+}
+
+fn query_answer(response: Result<Response>, call: &PluginCall) -> Result<Vec<PageRow>> {
+    let rows = match response?.answer {
+        Answer::Rows(rows) => rows,
+        Answer::Error(message) => bail!(message),
+        _ => bail!("{} answered a query without rows", call.plugin),
+    };
+    Ok(rows.into_iter().map(|row| page_row(row, call)).collect())
+}
+
+/// How many folders providers add to the command centre's rows, at most.
+const PROVIDED_FOLDERS: usize = 5;
+const DEFAULT_MIN_CHARS: usize = 2;
+
+/// Asks every provider, off the UI thread and side by side, for the folders matching `query`,
+/// merged in plugin order without repeats. Failures are logged, as for `query_rows`.
+pub(crate) fn provider_folders(
+    state: &State,
+    query: String,
+    cancel: &Cancel,
+) -> mpsc::Receiver<Option<Vec<PathBuf>>> {
+    let plugins = state.fleet.plugins();
+    let typed = query.chars().count();
+    let context = context(state);
+    let asks: Vec<(usize, Request, Duration, Cancel)> = (plugins.iter().enumerate())
+        .flat_map(|(index, plugin)| {
+            let providers = plugin.manifest.providers.iter();
+            providers.map(move |provider| (index, plugin, provider))
+        })
+        .filter(|(_, _, provider)| typed >= provider.min_chars.unwrap_or(DEFAULT_MIN_CHARS))
+        .map(|(index, plugin, provider)| {
+            let request = Request {
+                method: Method::Query,
+                query: Some(query.clone()),
+                context: context.clone(),
+                ..Request::new(plugins::next_request_id(), provider.id.clone())
+            };
+            let timeout = plugin.timeout(provider.timeout.as_deref());
+            (index, request, timeout, Cancel::default())
+        })
+        .collect();
+    if asks.is_empty() {
+        return answered(Ok(Vec::new()));
+    }
+    let (shell, cancel) = (state.config.shell.clone(), cancel.clone());
+    spawn_waking(state.waker.clone(), move || {
+        let cancels: Vec<Cancel> = asks.iter().map(|(.., cancel)| cancel.clone()).collect();
+        let stop = move || {
+            for cancel in cancels {
+                cancel.cancel().log_err("cancel a provider");
+            }
+        };
+        let answers: Vec<Result<Response>> = cancel.waiting(stop, || {
+            std::thread::scope(|scope| {
+                let asking: Vec<_> = (asks.iter())
+                    .map(|(index, request, timeout, cancel)| {
+                        let (plugin, shell) = (&plugins[*index], &shell);
+                        scope.spawn(move || {
+                            plugins::invoke(shell, plugin, request, *timeout, cancel)
+                        })
+                    })
+                    .collect();
+                let answers = asking.into_iter().map(|asked| asked.join());
+                answers
+                    .map(|answer| answer.unwrap_or_else(|_| Err(anyhow!("a provider panicked"))))
+                    .collect()
+            })
+        })?;
+        let mut folders = Vec::new();
+        for (answer, (index, ..)) in answers.into_iter().zip(&asks) {
+            let name = plugins[*index].name();
+            let subjects = match answer.map(|response| response.answer) {
+                Ok(Answer::Subjects(subjects)) => Ok(subjects),
+                Ok(Answer::Error(message)) => Err(anyhow!("{name}: {message}")),
+                Ok(_) => Err(anyhow!("{name} answered a provider query without subjects")),
+                Err(error) => Err(error),
+            };
+            for Subject::Folder { path } in subjects.log_err("provider").into_iter().flatten() {
+                if !folders.contains(&path) {
+                    folders.push(path);
+                }
+            }
+        }
+        folders.truncate(PROVIDED_FOLDERS);
+        Some(folders)
+    })
+}
+
+/// A receiver already holding `answer`, or nothing if it failed, which is logged.
+fn answered<T>(answer: Result<T>) -> mpsc::Receiver<Option<T>> {
+    let (sender, receiver) = mpsc::channel();
+    sender.send(answer.log_err("plugin query")).ok();
+    receiver
+}
+
+/// Sends `call` to its plugin off the UI thread, as an invoke or, with `query`, a query, then
+/// wakes the window to take what `then` makes of the answer. Fails if the plugin is no longer
+/// loaded.
+fn spawn_call<T: Send + 'static>(
+    state: &State,
+    call: &PluginCall,
+    query: Option<String>,
+    cancel: &Cancel,
+    then: impl FnOnce(Result<Response>) -> T + Send + 'static,
+) -> Result<mpsc::Receiver<T>> {
+    let plugins = state.fleet.plugins();
+    let index = plugins
+        .iter()
+        .position(|plugin| plugin.name() == call.plugin)
+        .with_context(|| format!("The {} plugin is no longer loaded", call.plugin))?;
+    let request = Request {
+        method: if query.is_some() {
+            Method::Query
+        } else {
+            Method::Invoke
+        },
+        arg: call.arg.clone(),
+        subject: call.subject.clone(),
+        data: call.data.clone(),
+        query,
+        context: context(state),
+        ..Request::new(plugins::next_request_id(), call.contribution.clone())
+    };
+    let (shell, timeout, cancel) = (state.config.shell.clone(), call.timeout, cancel.clone());
+    Ok(spawn_waking(state.waker.clone(), move || {
+        then(plugins::invoke(
+            &shell,
+            &plugins[index],
+            &request,
+            timeout,
+            &cancel,
+        ))
+    }))
+}
+
 fn context(state: &State) -> Context {
     let info = |project: &Project| ProjectInfo {
         root: project.root.clone(),
@@ -264,13 +431,18 @@ fn context(state: &State) -> Context {
     }
 }
 
-fn outcome(answer: Answer, call: &PluginCall) -> Result<Outcome> {
-    match answer {
+fn outcome(response: Response, call: &PluginCall) -> Result<Outcome> {
+    match response.answer {
         Answer::Effects(effects) => Ok(Outcome::Run(Action::Effects(call.label.clone(), effects))),
-        Answer::Rows(rows) => Ok(Outcome::Rows(
-            rows.into_iter().map(|row| page_row(row, call)).collect(),
-        )),
+        Answer::Rows(rows) => Ok(Outcome::Rows {
+            rows: rows.into_iter().map(|row| page_row(row, call)).collect(),
+            requery: (response.filter == Filter::Plugin).then(|| call.clone()),
+        }),
         Answer::Error(message) => Err(anyhow!(message)),
+        Answer::Subjects(_) => bail!(
+            "{} answered with subjects, which only providers do",
+            call.plugin
+        ),
     }
 }
 
@@ -410,6 +582,18 @@ label = "Stub things of {project.name}"
 label_with_arg = "Stub things of {project.name} matching “{arg}”"
 when = "project"
 
+[[prefix]]
+id = "search"
+prefix = "search "
+arg = '^\S+$'
+label = "Search for {arg}"
+dynamic = true
+
+[[prefix]]
+id = "everything"
+prefix = "everything"
+label = "Everything"
+
 [[row_action]]
 id = "list"
 subject = "folder"
@@ -421,6 +605,12 @@ hint = "stub things"
 printf '%s\n' "$line" > request.json
 id=$(printf '%s' "$line" | sed 's/.*"id":\([0-9]*\).*/\1/')
 case "$line" in
+*'"method":"query"'*)
+    query=$(printf '%s' "$line" | sed 's/.*"query":"\([^"]*\)".*/\1/')
+    echo "$query" >> queries
+    printf '{"id":%s,"rows":[{"label":"%s first","enter":["close"]},{"label":"zz second","enter":["close"]}]}\n' "$id" "$query" ;;
+*'"contribution":"everything"'*)
+    printf '{"id":%s,"rows":[{"label":"alpha","enter":["close"]},{"label":"beta","enter":["close"]}],"filter":"plugin"}\n' "$id" ;;
 *'"contribution":"list"'*)
     printf '{"id":%s,"rows":[{"label":"main","detail":"~/dev/main","enter":[{"open_project":{"path":"/dev/main"}}]},{"label":"feature","data":{"n":1},"enter":{"invoke":"open"},"alt":{"hint":"move here","enter":[{"move_project":{"path":"/dev/feature"}}]}}]}\n' "$id" ;;
 *'"contribution":"open"'*)
@@ -481,7 +671,15 @@ esac"#;
     fn a_prefix_offers_its_row_first_with_its_label_filled_in() {
         let (_dir, plugins) = stub();
         let actions = |query, workspace: &Workspace| {
-            palette_actions(query, None, workspace, &Config::default(), false, &plugins)
+            palette_actions(
+                query,
+                None,
+                &[],
+                workspace,
+                &Config::default(),
+                false,
+                &plugins,
+            )
         };
         let workspace = one_project();
         assert_eq!(
@@ -513,6 +711,7 @@ esac"#;
             palette_actions(
                 query,
                 None,
+                &[],
                 &one_project(),
                 &Config::default(),
                 false,
@@ -591,6 +790,139 @@ esac"#;
         );
         let pids = std::fs::read_to_string(dir.path().join("stub/pids")).unwrap();
         assert_eq!(pids.lines().count(), 1, "{pids}");
+    }
+
+    fn shown_labels(runtime: &Runtime<State>) -> Vec<String> {
+        let actions = runtime.state.palette_rows(false).actions;
+        actions.iter().map(label).collect()
+    }
+
+    fn queries(dir: &tempfile::TempDir) -> Vec<String> {
+        let queries = std::fs::read_to_string(dir.path().join("stub/queries")).unwrap_or_default();
+        queries.lines().map(str::to_owned).collect()
+    }
+
+    #[test]
+    fn a_dynamic_prefix_asks_once_typing_pauses_and_its_rows_replace_it() {
+        let (dir, mut runtime) = plugin_runtime();
+        press(&mut runtime, Key::Text("search fo".into()), Mods::default());
+        assert_eq!(shown_labels(&runtime)[0], "Search for fo");
+        press(&mut runtime, Key::Text("o".into()), Mods::default());
+        frame_until(&mut runtime, "the plugin's rows", |runtime| {
+            shown_labels(runtime)[0] == "foo first"
+        });
+        assert_eq!(shown_labels(&runtime)[1], "zz second");
+        assert_eq!(queries(&dir), ["foo"], "one query once typing paused");
+        let request = last_request(&dir);
+        assert_eq!(
+            (request.method, request.contribution.as_str()),
+            (Method::Query, "search")
+        );
+        press(&mut runtime, Key::Text("d".into()), Mods::default());
+        assert_eq!(
+            shown_labels(&runtime)[0],
+            "Search for food",
+            "rows for another query don't stay"
+        );
+        press(&mut runtime, Key::Enter, Mods::default());
+        wait_for_answer(&mut runtime);
+    }
+
+    #[test]
+    fn a_page_the_plugin_filters_asks_it_with_what_is_typed_and_keeps_its_order() {
+        let (dir, mut runtime) = plugin_runtime();
+        type_and_enter(&mut runtime, "everything");
+        wait_for_answer(&mut runtime);
+        let shown = |runtime: &Runtime<State>| -> Vec<String> {
+            let page = runtime.state.palette.page.as_ref().unwrap();
+            page.rows.iter().map(|row| row.label.clone()).collect()
+        };
+        assert_eq!(shown(&runtime), ["alpha", "beta"]);
+        assert!(queries(&dir).is_empty());
+        press(&mut runtime, Key::Text("al".into()), Mods::default());
+        frame_until(&mut runtime, "the plugin's rows", |runtime| {
+            shown(runtime) == ["al first", "zz second"]
+        });
+        assert_eq!(queries(&dir), ["al"]);
+        assert_eq!(
+            runtime.state.visible_rows().len(),
+            2,
+            "unfiltered by the host"
+        );
+        assert_eq!(last_request(&dir).contribution, "everything");
+    }
+
+    /// A provider finding `/dev/site` and two folders named after the query, keeping its queries
+    /// in `queries`.
+    fn provider() -> (tempfile::TempDir, Plugin) {
+        let manifest = "name = \"places\"\nexec = \"run\"\n[[provider]]\nid = \"folders\"\nsubject = \"folder\"\n";
+        let script = r#"read -r line
+id=$(printf '%s' "$line" | sed 's/.*"id":\([0-9]*\).*/\1/')
+query=$(printf '%s' "$line" | sed 's/.*"query":"\([^"]*\)".*/\1/')
+echo "$query" >> queries
+printf '{"id":%s,"subjects":[{"folder":{"path":"/dev/site"}},{"folder":{"path":"/dev/%s-a"}},{"folder":{"path":"/dev/%s-b"}}]}\n' "$id" "$query" "$query""#;
+        let dir = stub_plugin(manifest, script);
+        let (mut plugins, errors) = plugins::discover(&[dir.path().to_owned()], &[]);
+        assert!(errors.is_empty(), "{errors:?}");
+        (dir, plugins.remove(0))
+    }
+
+    #[test]
+    fn provider_folders_follow_the_jump_folder_without_repeats_and_take_row_actions() {
+        let (stub_dir, mut plugins) = stub();
+        let (_provider_dir, provider) = provider();
+        plugins.push(provider);
+        let mut runtime = palette_runtime();
+        runtime.state.fleet.set_plugins(plugins);
+        press(&mut runtime, Key::Text("site".into()), Mods::default());
+        runtime.state.palette.jump.query = Some("site".to_owned());
+        runtime.state.palette.jump.found = Some(PathBuf::from("/dev/site"));
+        frame_until(&mut runtime, "the provider's folders", |runtime| {
+            runtime.state.palette.providers.found.is_some()
+        });
+        let actions = runtime.state.palette_rows(false).actions;
+        let folders: Vec<&Action> = (actions.iter())
+            .filter(|action| matches!(action, Action::Jump(_)))
+            .collect();
+        let jump = |path: &str| Action::Jump(PathBuf::from(path));
+        assert_eq!(
+            folders,
+            [
+                &jump("/dev/site"),
+                &jump("/dev/site-a"),
+                &jump("/dev/site-b")
+            ]
+        );
+        let first = actions
+            .iter()
+            .position(|action| *action == jump("/dev/site"));
+        let second = actions
+            .iter()
+            .position(|action| *action == jump("/dev/site-a"));
+        assert_eq!(second, first.map(|first| first + 1));
+        runtime.state.palette.selected = second.unwrap();
+        press(&mut runtime, Key::Enter, command());
+        wait_for_answer(&mut runtime);
+        assert_eq!(
+            last_request(&stub_dir).subject,
+            Some(Subject::Folder {
+                path: PathBuf::from("/dev/site-a")
+            })
+        );
+    }
+
+    #[test]
+    fn providers_wait_for_two_characters() {
+        let (dir, provider) = provider();
+        let state = workspace_state();
+        state.fleet.set_plugins(vec![provider]);
+        let found = |query: &str| {
+            let found = provider_folders(&state, query.to_owned(), &Cancel::default());
+            found.recv_timeout(Duration::from_secs(15)).unwrap()
+        };
+        assert_eq!(found("s"), Some(Vec::new()));
+        assert!(!dir.path().join("stub/queries").exists());
+        assert_eq!(found("si").map(|folders| folders.len()), Some(3));
     }
 
     #[test]
@@ -681,7 +1013,7 @@ esac"#;
     fn a_plugin_row_action_takes_command_enter_on_the_jump_folder() {
         let (dir, mut runtime) = plugin_runtime();
         press(&mut runtime, Key::Text("site".into()), Mods::default());
-        runtime.state.palette.jump.query = "site".to_owned();
+        runtime.state.palette.jump.query = Some("site".to_owned());
         runtime.state.palette.jump.found = Some(PathBuf::from("/dev/site"));
         runtime.invalidate();
         runtime.frame(0.0);
@@ -721,7 +1053,15 @@ esac"#;
     /// The worktrunk call `query` offers first, if any.
     fn worktrunk_call(query: &str, workspace: &Workspace) -> Option<PluginCall> {
         let plugins = worktrunk();
-        let actions = palette_actions(query, None, workspace, &Config::default(), false, &plugins);
+        let actions = palette_actions(
+            query,
+            None,
+            &[],
+            workspace,
+            &Config::default(),
+            false,
+            &plugins,
+        );
         match actions.into_iter().next() {
             Some(Action::Plugin(call)) => Some(call),
             _ => None,
@@ -798,10 +1138,18 @@ esac"#;
     fn worktree_commands_are_searchable_only_with_a_project() {
         let plugins = worktrunk();
         let labels = |query, workspace: &Workspace| -> Vec<String> {
-            palette_actions(query, None, workspace, &Config::default(), false, &plugins)
-                .iter()
-                .map(label)
-                .collect()
+            palette_actions(
+                query,
+                None,
+                &[],
+                workspace,
+                &Config::default(),
+                false,
+                &plugins,
+            )
+            .iter()
+            .map(label)
+            .collect()
         };
         for (query, command) in [
             ("open worktree", "Open worktree…"),

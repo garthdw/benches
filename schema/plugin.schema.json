@@ -93,6 +93,11 @@
             "null"
           ]
         },
+        "dynamic": {
+          "default": false,
+          "description": "Asks the plugin for rows matching `{arg}` once typing pauses, which replace this row\nonce they come. The row stays meanwhile, and Enter on it invokes the plugin as usual.",
+          "type": "boolean"
+        },
         "id": {
           "type": "string"
         },
@@ -137,6 +142,38 @@
         "id",
         "prefix",
         "label"
+      ],
+      "type": "object"
+    },
+    "ProviderContribution": {
+      "additionalProperties": false,
+      "description": "A search source asked, once typing pauses, for the subjects matching what the command centre\nis given, which it offers beside the jump command's folder.",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "min_chars": {
+          "description": "How many characters must be typed before the plugin is asked. Defaults to 2.",
+          "format": "uint",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "subject": {
+          "$ref": "#/$defs/SubjectKind"
+        },
+        "timeout": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "subject"
       ],
       "type": "object"
     },
@@ -194,7 +231,7 @@
       "oneOf": [
         {
           "const": "folder",
-          "description": "The jump command's folder.",
+          "description": "A folder, such as the jump command's or a provider's.",
           "type": "string"
         }
       ]
@@ -248,6 +285,12 @@
     "prefix": {
       "items": {
         "$ref": "#/$defs/PrefixContribution"
+      },
+      "type": "array"
+    },
+    "provider": {
+      "items": {
+        "$ref": "#/$defs/ProviderContribution"
       },
       "type": "array"
     },

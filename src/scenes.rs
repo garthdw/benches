@@ -254,7 +254,7 @@ pub(crate) const SCENES: &[Scene] = &[
         show_workspace_scene(state);
         state.config.working_directory = PathBuf::from("/Users/me/dev");
         state.palette.edit = TextEdit::new("site");
-        state.palette.jump.query = "site".to_owned();
+        state.palette.jump.query = Some("site".to_owned());
         state.palette.jump.found = Some(PathBuf::from("/Users/me/dev/own/site"));
         state.palette.open = true;
     }),

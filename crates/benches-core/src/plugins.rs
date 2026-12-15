@@ -14,7 +14,7 @@ use std::time::Duration;
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use benches_platform::command::{kill_group, read_from_start, wait_for_exit};
 use benches_plugin::{
-    Answer, CancelRequest, Manifest, Mode, PrefixContribution, Request, Response, strip_escapes,
+    CancelRequest, Manifest, Mode, PrefixContribution, Request, Response, strip_escapes,
 };
 use regex_lite::Regex;
 use serde_json::Value;
@@ -44,7 +44,7 @@ pub struct Plugin {
 
 /// The callers waiting on a persistent plugin's answers, by request id. `None` tells a caller
 /// it was cancelled.
-type Pending = Arc<Mutex<HashMap<u64, mpsc::Sender<Option<Result<Answer>>>>>>;
+type Pending = Arc<Mutex<HashMap<u64, mpsc::Sender<Option<Result<Response>>>>>>;
 
 /// A persistent plugin's running process. Its group is killed only under the slot's lock, which
 /// the thread waiting for it to exit takes before reaping it, so the group's id can't have been
@@ -103,7 +103,7 @@ impl Plugin {
         request: &Request,
         timeout: Duration,
         cancel: &Cancel,
-    ) -> Result<Answer> {
+    ) -> Result<Response> {
         let (sender, answer) = mpsc::channel();
         {
             let mut slot = lock(&self.process.0);
@@ -300,10 +300,12 @@ fn check(manifest: &Manifest) -> Result<Vec<Regex>> {
     let commands = manifest.commands.iter().map(|command| &command.id);
     let prefixes = manifest.prefixes.iter().map(|prefix| &prefix.id);
     let row_actions = manifest.row_actions.iter().map(|action| &action.id);
+    let providers = manifest.providers.iter().map(|provider| &provider.id);
     for (kind, ids) in [
         ("command", commands.collect::<Vec<_>>()),
         ("prefix", prefixes.collect()),
         ("row_action", row_actions.collect()),
+        ("provider", providers.collect()),
     ] {
         let mut seen = HashSet::new();
         if let Some(id) = ids.into_iter().find(|id| !seen.insert(*id)) {
@@ -321,7 +323,8 @@ fn check(manifest: &Manifest) -> Result<Vec<Regex>> {
         .into_iter()
         .chain(manifest.commands.iter().map(|command| &command.timeout))
         .chain(manifest.prefixes.iter().map(|prefix| &prefix.timeout))
-        .chain(manifest.row_actions.iter().map(|action| &action.timeout));
+        .chain(manifest.row_actions.iter().map(|action| &action.timeout))
+        .chain(manifest.providers.iter().map(|provider| &provider.timeout));
     for timeout in timeouts.flatten() {
         parse_duration(timeout).with_context(|| format!("`timeout = {timeout:?}`"))?;
     }
@@ -420,7 +423,7 @@ pub fn invoke(
     request: &Request,
     timeout: Duration,
     cancel: &Cancel,
-) -> Result<Answer> {
+) -> Result<Response> {
     match plugin.manifest.mode {
         Mode::Oneshot => invoke_once(shell, plugin, request, timeout, cancel),
         Mode::Persistent => plugin.call_persistent(shell, request, timeout, cancel),
@@ -435,7 +438,7 @@ fn invoke_once(
     request: &Request,
     timeout: Duration,
     cancel: &Cancel,
-) -> Result<Answer> {
+) -> Result<Response> {
     let input = request_line(request)?;
     let output = run_with_input(
         shell,
@@ -466,14 +469,13 @@ fn request_line(request: &impl serde::Serialize) -> Result<Vec<u8>> {
 /// The id a line of plugin `name`'s output answers and its answer, unless the line answers
 /// nothing. A login shell's rc may print escapes or a greeting ahead of the answer, even on its
 /// line.
-fn response_line(name: &str, line: &str) -> Option<(u64, Result<Answer>)> {
+fn response_line(name: &str, line: &str) -> Option<(u64, Result<Response>)> {
     let line = strip_escapes(line);
     let value = serde_json::from_str::<Value>(&line[line.find('{')?..]).ok()?;
     let id = value.get("id").and_then(Value::as_u64)?;
-    let answer = serde_json::from_value::<Response>(value)
-        .map(|response| response.answer)
+    let response = serde_json::from_value::<Response>(value)
         .with_context(|| format!("{name} answered in a form Benches can't read"));
-    Some((id, answer))
+    Some((id, response))
 }
 
 /// Why the plugin ended without answering: its last line on stderr, else how it exited.
@@ -491,7 +493,7 @@ fn no_answer(name: &str, stderr: &[u8], status: ExitStatus) -> anyhow::Error {
 mod tests {
     use super::*;
     use crate::test_support::{stub_plugin, wait_for_pid_exit, wait_until};
-    use benches_plugin::Effect;
+    use benches_plugin::{Answer, Effect};
 
     const SHELL: &str = "/bin/sh";
 
@@ -654,6 +656,7 @@ label = "Open a worktree"
             Duration::from_secs(15),
             &Cancel::default(),
         )
+        .map(|response| response.answer)
     }
 
     #[test]

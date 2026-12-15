@@ -28,6 +28,9 @@ const PALETTE_TOP: f32 = 96.0;
 /// Waits for typing to pause, as a lookup starts a login shell.
 const LOOKUP_DEBOUNCE: Duration = Duration::from_millis(250);
 const JUMP_LOOKUP: WakeKey = WakeKey::new(1);
+const PREFIX_LOOKUP: WakeKey = WakeKey::new(2);
+const PAGE_LOOKUP: WakeKey = WakeKey::new(3);
+const PROVIDER_LOOKUP: WakeKey = WakeKey::new(4);
 const LOOKUP_TIMEOUT: Duration = Duration::from_secs(5);
 /// What a page that loads no rows says.
 const NOTHING_FOUND: &str = "Nothing found";
@@ -44,7 +47,11 @@ pub(crate) struct Palette {
     pub(crate) selected: usize,
     /// The query `selected` was chosen for.
     selected_query: String,
-    pub(crate) jump: Lookup<PathBuf>,
+    pub(crate) jump: Lookup<String, PathBuf>,
+    /// The rows a dynamic prefix's plugin answered with, for its call.
+    pub(crate) prefix: Lookup<PluginCall, Vec<PageRow>>,
+    /// The folders providers found for the query.
+    pub(crate) providers: Lookup<String, Vec<PathBuf>>,
     pub(crate) page: Option<Page>,
     pub(crate) busy: Option<Busy>,
     /// Why the last action failed, shown in the command centre until the next edit.
@@ -79,11 +86,11 @@ pub(crate) struct Rows {
     ghost: Option<String>,
 }
 
-/// Something found for the command centre's query off the UI thread, such as the jump command's
-/// folder.
-#[derive(Default)]
-pub(crate) struct Lookup<T> {
-    pub(crate) query: String,
+/// Something found for a query off the UI thread, such as the jump command's folder for the
+/// command centre's text.
+pub(crate) struct Lookup<K, T> {
+    /// What is looked up, if anything.
+    pub(crate) query: Option<K>,
     /// When to start the lookup, once typing pauses.
     due: Option<f64>,
     pending: Option<mpsc::Receiver<Option<T>>>,
@@ -91,37 +98,50 @@ pub(crate) struct Lookup<T> {
     pub(crate) found: Option<T>,
 }
 
-impl<T> Lookup<T> {
+impl<K, T> Default for Lookup<K, T> {
+    fn default() -> Self {
+        Self {
+            query: None,
+            due: None,
+            pending: None,
+            cancel: Cancel::default(),
+            found: None,
+        }
+    }
+}
+
+impl<K: PartialEq + Clone, T> Lookup<K, T> {
     /// Follows `query`, cancelling the lookup a change supersedes, and calls `start` once typing
-    /// pauses to begin looking it up off the UI thread. An empty query looks nothing up. `wake`
-    /// is this lookup's own, so each keystroke moves the pause's wake instead of adding one.
-    /// Returns whether `found` changed.
+    /// pauses to begin looking it up off the UI thread. `wake` is this lookup's own, so each
+    /// keystroke moves the pause's wake instead of adding one. Returns whether `found` changed.
     fn poll(
         &mut self,
-        query: &str,
+        query: Option<K>,
         now: f64,
         wake: WakeKey,
         tx: &mut Tx,
-        start: impl FnOnce(String, Cancel) -> mpsc::Receiver<Option<T>>,
+        start: impl FnOnce(K, Cancel) -> mpsc::Receiver<Option<T>>,
     ) -> bool {
         let mut changed = false;
         if query != self.query {
             changed = self.found.take().is_some();
-            self.query = query.to_owned();
             self.pending = None;
             self.cancel.cancel().log_err("cancel lookup");
-            self.due = if query.is_empty() {
-                tx.cancel_wake(wake);
-                None
-            } else {
+            self.due = if query.is_some() {
                 tx.wake_after_key(wake, LOOKUP_DEBOUNCE);
                 Some(now + LOOKUP_DEBOUNCE.as_secs_f64())
+            } else {
+                tx.cancel_wake(wake);
+                None
             };
+            self.query = query;
         }
-        if self.due.is_some_and(|due| now >= due) {
+        if self.due.is_some_and(|due| now >= due)
+            && let Some(query) = self.query.clone()
+        {
             self.due = None;
             self.cancel = Cancel::default();
-            self.pending = Some(start(self.query.clone(), self.cancel.clone()));
+            self.pending = Some(start(query, self.cancel.clone()));
         }
         if let Some(found) = take_answer(&mut self.pending) {
             self.found = found;
@@ -129,14 +149,23 @@ impl<T> Lookup<T> {
         }
         changed
     }
+
+    /// Takes `query` as looked up already, by what holds its answer.
+    fn looked_up(&mut self, query: K) {
+        self.query = Some(query);
+    }
 }
 
 /// What work off the UI thread answers the command centre with.
 pub(crate) enum Outcome {
     /// Closes the command centre and runs this.
     Run(Action),
-    /// Shows these as a page.
-    Rows(Vec<PageRow>),
+    /// Shows these as a page, which, with `requery`, asks that call's plugin for the rows
+    /// matching what is typed instead of filtering them itself.
+    Rows {
+        rows: Vec<PageRow>,
+        requery: Option<PluginCall>,
+    },
 }
 
 pub(crate) type Answer = mpsc::Receiver<anyhow::Result<Outcome>>;
@@ -169,6 +198,10 @@ pub(crate) struct Page {
     pub(crate) loading: String,
     pub(crate) pending: Option<Answer>,
     pub(crate) rows: Vec<PageRow>,
+    /// The call whose plugin filters the rows, asked again with what is typed.
+    pub(crate) requery: Option<PluginCall>,
+    /// The rows the plugin answers for the text typed.
+    pub(crate) lookup: Lookup<String, Vec<PageRow>>,
     pub(crate) _cancel: CancelOnDrop,
 }
 
@@ -234,8 +267,29 @@ impl Page {
             loading: String::new(),
             pending: None,
             rows,
+            requery: None,
+            lookup: Lookup::default(),
             _cancel: CancelOnDrop::default(),
         }
+    }
+
+    /// The rows to show for `query`: those it matches, best first, unless the plugin filters
+    /// them, which keeps its order.
+    fn visible(&self, query: &str) -> Vec<VisibleRow<'_>> {
+        if self.requery.is_none() {
+            return rank_page(&self.rows, query);
+        }
+        let visible = self.rows.iter().map(|row| {
+            let shown = row.shown();
+            let positions =
+                fuzzy_match(&shown, query).map_or_else(Vec::new, |found| found.positions);
+            VisibleRow {
+                row,
+                shown,
+                positions,
+            }
+        });
+        visible.collect()
     }
 }
 
@@ -247,10 +301,11 @@ pub(crate) struct RowAction {
 }
 
 impl State {
-    fn visible_rows(&self) -> Vec<VisibleRow<'_>> {
-        self.palette.page.as_ref().map_or_else(Vec::new, |page| {
-            rank_page(&page.rows, self.palette.edit.text.trim())
-        })
+    pub(crate) fn visible_rows(&self) -> Vec<VisibleRow<'_>> {
+        self.palette
+            .page
+            .as_ref()
+            .map_or_else(Vec::new, |page| page.visible(self.palette.edit.text.trim()))
     }
 
     fn jump_target(&self) -> Option<&Path> {
@@ -258,7 +313,21 @@ impl State {
             .jump
             .found
             .as_deref()
-            .filter(|_| self.palette.jump.query == self.palette.edit.text.trim())
+            .filter(|_| self.palette.jump.query.as_deref() == Some(self.palette.edit.text.trim()))
+    }
+
+    /// The jump command's folder, then the providers' others, found for what is typed.
+    fn found_folders(&self) -> Vec<&Path> {
+        let providers = &self.palette.providers;
+        let provided = (providers.found.iter().flatten())
+            .filter(|_| providers.query.as_deref() == Some(self.palette.edit.text.trim()));
+        let mut folders = Vec::from_iter(self.jump_target());
+        for folder in provided {
+            if !folders.contains(&folder.as_path()) {
+                folders.push(folder);
+            }
+        }
+        folders
     }
 
     /// `tray` makes run rows run in the tray, as ⌘↵ would.
@@ -268,7 +337,8 @@ impl State {
             Query::Search(query) => Rows {
                 actions: palette_actions(
                     query,
-                    self.jump_target(),
+                    (self.palette.prefix.query.as_ref()).zip(self.palette.prefix.found.as_deref()),
+                    &self.found_folders(),
                     &self.workspace,
                     &self.config,
                     self.is_torn_off(),
@@ -462,15 +532,12 @@ fn fuzzy_match(label: &str, query: &str) -> Option<Match> {
 }
 
 /// Open projects and tabs whose names contain the query's letters in order, as switch actions
-/// paired with their names. The jump folder's project is left out, as that action opens it.
-fn switch_actions(
-    query: &str,
-    jump: Option<&Path>,
-    workspace: &Workspace,
-) -> Vec<(String, Action)> {
+/// paired with their names. A found folder's project is left out, as that folder's action opens
+/// it.
+fn switch_actions(query: &str, folders: &[&Path], workspace: &Workspace) -> Vec<(String, Action)> {
     let mut found = Vec::new();
     for (index, project) in workspace.projects.iter().enumerate() {
-        if Some(project.root.as_path()) != jump {
+        if !folders.contains(&project.root.as_path()) {
             found.push((
                 project.name.clone(),
                 Action::SwitchProject(index, project.name.clone()),
@@ -488,15 +555,18 @@ fn switch_actions(
     found
 }
 
-/// The jump command's folder first, unless a command label or project or tab name equals the
-/// query, which goes just above it. Then the commands strongly matching the query, best first,
-/// then running the query, so Enter on a typed command always runs it. Below those come the commands
-/// matching only loosely, then the open projects and tabs matching the query, exact names first, then the active project's
-/// tray restarts and stops. Plugin prefixes the query starts with, such as worktrunk's `wt`, put
-/// their rows first. Everything but the fixed actions appears only once something is typed.
+/// The folders found for the query first, such as the jump command's, unless a command label or
+/// project or tab name equals the query, which goes just above them. Then the commands strongly
+/// matching the query, best first, then running the query, so Enter on a typed command always
+/// runs it. Below those come the commands matching only loosely, then the open projects and tabs
+/// matching the query, exact names first, then the active project's tray restarts and stops.
+/// Plugin prefixes the query starts with, such as worktrunk's `wt`, put their rows first, or for
+/// a dynamic prefix, the rows its plugin `answered` its call with.
+/// Everything but the fixed actions appears only once something is typed.
 pub(crate) fn palette_actions(
     query: &str,
-    jump: Option<&Path>,
+    answered: Option<(&PluginCall, &[PageRow])>,
+    folders: &[&Path],
     workspace: &Workspace,
     config: &Config,
     torn_off: bool,
@@ -504,7 +574,8 @@ pub(crate) fn palette_actions(
 ) -> Vec<Action> {
     let query = query.trim();
     let needle = query.to_lowercase();
-    let mut actions = plugins::prefix_actions(query, plugins, workspace, torn_off);
+    let mut actions = plugins::prefix_actions(query, answered, plugins, workspace, torn_off);
+    let folder_actions = || folders.iter().map(|root| Action::Jump(root.to_path_buf()));
     if query.is_empty() {
         actions.extend(
             COMMANDS
@@ -512,7 +583,7 @@ pub(crate) fn palette_actions(
                 .filter(|spec| spec.default && (spec.enabled)(workspace, config, torn_off))
                 .map(|spec| Action::Command(spec.command)),
         );
-        actions.extend(jump.map(|root| Action::Jump(root.to_owned())));
+        actions.extend(folder_actions());
         return actions;
     }
     let built_in = COMMANDS
@@ -534,25 +605,25 @@ pub(crate) fn palette_actions(
         matched.into_iter().partition(|(_, _, found)| found.strong);
     let command = |(_, action, _): (String, Action, Match)| action;
     let (exact_switches, partial_switches): (Vec<_>, Vec<_>) =
-        switch_actions(&needle, jump, workspace)
+        switch_actions(&needle, folders, workspace)
             .into_iter()
             .partition(|(name, _)| name.to_lowercase() == needle);
-    // With a jump result, exact matches go just above it and everything else below.
-    let (exact_commands, strong) = if jump.is_some() {
+    // With folders found, exact matches go just above them and everything else below.
+    let (exact_commands, strong) = if folders.is_empty() {
+        (Vec::new(), strong)
+    } else {
         strong
             .into_iter()
             .partition(|(label, _, _)| label.to_lowercase() == needle)
-    } else {
-        (Vec::new(), strong)
     };
-    let (leading_switches, exact_switches) = if jump.is_some() {
-        (exact_switches, Vec::new())
-    } else {
+    let (leading_switches, exact_switches) = if folders.is_empty() {
         (Vec::new(), exact_switches)
+    } else {
+        (exact_switches, Vec::new())
     };
     actions.extend(exact_commands.into_iter().map(command));
     actions.extend(leading_switches.into_iter().map(|(_, action)| action));
-    actions.extend(jump.map(|root| Action::Jump(root.to_owned())));
+    actions.extend(folder_actions());
     actions.extend(strong.into_iter().map(command));
     actions.push(Action::Run(query.to_owned()));
     actions.extend(weak.into_iter().map(command));
@@ -674,7 +745,7 @@ pub(crate) fn poll_busy(state: &mut State, tx: &mut Tx) -> bool {
         return false;
     };
     let busy = state.palette.busy.take();
-    if let (Some(busy), Ok(Outcome::Rows(_))) = (busy, &result) {
+    if let (Some(busy), Ok(Outcome::Rows { .. })) = (busy, &result) {
         let page = Page::loaded(Vec::new());
         open_page(state, page, &busy.filter, tx);
     }
@@ -686,7 +757,7 @@ pub(crate) fn poll_busy(state: &mut State, tx: &mut Tx) -> bool {
 fn take_outcome(state: &mut State, result: anyhow::Result<Outcome>, tx: &mut Tx) {
     match result {
         Ok(Outcome::Run(action)) => close_and_run(state, &action, tx),
-        Ok(Outcome::Rows(rows)) => fill_page(state, rows),
+        Ok(Outcome::Rows { rows, requery }) => fill_page(state, rows, requery),
         Err(error) => show_error(state, &error),
     }
 }
@@ -757,16 +828,73 @@ pub(crate) fn poll_page(state: &mut State, tx: &mut Tx) -> bool {
     true
 }
 
-/// Gives the page its rows, or says it found none.
-fn fill_page(state: &mut State, rows: Vec<PageRow>) {
+/// Gives the page its rows, or says it found none, and with `requery`, has that call's plugin
+/// filter them from now on.
+fn fill_page(state: &mut State, rows: Vec<PageRow>, requery: Option<PluginCall>) {
+    let typed = state.palette.edit.text.trim().to_owned();
     let Some(page) = &mut state.palette.page else {
         return;
     };
-    if rows.is_empty() {
-        state.palette.error = Some(NOTHING_FOUND.to_owned());
-    } else {
+    if requery.is_some() {
+        // These rows already answer what is typed.
+        page.lookup.looked_up(typed);
+    }
+    page.requery = requery;
+    state.palette.set_page_rows(rows);
+}
+
+impl Palette {
+    fn set_page_rows(&mut self, rows: Vec<PageRow>) {
+        let Some(page) = &mut self.page else { return };
+        if rows.is_empty() {
+            self.error = Some(NOTHING_FOUND.to_owned());
+        }
         page.rows = rows;
     }
+}
+
+/// Asks the plugin filtering a page for the rows matching what is typed, once typing pauses.
+pub(crate) fn poll_page_query(state: &mut State, now: f64, tx: &mut Tx) -> bool {
+    let Some(page) = &mut state.palette.page else {
+        return false;
+    };
+    let Some(call) = page.requery.clone() else {
+        return false;
+    };
+    let mut lookup = std::mem::take(&mut page.lookup);
+    let query = Some(state.palette.edit.text.trim().to_owned());
+    let changed = lookup.poll(query, now, PAGE_LOOKUP, tx, |query, cancel| {
+        plugins::query_rows(state, &call, query, &cancel)
+    });
+    let found = lookup.found.take();
+    let Some(page) = &mut state.palette.page else {
+        return changed;
+    };
+    page.lookup = lookup;
+    if let Some(rows) = found {
+        state.palette.set_page_rows(rows);
+        state.palette.selected = 0;
+    }
+    changed
+}
+
+/// Asks the plugin of a dynamic prefix the command centre's query starts with for rows, once
+/// typing pauses.
+pub(crate) fn poll_prefix(state: &mut State, now: f64, tx: &mut Tx) -> bool {
+    let call = match Query::of(&state.palette.edit.text) {
+        Query::Search(query) if state.palette.open && state.palette.page.is_none() => {
+            let plugins = state.fleet.plugins();
+            plugins::dynamic_prefix(query, &plugins, &state.workspace, state.is_torn_off())
+        }
+        _ => None,
+    };
+    let mut lookup = std::mem::take(&mut state.palette.prefix);
+    let changed = lookup.poll(call, now, PREFIX_LOOKUP, tx, |call, cancel| {
+        let arg = call.arg.clone().unwrap_or_default();
+        plugins::query_rows(state, &call, arg, &cancel)
+    });
+    state.palette.prefix = lookup;
+    changed
 }
 
 /// Whether the key was one of the list's; typing edits the palette's input, which filters it.
@@ -855,9 +983,9 @@ pub(crate) fn poll_selection(state: &mut State) -> bool {
         .page
         .as_ref()
         .and_then(|page| {
-            let before = rank_page(&page.rows, before.trim());
+            let before = page.visible(before.trim());
             let selected = before.get(palette.selected.min(before.len().saturating_sub(1)))?;
-            rank_page(&page.rows, palette.edit.text.trim())
+            page.visible(palette.edit.text.trim())
                 .iter()
                 .position(|visible| std::ptr::eq(visible.row, selected.row))
         })
@@ -871,8 +999,8 @@ pub(crate) fn poll_jump(state: &mut State, now: f64, tx: &mut Tx) -> bool {
         return false;
     };
     let query = match Query::of(&state.palette.edit.text) {
-        Query::Search(query) if state.palette.open => query,
-        _ => "",
+        Query::Search(query) if state.palette.open && !query.is_empty() => Some(query.to_owned()),
+        _ => None,
     };
     state
         .palette
@@ -885,6 +1013,21 @@ pub(crate) fn poll_jump(state: &mut State, now: f64, tx: &mut Tx) -> bool {
                     .flatten()
             })
         })
+}
+
+/// Asks the plugins' providers for folders matching the command centre's query once typing
+/// pauses.
+pub(crate) fn poll_providers(state: &mut State, now: f64, tx: &mut Tx) -> bool {
+    let query = match Query::of(&state.palette.edit.text) {
+        Query::Search(query) if state.palette.open && !query.is_empty() => Some(query.to_owned()),
+        _ => None,
+    };
+    let mut lookup = std::mem::take(&mut state.palette.providers);
+    let changed = lookup.poll(query, now, PROVIDER_LOOKUP, tx, |query, cancel| {
+        plugins::provider_folders(state, query, &cancel)
+    });
+    state.palette.providers = lookup;
+    changed
 }
 
 /// Accents the matched characters of `shown` and dims what follows its label. `positions`
@@ -1113,7 +1256,15 @@ mod tests {
         workspace: &Workspace,
         config: &Config,
     ) -> Vec<Action> {
-        palette_actions(query, jump, workspace, config, false, &[])
+        palette_actions(
+            query,
+            None,
+            &Vec::from_iter(jump),
+            workspace,
+            config,
+            false,
+            &[],
+        )
     }
 
     #[test]
@@ -1413,7 +1564,7 @@ mod tests {
     fn enter_on_the_jump_commands_folder_opens_it_as_a_project() {
         let mut runtime = palette_runtime();
         press(&mut runtime, Key::Text("site".into()), Mods::default());
-        runtime.state.palette.jump.query = "site".to_owned();
+        runtime.state.palette.jump.query = Some("site".to_owned());
         runtime.state.palette.jump.found = Some(PathBuf::from("/dev/site"));
         press(&mut runtime, Key::Enter, Mods::default());
         let workspace = &runtime.state.workspace;
@@ -1593,7 +1744,7 @@ mod tests {
     fn jump_runtime() -> Runtime<State> {
         let mut runtime = palette_runtime();
         press(&mut runtime, Key::Text("site".into()), Mods::default());
-        runtime.state.palette.jump.query = "site".to_owned();
+        runtime.state.palette.jump.query = Some("site".to_owned());
         runtime.state.palette.jump.found = Some(PathBuf::from("/dev/site"));
         runtime
     }
@@ -1610,7 +1761,7 @@ mod tests {
             runtime.frame(1.0 / 60.0);
             runtime.frame(1.0 / 60.0);
         }
-        assert_eq!(runtime.state.palette.jump.query, "si");
+        assert_eq!(runtime.state.palette.jump.query.as_deref(), Some("si"));
         assert_eq!(runtime.wake_deadline(), runtime.state.palette.jump.due);
     }
 
@@ -1769,7 +1920,11 @@ mod tests {
             ..Page::loaded(Vec::new())
         });
         assert!(!poll_page(&mut runtime.state, &mut Tx::default()));
-        sender.send(Ok(Outcome::Rows(Vec::new()))).unwrap();
+        let rows = Outcome::Rows {
+            rows: Vec::new(),
+            requery: None,
+        };
+        sender.send(Ok(rows)).unwrap();
         assert!(poll_page(&mut runtime.state, &mut Tx::default()));
         assert!(runtime.state.palette.open);
         assert_eq!(runtime.state.palette.error.as_deref(), Some(NOTHING_FOUND));
@@ -1814,7 +1969,7 @@ mod tests {
     fn a_stale_jump_folder_is_not_offered() {
         let mut runtime = palette_runtime();
         press(&mut runtime, Key::Text("sit".into()), Mods::default());
-        runtime.state.palette.jump.query = "si".to_owned();
+        runtime.state.palette.jump.query = Some("si".to_owned());
         runtime.state.palette.jump.found = Some(PathBuf::from("/dev/site"));
         assert_eq!(runtime.state.jump_target(), None);
     }
@@ -2178,15 +2333,23 @@ mod tests {
     fn rejoining_the_main_window_is_offered_only_in_a_torn_off_window() {
         let workspace = one_project();
         let rejoins = |query, torn_off| {
-            palette_actions(query, None, &workspace, &Config::default(), torn_off, &[])
-                .into_iter()
-                .filter(|action| {
-                    matches!(
-                        action,
-                        Action::Command(Command::MoveToMainWindow | Command::MergeIntoMain)
-                    )
-                })
-                .count()
+            palette_actions(
+                query,
+                None,
+                &[],
+                &workspace,
+                &Config::default(),
+                torn_off,
+                &[],
+            )
+            .into_iter()
+            .filter(|action| {
+                matches!(
+                    action,
+                    Action::Command(Command::MoveToMainWindow | Command::MergeIntoMain)
+                )
+            })
+            .count()
         };
         for query in ["", "main"] {
             assert_eq!(rejoins(query, false), 0);

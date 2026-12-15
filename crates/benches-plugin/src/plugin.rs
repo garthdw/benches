@@ -38,6 +38,20 @@ pub struct Manifest {
     pub prefixes: Vec<PrefixContribution>,
     #[serde(default, rename = "row_action")]
     pub row_actions: Vec<RowActionContribution>,
+    #[serde(default, rename = "provider")]
+    pub providers: Vec<ProviderContribution>,
+}
+
+/// A search source asked, once typing pauses, for the subjects matching what the command centre
+/// is given, which it offers beside the jump command's folder.
+#[derive(Clone, Debug, Deserialize, JsonSchema, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct ProviderContribution {
+    pub id: String,
+    pub subject: SubjectKind,
+    /// How many characters must be typed before the plugin is asked. Defaults to 2.
+    pub min_chars: Option<usize>,
+    pub timeout: Option<String>,
 }
 
 /// A palette command, ranked with the built-in ones. It sets exactly one of `invoke` and `fill`.
@@ -71,6 +85,10 @@ pub struct PrefixContribution {
     pub label: String,
     /// The label when `{arg}` isn't empty. Defaults to `label`.
     pub label_with_arg: Option<String>,
+    /// Asks the plugin for rows matching `{arg}` once typing pauses, which replace this row
+    /// once they come. The row stays meanwhile, and Enter on it invokes the plugin as usual.
+    #[serde(default)]
+    pub dynamic: bool,
     pub when: Option<When>,
     pub busy: Option<String>,
     pub loading: Option<String>,
@@ -122,7 +140,7 @@ pub enum When {
 #[derive(Clone, Copy, Debug, Deserialize, JsonSchema, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum SubjectKind {
-    /// The jump command's folder.
+    /// A folder, such as the jump command's or a provider's.
     Folder,
 }
 
@@ -145,11 +163,14 @@ pub struct Request {
     /// A page row's `data`, echoed back when the row invokes the plugin.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub data: Option<Value>,
+    /// What is typed, for a `query`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub query: Option<String>,
     pub context: Context,
 }
 
 impl Request {
-    /// An `invoke` of `contribution` with no argument, subject or data, from no window.
+    /// An `invoke` of `contribution` with no argument, subject, data or query, from no window.
     pub fn new(id: u64, contribution: impl Into<String>) -> Self {
         Self {
             v: PROTOCOL_VERSION,
@@ -159,6 +180,7 @@ impl Request {
             arg: None,
             subject: None,
             data: None,
+            query: None,
             context: Context::default(),
         }
     }
@@ -168,6 +190,9 @@ impl Request {
 #[serde(rename_all = "snake_case")]
 pub enum Method {
     Invoke,
+    /// Asks for what matches `query`: rows for a dynamic prefix or a page the plugin filters,
+    /// subjects for a provider.
+    Query,
     Cancel,
 }
 
@@ -221,6 +246,36 @@ pub struct Response {
     pub id: u64,
     #[serde(flatten)]
     pub answer: Answer,
+    /// Who narrows a page of `rows` as the user types.
+    #[serde(default, skip_serializing_if = "Filter::is_host")]
+    pub filter: Filter,
+}
+
+impl Response {
+    pub fn new(id: u64, answer: Answer) -> Self {
+        Self {
+            id,
+            answer,
+            filter: Filter::Host,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum Filter {
+    /// The host ranks the rows it has against what is typed.
+    #[default]
+    Host,
+    /// The host sends a `query` with what is typed, once typing pauses, and shows the rows the
+    /// plugin answers with in its order. For lists too large to send whole.
+    Plugin,
+}
+
+impl Filter {
+    fn is_host(&self) -> bool {
+        *self == Filter::Host
+    }
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
@@ -230,6 +285,8 @@ pub enum Answer {
     Effects(Vec<Effect>),
     /// Show these as a page the user filters by typing.
     Rows(Vec<Row>),
+    /// A provider's finds, best first, offered as rows the host owns.
+    Subjects(Vec<Subject>),
     /// Shown in the palette's error line.
     Error(String),
 }
@@ -357,7 +414,7 @@ fn serve_lines(
                     Err(error) => Answer::Error(format!("Unreadable request: {error}")),
                 };
                 lock(running).remove(&id);
-                if let Err(error) = respond(Response { id, answer }) {
+                if let Err(error) = respond(Response::new(id, answer)) {
                     eprintln!("answer request {id}: {error}");
                 }
             });
@@ -512,15 +569,15 @@ hint = "worktrees"
             parse(
                 r#"{"id":7,"effects":[{"open_project":{"path":"/dev/site.feature-x"}},"close"]}"#
             ),
-            Response {
-                id: 7,
-                answer: Answer::Effects(vec![
+            Response::new(
+                7,
+                Answer::Effects(vec![
                     Effect::OpenProject {
                         path: PathBuf::from("/dev/site.feature-x")
                     },
                     Effect::Close
                 ]),
-            }
+            )
         );
         assert_eq!(
             parse(r#"{"id":7,"error":"✗ Branch feature-x already exists"}"#).answer,
@@ -532,9 +589,14 @@ hint = "worktrees"
                 {"label":"feature","keywords":["/dev/site.feature"],"enter":{"invoke":"open"}}
             ]}"#,
         );
+        assert_eq!(rows.filter, Filter::Host);
         let Answer::Rows(rows) = rows.answer else {
             panic!("not rows");
         };
+        assert_eq!(
+            parse(r#"{"id":9,"rows":[],"filter":"plugin"}"#).filter,
+            Filter::Plugin
+        );
         assert_eq!(rows[0].data, Some(serde_json::json!({"path": "/dev/site"})));
         assert_eq!(
             rows[1].enter,
@@ -573,7 +635,7 @@ hint = "worktrees"
             .collect();
         assert_eq!(responses.len(), 3, "{responses:?}");
         assert!(
-            matches!(&responses[2], Response { id: 1, answer: Answer::Error(text) } if text == "slow")
+            matches!(&responses[2], Response { id: 1, answer: Answer::Error(text), .. } if text == "slow")
         );
         let unreadable = responses.iter().find(|response| response.id == 3).unwrap();
         assert!(

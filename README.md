@@ -19,7 +19,9 @@ Ghostty config for its font and theme.
   one of the current project's (`wts [filter]`, or `⌘↵` on a jump folder), or run a `!command` in a
   new tab, completed from your shell history. `⌘↵` on a worktree moves the current project and its
   focused shell there instead. Worktrunk's rows come from a bundled plugin and appear once `wt` is
-  installed.
+  installed. Another bundled plugin adds the folders that [zoxide](https://github.com/ajeetdsouza/zoxide)
+  and [`to`](https://github.com/joehillen/to-fish) bookmarks know for what you type, once
+  `zoxide` is installed.
 - A git overlay (`⌘G`, `lazygit` by default).
 - Find in scrollback (`⌘F`), jump between prompts (`⌘↑`/`⌘↓`), and select the last command's output.
 - Ghostty's selection: double-click a word or a whole URL, triple-click a line or `⌘`-triple-click
@@ -84,7 +86,7 @@ sudo apt install build-essential libxkbcommon0 libxkbcommon-x11-0 mesa-vulkan-dr
 cargo run --release
 ```
 
-`cargo run` leaves out the bundled worktrunk plugin and Ghostty's terminfo entry. To install both
+`cargo run` leaves out the bundled plugins and Ghostty's terminfo entry. To install them
 with the app, into `~/.local` or another prefix whose `bin` is on your `PATH`:
 
 ```sh

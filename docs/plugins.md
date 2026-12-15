@@ -1,6 +1,6 @@
 # Command palette plugins
 
-Status: phases 1 to 3 implemented, and phase 4's persistent mode: the host runs plugins once per request or keeps them running, and worktrunk is a bundled persistent plugin.
+Status: phases 1 to 4 implemented: the host runs plugins once per request or keeps them running, with dynamic prefixes, pages the plugin filters and providers; worktrunk and places (`to` bookmarks and zoxide) are bundled persistent plugins.
 
 Plugins are separate executables described by a `plugin.toml` manifest and spoken to in JSON Lines. They return rows and effects, and the palette stays the only code that touches UI. Worktrunk (`wt`, `wts`, ⌘↵ worktrees on a jump folder) becomes the first plugin, with no visible change.
 
@@ -28,7 +28,7 @@ A plugin adds **contributions** to the palette; the host owns the rows and runs 
 | `command` | A static palette command, fuzzy-ranked with `COMMANDS`; `fill` prefills the input or `invoke` runs the plugin | Only with `invoke` | Open worktree…, Create worktree… |
 | `prefix` | Claims a query prefix. A template row (label + `arg` pattern) or a dynamic, debounced `query` | Template: on Enter only | `wt <branch>`, `wts [filter]` |
 | `row_action` | A secondary action on a host **subject** row, bound to ⌘↵ or shown as an alternative | On invoke | ⌘↵ worktrees on a jump folder |
-| `provider` (phase 4) | A debounced search source merged into ordinary queries, yielding subjects | Per lookup | The jump command |
+| `provider` | A debounced search source merged into ordinary queries, yielding subjects | Per lookup | The jump command; the bundled places plugin |
 
 - **Subject**: a typed row the host owns, passed to plugins as context: `folder{path}`, `project{index,root,name}`, `tab`, `tray`.
 - **Page**: a sub-list pushed by an invoke that returns rows, filtered on its visible labels as the user types (see [Filtering pages](#filtering-pages)); Esc pops. Generalises `WorktreeChoice`.
@@ -42,7 +42,7 @@ A page filters on what each row shows, so every keystroke visibly narrows the li
 - **Host-side by default**: each keystroke ranks the page's rows with `fuzzy_match`, the scorer commands use, against the row's `label` and optional `detail`. Rows that don't match are hidden, best match first, with no round trip to the plugin.
 - **Highlighting**: matched characters are drawn emphasised, so it's clear why a row stayed.
 - **`keywords`**: a row may list extra words that match but aren't shown, such as a full path. A keyword-only match ranks below any label match.
-- **`"filter":"plugin"`**: a page too large to send whole asks the host to send a debounced `query` with the typed text instead. It reuses the `Lookup` the jump command uses.
+- **`"filter":"plugin"`**: a page too large to send whole answers its rows with `"filter":"plugin"`. The host then sends a debounced `query` with the typed text, through the `Lookup` the jump command uses, and shows the rows that come back in the plugin's order, highlighting what matches without hiding the rest.
 - **Selection**: it stays on the same row while that row still matches, else returns to the top, as `poll_selection` does for the main list.
 
 ## Manifest
@@ -97,7 +97,9 @@ hint = "worktrees"
 
 - **`arg`** defaults to `^$`, so a prefix without one matches only itself. `{arg}` is the query after the prefix, trimmed, and a page the call opens starts filtered by it, as `wts feat` does.
 - **`busy`** keeps the palette busy until the plugin answers, and Esc cancels it. Without it, a page shows `loading` while the plugin runs.
-- **`subject`** is only `folder` (the jump command's folder) for now, and `chord` only `mod+enter`. A plugin's row action replaces the built-in one for its subject.
+- **`dynamic = true`** on a prefix sends a `query` with `{arg}` once typing pauses. The template row shows until the rows come back and replace it, and Enter on the template row still invokes the prefix. A query that fails is only logged, as typing goes on.
+- **`subject`** is only `folder` (the jump command's or a provider's folder) for now, and `chord` only `mod+enter`. A plugin's row action replaces the built-in one for its subject.
+- **`[[provider]]`** (`id`, `subject = "folder"`, `min_chars`, default 2, and `timeout`) is sent a `query` with the command centre's text once typing pauses. Every provider is asked side by side, and their folders, in plugin order without repeats and at most five, rank right after the jump command's folder as `Open project …` rows, which take the folder's row actions. A provider is asked after each pause, so it suits `mode = "persistent"`.
 - **Errors**: a manifest that fails to parse or check leaves that plugin out and is named in a banner; the rest still load.
 
 ## Protocol v1
@@ -120,7 +122,11 @@ Plugin to host:
 {"id":7,"effects":[{"open_project":{"path":"/dev/site.feature-x"}}]}
 {"id":7,"error":"✗ Branch feature-x already exists"}
 {"id":9,"rows":[{"label":"main  ~/dev/site","data":{"path":"/dev/site"},"enter":[{"open_project":{"path":"/dev/site"}}]}]}
+{"id":10,"rows":[…],"filter":"plugin"}
+{"id":11,"subjects":[{"folder":{"path":"/dev/site"}}]}
 ```
+
+A `query` carries the call's `contribution`, `arg`, `subject` and `data` as the invoke did, plus `query`, and is answered with rows, or with `subjects` for a provider, whose `contribution` is its `id`.
 
 A row's `enter`, and the `enter` of its optional `alt` (`{"hint":…,"enter":…}`, run by ⌘↵), is either an inline effect list (no round trip) or `{"invoke":"<contribution>"}`, with the row's `data` echoed back. A row's invoke runs as the call that showed it did, busy or as a page, with its timeout. Today's `fallback_to_root` moves into the plugin: `list` on a folder that isn't a repository returns `open_project` on that folder instead of rows.
 
