@@ -105,15 +105,24 @@ fn holds(when: Option<When>, workspace: &Workspace, torn_off: bool) -> bool {
     }
 }
 
-/// The rows of the prefixes `query` starts with.
+/// The rows of the prefixes `query` starts with, a dynamic prefix's replaced by the rows its
+/// plugin `answered` its call with, once it has.
 pub(crate) fn prefix_actions(
     query: &str,
+    answered: Option<(&PluginCall, &[PageRow])>,
     plugins: &[Plugin],
     workspace: &Workspace,
     torn_off: bool,
 ) -> Vec<Action> {
     let calls = prefix_calls(query, plugins, workspace, torn_off).into_iter();
-    calls.map(|(_, call)| Action::Plugin(call)).collect()
+    calls
+        .flat_map(|(dynamic, call)| match answered {
+            Some((answered, rows)) if dynamic && !rows.is_empty() && *answered == call => {
+                rows.iter().map(|row| row.action.clone()).collect()
+            }
+            _ => vec![Action::Plugin(call)],
+        })
+        .collect()
 }
 
 /// The first dynamic prefix `query` starts with, whose plugin is asked for rows to replace it.
@@ -123,10 +132,9 @@ pub(crate) fn dynamic_prefix(
     workspace: &Workspace,
     torn_off: bool,
 ) -> Option<PluginCall> {
-    let calls = prefix_calls(query, plugins, workspace, torn_off).into_iter();
-    calls
-        .filter_map(|(dynamic, call)| dynamic.then_some(call))
-        .next()
+    prefix_calls(query, plugins, workspace, torn_off)
+        .into_iter()
+        .find_map(|(dynamic, call)| dynamic.then_some(call))
 }
 
 /// The calls of the prefixes `query` starts with, each with whether it is dynamic.
@@ -580,7 +588,15 @@ esac"#;
     fn a_prefix_offers_its_row_first_with_its_label_filled_in() {
         let (_dir, plugins) = stub();
         let actions = |query, workspace: &Workspace| {
-            palette_actions(query, None, workspace, &Config::default(), false, &plugins)
+            palette_actions(
+                query,
+                None,
+                None,
+                workspace,
+                &Config::default(),
+                false,
+                &plugins,
+            )
         };
         let workspace = one_project();
         assert_eq!(
@@ -611,6 +627,7 @@ esac"#;
         let actions = |query| {
             palette_actions(
                 query,
+                None,
                 None,
                 &one_project(),
                 &Config::default(),
@@ -840,7 +857,7 @@ esac"#;
     fn a_plugin_row_action_takes_command_enter_on_the_jump_folder() {
         let (dir, mut runtime) = plugin_runtime();
         press(&mut runtime, Key::Text("site".into()), Mods::default());
-        runtime.state.palette.jump.query = "site".to_owned();
+        runtime.state.palette.jump.query = Some("site".to_owned());
         runtime.state.palette.jump.found = Some(PathBuf::from("/dev/site"));
         runtime.invalidate();
         runtime.frame(0.0);
@@ -880,7 +897,15 @@ esac"#;
     /// The worktrunk call `query` offers first, if any.
     fn worktrunk_call(query: &str, workspace: &Workspace) -> Option<PluginCall> {
         let plugins = worktrunk();
-        let actions = palette_actions(query, None, workspace, &Config::default(), false, &plugins);
+        let actions = palette_actions(
+            query,
+            None,
+            None,
+            workspace,
+            &Config::default(),
+            false,
+            &plugins,
+        );
         match actions.into_iter().next() {
             Some(Action::Plugin(call)) => Some(call),
             _ => None,
@@ -957,10 +982,18 @@ esac"#;
     fn worktree_commands_are_searchable_only_with_a_project() {
         let plugins = worktrunk();
         let labels = |query, workspace: &Workspace| -> Vec<String> {
-            palette_actions(query, None, workspace, &Config::default(), false, &plugins)
-                .iter()
-                .map(label)
-                .collect()
+            palette_actions(
+                query,
+                None,
+                None,
+                workspace,
+                &Config::default(),
+                false,
+                &plugins,
+            )
+            .iter()
+            .map(label)
+            .collect()
         };
         for (query, command) in [
             ("open worktree", "Open worktree…"),
