@@ -23,6 +23,9 @@ enum Stage {
     #[default]
     Starting,
     Running(Pid),
+    /// Waiting on a process that isn't its own to end, such as a persistent plugin, which this
+    /// tells to stop waiting instead.
+    Waiting(Box<dyn FnOnce() + Send>),
     /// Cancelled or finished, so a late `cancel` signals nothing.
     Done,
 }
@@ -35,8 +38,28 @@ impl Cancel {
         let mut stage = self.lock();
         match std::mem::replace(&mut *stage, Stage::Done) {
             Stage::Running(group) => killpg(group, Signal::SIGKILL).context("cancel"),
+            Stage::Waiting(stop) => {
+                stop();
+                Ok(())
+            }
             Stage::Starting | Stage::Done => Ok(()),
         }
+    }
+
+    /// Runs `stop` should this be cancelled before `finish_waiting`, unless it already was,
+    /// which returns false.
+    pub fn wait_with(&self, stop: impl FnOnce() + Send + 'static) -> bool {
+        let mut stage = self.lock();
+        let starting = matches!(*stage, Stage::Starting);
+        if starting {
+            *stage = Stage::Waiting(Box::new(stop));
+        }
+        starting
+    }
+
+    /// Ends a `wait_with`, after which `cancel` does nothing.
+    pub fn finish_waiting(&self) {
+        *self.lock() = Stage::Done;
     }
 
     /// Records the command's process group, unless it was cancelled before it started.
@@ -162,7 +185,7 @@ pub fn run_with_input(
 
 /// Blocks until the child `pid` exits, leaving it unreaped, so its process group's id stays
 /// reserved while `run` may still signal the group.
-fn wait_for_exit(pid: Pid) -> io::Result<()> {
+pub fn wait_for_exit(pid: Pid) -> io::Result<()> {
     loop {
         // SAFETY: zeroes are a valid `siginfo_t`.
         let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
@@ -185,7 +208,7 @@ fn wait_for_exit(pid: Pid) -> io::Result<()> {
     }
 }
 
-fn read_from_start(file: &mut File) -> Result<Vec<u8>> {
+pub fn read_from_start(file: &mut File) -> Result<Vec<u8>> {
     let mut printed = Vec::new();
     file.rewind()
         .and_then(|()| file.read_to_end(&mut printed))

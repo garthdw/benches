@@ -61,6 +61,21 @@
       ],
       "type": "object"
     },
+    "Mode": {
+      "description": "How the host runs the plugin.",
+      "oneOf": [
+        {
+          "const": "oneshot",
+          "description": "Once per request, which reads one request and exits.",
+          "type": "string"
+        },
+        {
+          "const": "persistent",
+          "description": "Started on the first request and kept for the rest, answering each by its `id` in\nwhatever order they finish, until its stdin closes. Reload Config restarts it.",
+          "type": "string"
+        }
+      ]
+    },
     "PrefixContribution": {
       "additionalProperties": false,
       "description": "A row offered once the query starts with `prefix` and the rest of it matches `arg`.",
@@ -222,6 +237,9 @@
     "exec": {
       "description": "The executable, in the plugin's folder or beside the Benches executable, else found by\nthe login shell.",
       "type": "string"
+    },
+    "mode": {
+      "$ref": "#/$defs/Mode"
     },
     "name": {
       "description": "Unique among plugins. A user plugin overrides a bundled one with the same name.",

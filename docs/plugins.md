@@ -1,6 +1,6 @@
 # Command palette plugins
 
-Status: phases 1 to 3 implemented: the host and oneshot runner load plugins, and worktrunk is a bundled plugin.
+Status: phases 1 to 3 implemented, and phase 4's persistent mode: the host runs plugins once per request or keeps them running, and worktrunk is a bundled persistent plugin.
 
 Plugins are separate executables described by a `plugin.toml` manifest and spoken to in JSON Lines. They return rows and effects, and the palette stays the only code that touches UI. Worktrunk (`wt`, `wts`, ⌘↵ worktrees on a jump folder) becomes the first plugin, with no visible change.
 
@@ -54,6 +54,7 @@ name = "worktrunk"
 description = "Git worktrees through Worktrunk's `wt`"
 exec = "benches-worktrunk"   # in the plugin dir or beside Benches, else resolved by the login shell
 requires = ["wt"]            # hidden unless `command -v wt` succeeds (checked once, cached)
+mode = "persistent"          # kept running across requests; defaults to "oneshot"
 
 [[command]]
 id = "open"
@@ -134,7 +135,8 @@ palette (UI thread) --invoke/query--> PluginHost --> worker thread --> plugin pr
 ```
 
 - **oneshot** (default, phase 2): spawn per request through the login shell in the plugin's folder, request on stdin, response on stdout, exit. A run that fails without answering shows its last stderr line. Cancel kills the process group, as `process::Cancel` does.
-- **persistent** (phase 4, `mode = "persistent"`): spawned lazily once per app, requests multiplexed by `id`, `cancel` messages, restarted on exit, killed on Reload Config. It removes the login-shell start per call: `fish -l -i -c true` measured 60–170 ms, `wt list` 250 ms end to end.
+- **persistent** (phase 4, `mode = "persistent"`): started through the login shell on the first request, then kept for the app's life. Requests are multiplexed by `id` and may be answered in any order. A timed-out or cancelled request is sent a `cancel` line and its late answer is dropped; the process keeps running. When it exits, every waiting request fails with its last stderr line and the next request starts it again. Reload Config ends the old process group, and a plugin should exit when its stdin closes. Exit is noticed by waiting on the process, not by its stdout closing, which a child another thread forks can briefly hold open on macOS. It removes the login-shell start per call: `fish -l -i -c true` measured 60–170 ms, `wt list` 250 ms end to end.
+- **`benches_plugin::serve`**: a Rust plugin's loop for either mode, answering each request on its own thread and skipping `cancel` lines, so a request it already started runs to the end with its answer dropped.
 - **Timeouts**: the manifest's `timeout`, defaulting to 5 s like `JUMP_TIMEOUT`.
 - **Sharing**: one `PluginHost` per app, shared across windows through an `Arc` as `Fleet` is. Stale responses are dropped by `id`.
 

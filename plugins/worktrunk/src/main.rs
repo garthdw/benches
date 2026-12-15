@@ -1,36 +1,25 @@
 //! Benches' worktrunk plugin: lists and creates git worktrees with Worktrunk's `wt`, as
 //! `plugin.toml` offers. See `docs/plugins.md` for the protocol.
 
-use std::io::BufRead;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
 use anyhow::{Context, Result, anyhow, bail};
 use benches_plugin::{
-    Alternative, Answer, Effect, Enter, Request, Response, Row, Subject, abbreviate_home,
+    Alternative, Answer, Effect, Enter, Request, Row, Subject, abbreviate_home, serve,
     strip_escapes,
 };
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 
 fn main() -> Result<()> {
-    let mut line = String::new();
-    std::io::stdin()
-        .lock()
-        .read_line(&mut line)
-        .context("read the request")?;
-    let request: Request = serde_json::from_str(&line).context("parse the request")?;
     // Worktrunk's shell integration runs `WORKTRUNK_BIN` in place of `wt`.
     let program =
         std::env::var_os("WORKTRUNK_BIN").map_or_else(|| PathBuf::from("wt"), PathBuf::from);
-    let answer =
-        answer(&request, &program).unwrap_or_else(|error| Answer::Error(format!("{error:#}")));
-    let response = Response {
-        id: request.id,
-        answer,
-    };
-    println!("{}", serde_json::to_string(&response)?);
-    Ok(())
+    serve(|request| {
+        answer(request, &program).unwrap_or_else(|error| Answer::Error(format!("{error:#}")))
+    })
+    .context("serve requests")
 }
 
 /// Answers `request`, running `wt` as `program`.

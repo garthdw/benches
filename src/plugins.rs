@@ -575,6 +575,29 @@ esac"#;
     }
 
     #[test]
+    fn a_persistent_plugin_answers_a_page_and_its_rows_from_one_process() {
+        let manifest = MANIFEST.replace("exec = \"run\"", "exec = \"run\"\nmode = \"persistent\"");
+        let body = SCRIPT.strip_prefix("read -r line\n").unwrap();
+        let script = format!("echo $$ >> pids\nwhile read -r line; do\n{body}\ndone");
+        let dir = stub_plugin(&manifest, &script);
+        let (plugins, errors) = plugins::discover(&[dir.path().to_owned()], &[]);
+        assert!(errors.is_empty(), "{errors:?}");
+        let mut runtime = palette_runtime();
+        runtime.state.fleet.set_plugins(plugins);
+        type_and_enter(&mut runtime, "stub feature");
+        wait_for_answer(&mut runtime);
+        press(&mut runtime, Key::Enter, Mods::default());
+        wait_for_answer(&mut runtime);
+        let workspace = &runtime.state.workspace;
+        assert_eq!(
+            workspace.projects.last().unwrap().root,
+            Path::new("/dev/feature")
+        );
+        let pids = std::fs::read_to_string(dir.path().join("stub/pids")).unwrap();
+        assert_eq!(pids.lines().count(), 1, "{pids}");
+    }
+
+    #[test]
     fn command_enter_runs_a_rows_alternative_which_moves_the_project() {
         let (_dir, mut runtime) = plugin_runtime();
         let projects = runtime.state.workspace.projects.len();

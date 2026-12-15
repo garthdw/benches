@@ -3,6 +3,8 @@ name = "worktrunk"
 description = "Git worktrees through Worktrunk's `wt`"
 exec = "benches-worktrunk"
 requires = ["wt"]
+# Kept running, so a call skips starting the login shell.
+mode = "persistent"
 
 [[command]]
 id = "open"
