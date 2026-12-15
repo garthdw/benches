@@ -5,8 +5,8 @@ description: libghostty-vt Rust bindings as used by Benches - threading, render 
 
 # libghostty-vt
 
-Verified against libghostty-rs rev `0d92d01` (the pin in `Cargo.toml`). The API is marked unstable upstream, so if the pin has moved, check anything you rely on.
-Source: `~/.cargo/git/checkouts/libghostty-rs-28fee7453bdb2b25/0d92d01/crates/libghostty-vt/src`.
+Verified against libghostty-rs rev `6759524` (the pin in `Cargo.toml`; libghostty-vt 1.1.0). The API is marked unstable upstream, so if the pin has moved, check anything you rely on.
+Source: `~/.cargo/git/checkouts/libghostty-rs-28fee7453bdb2b25/6759524/crates/libghostty-vt/src`.
 
 ## Threading
 
