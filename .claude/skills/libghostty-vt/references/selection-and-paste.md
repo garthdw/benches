@@ -4,7 +4,7 @@
 
 A `selection::gesture::Gesture` per terminal interprets pointer streams. Reusable events: `PressEvent`, `DragEvent`, `ReleaseEvent`, `AutoscrollTickEvent`, `DeepPressEvent`. All use surface-pixel positions and a `GridRef` from `terminal.grid_ref(point::Point::Viewport(point::Coordinate { x, y }))`.
 
-- Press: `set_position(x, y)?`, `set_time(dur)?`, `set_repeat_interval(dur)?`, `set_repeat_distance(px)?`, then `apply(&mut gesture, &terminal, grid_ref)? -> Option<Selection>`. **Without `set_time` only single-click works.** Default behaviours: cell, word, line.
+- Press: `set_position(x, y)?`, `set_time(dur)?`, `set_repeat_interval(dur)?`, `set_repeat_distance(px)?`, then `apply(&mut gesture, &terminal, grid_ref)? -> Option<Selection>`. **Without `set_time` only single-click works.** Default behaviours: cell, word, line. A line selection (press or drag) spans the whole row, leading and trailing blanks included; the Plain formatter still trims the trailing ones when copying.
 - Drag: `set_position`, `set_rectangle`, then `apply(gesture, terminal, grid_ref, Geometry { columns, cell_width, padding_left, screen_height })`.
 - Release: `apply(gesture, terminal, Option<GridRef>)`, returns nothing.
 - Autoscroll: poll `gesture.autoscroll(&terminal)? -> Autoscroll::{None, Up, Down}` and drive `AutoscrollTickEvent::apply(gesture, terminal, viewport: point::Coordinate, geometry)` on a timer.

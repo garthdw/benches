@@ -1,6 +1,6 @@
 # Headless CLI
 
-Rune intercepts these flags on the app binary and renders with no window. The compositor still runs, on the same native Metal backend as the window; `RUNE_GPU_BACKEND=wgpu` forces wgpu-hal. At `4918969` the `fixture`, `unicode` and `tray` scenes snap byte-identical on both. Between `3541595` and `ea50a8f`, 20 of the 28 `SCENES` snap byte-identical on macOS; `empty`, `palette*`, `worktrees`, `lazygit` and `progress` differ. A release build parses these flags only with `--features tooling`; without it every argument goes to the app.
+Rune intercepts these flags on the app binary and renders with no window. The compositor still runs, on the same native Metal backend as the window. Benches leaves out Rune's `wgpu-metal-fallback`, so `RUNE_GPU_BACKEND=wgpu` exits with `GpuBackend::Wgpu requires Rune's wgpu-metal-fallback feature on Apple targets`. Between `ea50a8f` and `3b71da0` (with libghostty-vt 1.1.0), all 29 `SCENES` snap byte-identical on macOS. Rune parses these flags only where `dev_tooling_enabled()` holds: a debug build with Rune's `devtools` feature, which Benches enables, or a release build with Benches' `tooling` feature. Otherwise every argument goes to the app and a real window opens. Snaps are encoded through Rune's `png` feature, which Benches also enables.
 
 Unlike a test `Runtime::new`, a headless run builds the runtime from the `App`, so `poll`, `on_key`, `setup` and the `App` hooks (`on_focus`, `on_modifiers`, `on_ime`, `on_visibility`, `modifier_keys`) all apply; a script's `{"focus": false}` reaches `on_window_focus`.
 
@@ -16,7 +16,7 @@ cargo run -- --snap "$SCRATCH/out.png" --scene fixture --size 960x640 --scale 2
 | `--crop KEY\|x,y,w,h` | Crop `--snap`, `--video`, `--out` or `--strip` to an element's key or path, or a rect in points |
 | `--size WxH`, `--scale N`, `--theme dark\|light` | Viewport in points, device scale (default 2), appearance |
 | `--script FILE.json` | Replay timestamped input |
-| `--tree out.json` | Element tree with animated values. `rune::tooling::set_tree_hook(f)`, `f: Fn(&mut serde_json::Value)`, edits each tree before it's written, to attach app state |
+| `--tree out.json` | Element tree with animated values. Its `"warnings"` list key warnings and layout overflow (`overflow: PATH Npt past its parent`, as `Runtime::overflow_warnings`); at `--size 240x200` Benches' tab strip tabs overflow, at 960x640 nothing does. `rune::tooling::set_tree_hook(f)`, `f: Fn(&mut serde_json::Value)`, edits each tree before it's written, to attach app state |
 | `--tree-at T1,T2,...` | Also write `out.<i>.json` at each time (seconds or `mark:NAME±S`) in one run; needs `--tree` |
 | `--settle` | Before each captured frame (`--snap`, `--tree`, and every `--video`, `--out`, `--strip` or `--frames` frame, honouring `--start` and `--every`), run up to 3 zero-dt layout passes, then wait for `App::settle_ready(timeout, \|state\| …)` if the app set one (Benches doesn't): zero-dt frames that drain `AppHandle::update`s until it holds or times out, per frame. A timeout warns on stderr per frame plus an end-of-run summary, and `--tree` records `"settle"` |
 | `--window KEY`, `--list-windows` | Capture the window keyed `KEY` (`--list-windows` lists them); with it, `--script` keys, focus and pointer capture resolve in that window only, so a missing key fails instead of hitting the main window. An event's own `"window"` picks another |
@@ -34,7 +34,7 @@ cargo run -- --snap "$SCRATCH/out.png" --scene fixture --size 960x640 --scale 2
 
 `--script` takes a JSON array or `{"events": [...]}`. Each event has `t` (seconds). `t`, `hold`, `gap`, `every`, `hover` and `wait_s` must lie in 0 s to a day, and a `drag`'s `dur` at most 600 s; anything else stops the run naming the field. Forms confirmed:
 
-- `{"focus": false}`, `{"menu": "item"}`, `{"reopen": true}`, `{"open_url": "myapp://..."}`, `{"close_request": true}`, `{"quit_request": true}` (optional `"reason"`: `user`, `session_end`)
+- `{"focus": false}`, `{"menu": "item"}`, `{"reopen": true}`, `{"open_url": "myapp://..."}`, `{"close_request": true}`, `{"quit_request": true}` (optional `"reason"`: `user`, `update`, `session_end`, `unknown`)
 - `{"focus_key": K, "ring": true}` focuses an element
 - `"window": KEY` on an event, or `{"type": "window", "key": KEY}` on its own, switches the window later events go to
 - `{"physical": "alt+e", "repeat": false}`: press, release, then modifiers up
@@ -64,6 +64,6 @@ HOME="$SCRATCH/home" XDG_CONFIG_HOME="$SCRATCH/home/.config" target/debug/benche
 
 ## `--inspect-socket`
 
-`--inspect-socket PATH` (or `RUNE_INSPECT_SOCKET`; debug builds or the `tooling` feature) serves newline-delimited JSON-RPC 2.0 on an owner-only Unix socket, to look at and drive a running app step by step instead of scripting it ahead. It targets the real window, or a headless run with `--realtime`, `--duration` or `--max-duration`, and can't combine with the one-shot capture, script or listing flags. `--inspect-background` keeps driven windows from activating. A real window needs the same `HOME` and `XDG_CONFIG_HOME` isolation as above.
+`--inspect-socket PATH` (or `RUNE_INSPECT_SOCKET`; the same builds as the headless flags) serves newline-delimited JSON-RPC 2.0 on an owner-only Unix socket, to look at and drive a running app step by step instead of scripting it ahead. It targets the real window, or a headless run with `--realtime`, `--duration` or `--max-duration`, and can't combine with the one-shot capture, script or listing flags. `--inspect-background` keeps driven windows from activating. A real window needs the same `HOME` and `XDG_CONFIG_HOME` isolation as above.
 
 The client is `rune inspect --socket PATH` (from `crates/rune-cli`) with `hello`, `windows`, `tree`, `tree-diff`, `action`, `input`, `snap OUT.png`, `wait --key K`, `clock` or `call`. `input` takes `--script` events and runs them all at once, ignoring the gaps between their times, unless the raw call sets `"paced": true`.
