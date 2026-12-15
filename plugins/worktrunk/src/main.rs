@@ -2,11 +2,11 @@
 //! `plugin.toml` offers. See `docs/plugins.md` for the protocol.
 
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output, Stdio};
+use std::process::{Command, Output};
 
 use anyhow::{Context, Result, anyhow, bail};
 use benches_plugin::{
-    Alternative, Answer, Effect, Enter, Request, Row, Subject, abbreviate_home, serve,
+    Alternative, Answer, Cancelled, Effect, Enter, Request, Row, Subject, abbreviate_home, serve,
     strip_escapes,
 };
 use serde::Deserialize;
@@ -16,23 +16,40 @@ fn main() -> Result<()> {
     // Worktrunk's shell integration runs `WORKTRUNK_BIN` in place of `wt`.
     let program =
         std::env::var_os("WORKTRUNK_BIN").map_or_else(|| PathBuf::from("wt"), PathBuf::from);
-    serve(|request| {
-        answer(request, &program).unwrap_or_else(|error| Answer::Error(format!("{error:#}")))
+    serve(|request, cancelled| {
+        let wt = Wt {
+            program: &program,
+            cancelled: cancelled.clone(),
+        };
+        answer(request, &wt).unwrap_or_else(|error| Answer::Error(format!("{error:#}")))
     })
     .context("serve requests")
 }
 
-/// Answers `request`, running `wt` as `program`.
-fn answer(request: &Request, program: &Path) -> Result<Answer> {
+/// How to run `wt`: as `program`, ended when the host cancels the request.
+struct Wt<'a> {
+    program: &'a Path,
+    cancelled: Cancelled,
+}
+
+impl Wt<'_> {
+    fn run(&self, root: &Path, args: &[&str]) -> Result<Output> {
+        self.cancelled
+            .output(Command::new(self.program).args(args).current_dir(root))
+            .with_context(|| format!("run {} in {}", self.program.display(), root.display()))
+    }
+}
+
+fn answer(request: &Request, wt: &Wt) -> Result<Answer> {
     match (request.contribution.as_str(), &request.subject) {
         // A jump folder needn't be a repository, so one without worktrees opens itself.
-        ("list", Some(Subject::Folder { path })) => Ok(match rows(program, path) {
+        ("list", Some(Subject::Folder { path })) => Ok(match rows(wt, path) {
             rows if rows.is_empty() => Answer::Effects(vec![open_project(path.clone())]),
             rows => Answer::Rows(rows),
         }),
         ("list", None) => {
             let root = project_root(request)?;
-            match rows(program, root) {
+            match rows(wt, root) {
                 rows if rows.is_empty() => bail!("No worktrees found in {}", abbreviate_home(root)),
                 rows => Ok(Answer::Rows(rows)),
             }
@@ -40,7 +57,7 @@ fn answer(request: &Request, program: &Path) -> Result<Answer> {
         ("create", _) => {
             let root = project_root(request)?;
             let branch = request.arg.as_deref().context("No branch to create")?;
-            let path = create_worktree(program, root, branch)?;
+            let path = create_worktree(wt, root, branch)?;
             Ok(Answer::Effects(vec![open_project(path)]))
         }
         (contribution, _) => bail!("worktrunk has no “{contribution}”"),
@@ -62,8 +79,8 @@ fn open_project(path: PathBuf) -> Effect {
 
 /// A worktree's branch and path, which Enter opens as a project and ⌘↵ moves the current project to. A folder that isn't a
 /// repository has none, and nor does one `wt` fails on.
-fn rows(program: &Path, root: &Path) -> Vec<Row> {
-    let worktrees = worktrees(program, root).unwrap_or_else(|error| {
+fn rows(wt: &Wt, root: &Path) -> Vec<Row> {
+    let worktrees = worktrees(wt, root).unwrap_or_else(|error| {
         eprintln!("wt list: {error:#}");
         Vec::new()
     });
@@ -113,8 +130,8 @@ struct WorktreePath {
 }
 
 /// Lists the worktrees of the repository at `root` with `wt list`.
-fn worktrees(program: &Path, root: &Path) -> Result<Vec<Worktree>> {
-    let output = run(program, root, &["list", "--format=json"])?;
+fn worktrees(wt: &Wt, root: &Path) -> Result<Vec<Worktree>> {
+    let output = wt.run(root, &["list", "--format=json"])?;
     if !output.status.success() {
         return Ok(Vec::new());
     }
@@ -138,23 +155,14 @@ struct Created {
 
 /// Creates `branch` and its worktree with `wt switch --create` in the repository at `root`, and
 /// returns the worktree's path. `wt` runs the project's hooks first, so this can take a while.
-fn create_worktree(program: &Path, root: &Path, branch: &str) -> Result<PathBuf> {
+fn create_worktree(wt: &Wt, root: &Path, branch: &str) -> Result<PathBuf> {
     let args = ["switch", "--create", "--no-cd", "--format=json", branch];
-    let output = run(program, root, &args)?;
+    let output = wt.run(root, &args)?;
     if !output.status.success() {
         return Err(anyhow!(failure_reason(&output.stderr)));
     }
     let created: Created = first_json(&output.stdout).context("parse wt switch")?;
     Ok(created.path)
-}
-
-fn run(program: &Path, root: &Path, args: &[&str]) -> Result<Output> {
-    Command::new(program)
-        .args(args)
-        .current_dir(root)
-        .stdin(Stdio::null())
-        .output()
-        .with_context(|| format!("run {} in {}", program.display(), root.display()))
 }
 
 /// The first JSON value in `output`, which a hook may precede with lines of its own.
@@ -200,6 +208,16 @@ mod tests {
             ),
         );
         (dir, wt)
+    }
+
+    fn answer(request: &Request, program: &Path) -> Result<Answer> {
+        super::answer(
+            request,
+            &Wt {
+                program,
+                cancelled: Cancelled::default(),
+            },
+        )
     }
 
     fn recorded(dir: &tempfile::TempDir) -> String {
