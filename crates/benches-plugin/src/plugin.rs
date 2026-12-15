@@ -148,6 +148,22 @@ pub struct Request {
     pub context: Context,
 }
 
+impl Request {
+    /// An `invoke` of `contribution` with no argument, subject or data, from no window.
+    pub fn new(id: u64, contribution: impl Into<String>) -> Self {
+        Self {
+            v: PROTOCOL_VERSION,
+            id,
+            method: Method::Invoke,
+            contribution: contribution.into(),
+            arg: None,
+            subject: None,
+            data: None,
+            context: Context::default(),
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum Method {
@@ -474,14 +490,8 @@ hint = "worktrees"
     #[test]
     fn requests_and_responses_read_as_the_docs_show() {
         let request = Request {
-            v: PROTOCOL_VERSION,
-            id: 7,
-            method: Method::Invoke,
-            contribution: "create".to_owned(),
             arg: Some("feature-x".to_owned()),
-            subject: None,
-            data: None,
-            context: Context::default(),
+            ..Request::new(7, "create")
         };
         let line = serde_json::to_string(&request).unwrap();
         assert!(
@@ -537,17 +547,7 @@ hint = "worktrees"
     #[test]
     fn serve_answers_every_request_by_id_but_not_cancels() {
         let request = |id: u64, contribution: &str| {
-            serde_json::to_string(&Request {
-                v: PROTOCOL_VERSION,
-                id,
-                method: Method::Invoke,
-                contribution: contribution.to_owned(),
-                arg: None,
-                subject: None,
-                data: None,
-                context: Context::default(),
-            })
-            .unwrap()
+            serde_json::to_string(&Request::new(id, contribution)).unwrap()
         };
         let cancel = serde_json::to_string(&CancelRequest::new(1)).unwrap();
         let input = [
@@ -586,17 +586,7 @@ hint = "worktrees"
     fn a_cancel_ends_the_commands_its_request_runs() {
         let dir = tempfile::tempdir().unwrap();
         let pid_file = dir.path().join("pid");
-        let request = serde_json::to_string(&Request {
-            v: PROTOCOL_VERSION,
-            id: 1,
-            method: Method::Invoke,
-            contribution: "slow".to_owned(),
-            arg: None,
-            subject: None,
-            data: None,
-            context: Context::default(),
-        })
-        .unwrap();
+        let request = serde_json::to_string(&Request::new(1, "slow")).unwrap();
         let cancel = serde_json::to_string(&CancelRequest::new(1)).unwrap();
         // The request reads the cancel line only once its command has started.
         let (input, mut writer) = std::io::pipe().unwrap();

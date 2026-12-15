@@ -10,8 +10,7 @@ use benches_core::plugins::{self, Plugin};
 use benches_core::process::Cancel;
 use benches_platform::Link;
 use benches_plugin::{
-    Answer, Context, Effect, Enter, Method, PROTOCOL_VERSION, ProjectInfo, Request, Row, Subject,
-    SubjectKind, When,
+    Answer, Context, Effect, Enter, ProjectInfo, Request, Row, Subject, SubjectKind, When,
 };
 use rune::Tx;
 use serde_json::Value;
@@ -217,14 +216,11 @@ pub(crate) fn invoke(state: &mut State, call: &PluginCall, tx: &mut Tx) {
         return;
     };
     let request = Request {
-        v: PROTOCOL_VERSION,
-        id: plugins::next_request_id(),
-        method: Method::Invoke,
-        contribution: call.contribution.clone(),
         arg: call.arg.clone(),
         subject: call.subject.clone(),
         data: call.data.clone(),
         context: context(state),
+        ..Request::new(plugins::next_request_id(), call.contribution.clone())
     };
     let cancel = Cancel::default();
     let answer = spawn_waking(state.waker.clone(), {

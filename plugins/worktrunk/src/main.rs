@@ -192,7 +192,7 @@ fn failure_reason(stderr: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     use benches_core::test_support::write_executable;
-    use benches_plugin::{Context, Method, PROTOCOL_VERSION, ProjectInfo};
+    use benches_plugin::{Context, ProjectInfo};
 
     use super::*;
 
@@ -228,13 +228,8 @@ mod tests {
 
     fn request(contribution: &str, arg: Option<&str>, subject: Option<Subject>) -> Request {
         Request {
-            v: PROTOCOL_VERSION,
-            id: 1,
-            method: Method::Invoke,
-            contribution: contribution.to_owned(),
             arg: arg.map(str::to_owned),
             subject,
-            data: None,
             context: Context {
                 project: Some(ProjectInfo {
                     root: PathBuf::from("/"),
@@ -242,6 +237,7 @@ mod tests {
                 }),
                 ..Context::default()
             },
+            ..Request::new(1, contribution)
         }
     }
 
