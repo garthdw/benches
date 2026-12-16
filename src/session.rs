@@ -1632,6 +1632,16 @@ mod tests {
         );
     }
 
+    /// Drops `session` and waits until its actor has ended the process.
+    fn drop_and_wait(session: Session) {
+        let finished = session.finished();
+        drop(session);
+        assert!(matches!(
+            finished.recv_timeout(Duration::from_secs(5)),
+            Err(crossbeam_channel::RecvTimeoutError::Disconnected)
+        ));
+    }
+
     #[test]
     fn a_dropped_session_reports_finished_once_its_process_is_gone() {
         let session = Session::spawn(
@@ -1642,12 +1652,7 @@ mod tests {
         )
         .unwrap();
         let pid = session.pid.lock().unwrap().unwrap();
-        let finished = session.finished();
-        drop(session);
-        assert!(matches!(
-            finished.recv_timeout(Duration::from_secs(5)),
-            Err(crossbeam_channel::RecvTimeoutError::Disconnected)
-        ));
+        drop_and_wait(session);
         let alive = nix::sys::signal::kill(Pid::from_raw(pid), None);
         assert_eq!(alive, Err(Errno::ESRCH));
     }
@@ -1690,9 +1695,7 @@ mod tests {
         )
         .unwrap();
         wait_for_process(&sleep, true);
-        let finished = session.finished();
-        drop(session);
-        assert!(finished.recv_timeout(Duration::from_secs(5)).is_err());
+        drop_and_wait(session);
         wait_for_process(&sleep, false);
     }
 
@@ -1795,9 +1798,8 @@ mod tests {
         let sleep = unique_sleep(4242);
         type_line(&session, &format!("{sleep} & echo started"));
         wait_for_line(&session, "started");
-        let finished = session.finished();
-        drop(session);
-        assert!(finished.recv_timeout(Duration::from_secs(5)).is_err());
+        wait_for_process(&sleep, true);
+        drop_and_wait(session);
         wait_for_process(&sleep, false);
     }
 
