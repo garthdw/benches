@@ -450,14 +450,22 @@ fn invoke_once(
         cancel,
     )?;
     let stdout = String::from_utf8_lossy(&output.stdout);
-    let answer = stdout
+    let answers: Vec<_> = stdout
         .lines()
         .filter_map(|line| response_line(plugin.name(), line))
-        .find(|(id, _)| *id == request.id);
-    if let Some((_, answer)) = answer {
+        .collect();
+    let other = answers.first().map(|(id, _)| *id);
+    if let Some((_, answer)) = answers.into_iter().find(|(id, _)| *id == request.id) {
         return answer;
     }
-    Err(no_answer(plugin.name(), &output.stderr, output.status))
+    match other {
+        Some(other) => bail!(
+            "{} answered request {other}, not {}",
+            plugin.name(),
+            request.id
+        ),
+        None => Err(no_answer(plugin.name(), &output.stderr, output.status)),
+    }
 }
 
 fn request_line(request: &impl serde::Serialize) -> Result<Vec<u8>> {
@@ -713,6 +721,17 @@ printf '{before}{{"id":%s,{answer}}}\n' "$id""#
         let (_dir, plugin) = load("exit 0");
         let error = call(&plugin, &request("list")).unwrap_err();
         assert_eq!(format!("{error:#}"), "stub gave no answer");
+    }
+
+    #[test]
+    fn an_answer_to_another_request_says_which_it_answered() {
+        let (_dir, plugin) = load(r#"echo '{"id":999999,"effects":["close"]}'"#);
+        let request = request("list");
+        let error = call(&plugin, &request).unwrap_err();
+        assert_eq!(
+            format!("{error:#}"),
+            format!("stub answered request 999999, not {}", request.id)
+        );
     }
 
     #[test]
