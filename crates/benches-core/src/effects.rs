@@ -17,7 +17,7 @@ use libghostty_vt::effect::{
 use libghostty_vt::report::{ColorScheme, SizeReportSize};
 
 use crate::LogErr;
-use crate::config::{ClipboardAccess, TerminalSettings};
+use crate::config::{ClipboardAccess, TerminalSettings, Theme};
 use crate::protocol::{Event, Progress, ProgressKind};
 use crate::terminal_input::paste_text;
 
@@ -70,6 +70,17 @@ pub(crate) struct Reported {
 /// Called when a program starts or ends a synchronized update (mode 2026).
 pub(crate) type RenderHold = Box<dyn FnMut(&Terminal<'_>, bool)>;
 
+/// Whether `theme` is light or dark, as programs are told.
+pub(crate) fn color_scheme(theme: &Theme) -> ColorScheme {
+    let Rgb { r, g, b } = theme.background;
+    let luma = 0.2126 * f32::from(r) + 0.7152 * f32::from(g) + 0.0722 * f32::from(b);
+    if luma < 128.0 {
+        ColorScheme::Dark
+    } else {
+        ColorScheme::Light
+    }
+}
+
 /// The terminal's one effect handler: its replies to the program, and what the program reports.
 pub(crate) struct SessionEffects {
     pty: Sender<Vec<u8>>,
@@ -108,13 +119,7 @@ impl SessionEffects {
 
     /// The query replies match Ghostty's, so programs that probe it for features behave the same here.
     pub fn configure(&mut self, settings: &TerminalSettings) {
-        let Rgb { r, g, b } = settings.theme.background;
-        let luma = 0.2126 * f32::from(r) + 0.7152 * f32::from(g) + 0.0722 * f32::from(b);
-        self.scheme = if luma < 128.0 {
-            ColorScheme::Dark
-        } else {
-            ColorScheme::Light
-        };
+        self.scheme = color_scheme(&settings.theme);
         self.features = vec![DeviceAttributeFeature::ANSI_COLOR];
         if settings.clipboard_write != ClipboardAccess::Deny {
             self.features.push(DeviceAttributeFeature::CLIPBOARD);
@@ -386,7 +391,6 @@ impl effect::OnSize for SessionEffects {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::Theme;
     use crate::grid::new_terminal;
 
     fn settings(theme: Theme, read: ClipboardAccess, write: ClipboardAccess) -> TerminalSettings {

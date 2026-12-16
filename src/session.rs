@@ -1877,6 +1877,35 @@ mod tests {
     }
 
     #[test]
+    fn a_program_asking_for_scheme_changes_hears_of_a_light_theme() {
+        let session = spawn_shell();
+        type_line(
+            &session,
+            r#"sh -c "stty raw -echo; printf '\\033[?2031harmed\\r\\n'; r=\$(dd bs=1 count=9 2>/dev/null); stty sane; echo report:\${r#?}""#,
+        );
+        wait_for_line(&session, "armed");
+        let light = Theme {
+            background: Rgb {
+                r: 0xf0,
+                g: 0xf0,
+                b: 0xf0,
+            },
+            ..Theme::default()
+        };
+        session.configure(
+            &Config {
+                themes: Themes {
+                    light,
+                    ..Themes::default()
+                },
+                ..default_config()
+            },
+            false,
+        );
+        wait_for_line(&session, "report:[?997;2n");
+    }
+
+    #[test]
     fn ctrl_c_interrupts_the_foreground_process() {
         let session = spawn_shell();
         let sleep = unique_sleep(4343);
