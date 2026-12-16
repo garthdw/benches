@@ -29,6 +29,8 @@ scripts/install-linux [PREFIX]              # Linux: release build into PREFIX (
 scripts/docs                                # lint the docs, check links and diagrams, build the site; `scripts/docs serve` previews it
 ```
 
+The `justfile` wraps the common ones (`just` lists them; `just check` runs fmt, clippy and the tests).
+
 `cargo run` builds only the app. A debug build also loads the source tree's `plugins/`, whose executables (`benches-worktrunk`, `benches-places`) it finds beside its own once `cargo build` or `cargo test` has built them, and offers worktrunk only where `wt` is installed and places only where `zoxide` is.
 
 [`docs/contributing/testing.md`](docs/contributing/testing.md) lists what the tests need on Linux (packages, fonts, D-Bus), and what CI runs.

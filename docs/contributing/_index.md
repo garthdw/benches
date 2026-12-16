@@ -16,6 +16,8 @@ cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test
 scripts/docs      # when the change touches the docs
 ```
 
+With [just](https://just.systems) installed, `just check` runs the first line and `just docs` the second. `just` lists the other recipes, such as `just snap` and `just schemas`.
+
 A change is ready when it works in the real app, not only when the tests pass. [Testing](testing.md) covers checking a change by hand.
 
 These pages go into detail:
