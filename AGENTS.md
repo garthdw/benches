@@ -20,6 +20,7 @@ cargo run -- config init                    # write a commented config.toml and 
 cargo run -- config migrate                 # refresh the schema file and the `#:schema` line of an existing config.toml
 cargo run -- config schema > schema/config.schema.json   # regenerate the committed schema
 cargo run -- plugin schema > schema/plugin.schema.json   # regenerate the committed plugin.toml schema
+cargo run -- plugin invoke worktrunk list --project .   # send a plugin one request as the command centre would, print its answer; also --arg, --query
 scripts/nerd-font-table PATH/nerd_font_tables.zig   # regenerate crates/benches-font/src/nerd_font_table.rs from Ghostty's generated table, then cargo fmt
 scripts/bundle                              # macOS: release build into a signed target/release/Benches.app, without installing
 scripts/install                             # macOS: scripts/bundle, then into ~/Applications/Benches.app, relaunching a running copy; links ~/.local/bin/benches if absent

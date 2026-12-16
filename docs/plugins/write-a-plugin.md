@@ -77,11 +77,29 @@ This guide builds a plugin that lists the scripts in the project's `package.json
 
 If the plugin can't load, a banner names it and says why. If a request fails, the command centre shows the plugin's error, or the last line that the plugin wrote to stderr.
 
-To try the executable by itself, pipe it a request:
+To try the plugin without the command centre, run [`benches plugin invoke`](../command-line.md#invoke-a-plugin) in a folder that has a `package.json`. It runs the plugin as the command centre does, with that folder as the project, and prints the answer:
 
 ```sh
-echo '{"v":1,"id":1,"method":"invoke","contribution":"list","context":{"project":{"root":"'"$PWD"'","name":"x"},"working_directory":"/","platform":"macos","projects":[]}}' |
-  ~/.config/benches/plugins/pnpm-scripts/pnpm-scripts
+benches plugin invoke pnpm-scripts list
+```
+
+```text
+{
+  "id": 1,
+  "rows": [
+    {
+      "label": "build",
+      "detail": "tsc",
+      "enter": [
+        {
+          "open_tray": {
+            "command": "pnpm run build"
+          }
+        }
+      ]
+    }
+  ]
+}
 ```
 
 ## Go further
