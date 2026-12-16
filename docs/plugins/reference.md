@@ -2,12 +2,12 @@
 title: Plugin reference
 description: The plugin manifest, the JSON Lines protocol, and the effects that a plugin can ask Benches to run.
 page_type: reference
-weight: 110
+weight: 20
 ---
 
 # Plugin reference
 
-A plugin is a folder that holds a `plugin.toml` manifest. [Write a plugin](writing-plugins.md) walks through an example.
+A plugin is a folder that holds a `plugin.toml` manifest. [Write a plugin](write-a-plugin.md) walks through an example.
 
 ## Where Benches finds plugins
 
@@ -16,7 +16,7 @@ Benches loads the plugins in these folders, one plugin to a subfolder:
 1. The bundled plugins: `Benches.app/Contents/Resources/plugins` on macOS, and `PREFIX/share/benches/plugins` on Linux.
 2. `~/.config/benches/plugins`.
 
-A plugin of yours with the same `name` as a bundled one replaces it. The [`plugins.disabled`](configuration.md#plugins) setting leaves plugins out. **Reload config** loads the plugins again, and restarts persistent ones.
+A plugin of yours with the same `name` as a bundled one replaces it. The [`plugins.disabled`](../configuration.md#plugins) setting leaves plugins out. **Reload config** loads the plugins again, and restarts persistent ones.
 
 A manifest that doesn't parse, or that breaks a rule below, leaves its plugin out, and a banner names it. The other plugins still load.
 
@@ -139,7 +139,7 @@ Benches and the plugin exchange JSON objects, one to a line: requests on the plu
 |-------|-------------|
 | `project` | The current project's `root` and `name`, or `null`. |
 | `cwd` | The current tab's folder, if Benches knows it. |
-| `working_directory` | The [`working-directory`](configuration.md#shell-and-tabs) folder. |
+| `working_directory` | The [`working-directory`](../configuration.md#shell-and-tabs) folder. |
 | `platform` | `macos` or `linux`. |
 | `projects` | Every open project's `root` and `name`. |
 

@@ -2,16 +2,16 @@
 title: Write a plugin
 description: Add your own rows to the command centre with a plugin, in any language.
 page_type: guide
-weight: 100
+weight: 10
 ---
 
 # Write a plugin
 
-A plugin adds rows to the [command centre](command-centre.md). It's a folder with a `plugin.toml` manifest and an executable, in any language. Benches sends the executable a request as one line of JSON. The executable answers with one line: rows to show, or effects for Benches to run, such as opening a tab.
+A plugin adds rows to the [command centre](../command-centre.md). It's a folder with a `plugin.toml` manifest and an executable, in any language. Benches sends the executable a request as one line of JSON. The executable answers with one line: rows to show, or effects for Benches to run, such as opening a tab.
 
 The manifest declares everything that the command centre shows before you press `↵`, so typing never starts a process. Plugins run with your permissions, as your shell config does. Benches doesn't sandbox them.
 
-This guide builds a plugin that lists the scripts in the project's `package.json`, and runs the one that you pick in the [drawer](projects-and-tabs.md#the-drawer). It needs [`jq`](https://jqlang.org) and [pnpm](https://pnpm.io).
+This guide builds a plugin that lists the scripts in the project's `package.json`, and runs the one that you pick in the [drawer](../projects-and-tabs.md#the-drawer). It needs [`jq`](https://jqlang.org) and [pnpm](https://pnpm.io).
 
 ## Create the plugin
 
@@ -91,4 +91,4 @@ echo '{"v":1,"id":1,"method":"invoke","contribution":"list","context":{"project"
 - Set `mode = "persistent"` to keep the plugin running between requests. A plugin that Benches asks as you type, such as a provider, needs it, as each request otherwise starts your login shell.
 - In Rust, use the `benches-plugin` crate's types and `serve` loop, as [the bundled plugins](https://github.com/garthdw/benches/tree/main/plugins) do.
 
-[Plugin reference](plugin-reference.md) lists every manifest setting, request field and effect.
+[Plugin reference](reference.md) lists every manifest setting, request field and effect.

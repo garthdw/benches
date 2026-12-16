@@ -16,7 +16,7 @@ Ghostty config for its font and theme.
   Background tabs keep running but cost nothing to draw.
 - A command centre (`⌘P`) to switch tabs, open a folder found by `zoxide` or your jump command,
   open or create a git worktree with [Worktrunk](https://github.com/max-sixty/worktrunk), or run a
-  `!command` in a new tab, completed from your shell history. [Plugins](docs/writing-plugins.md)
+  `!command` in a new tab, completed from your shell history. [Plugins](docs/plugins/_index.md)
   add their own rows.
 - Split panes, and tabs and projects that you drag between windows.
 - A git overlay (`⌘G`, `lazygit` by default).
@@ -50,7 +50,7 @@ On Linux, and to build from source, see [Installation](docs/installation.md).
 - [Configuration](docs/configuration.md): the config file, and what falls back to Ghostty's.
 - [Terminal compatibility](docs/terminal-compatibility.md): `TERM`, terminfo over ssh and escape
   sequences.
-- [Write a plugin](docs/writing-plugins.md) and the [plugin reference](docs/plugin-reference.md).
+- [Write a plugin](docs/plugins/write-a-plugin.md) and the [plugin reference](docs/plugins/reference.md).
 - [Architecture](docs/architecture.md): how it works inside.
 
 ## Contributing

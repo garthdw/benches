@@ -16,7 +16,7 @@ Before you type, it lists the common commands. As you type, it ranks every match
 - Benches' commands, such as **New shell tab** or **Toggle drawer**, with their [shortcuts](keyboard-shortcuts.md).
 - Your projects, tabs and drawer processes, to switch to.
 - Folders to open as a project.
-- The rows that [plugins](writing-plugins.md) add.
+- The rows that [plugins](plugins/_index.md) add.
 
 When a row offers a second action, the hint below it names the action, and `⌘↵` runs it.
 

@@ -32,8 +32,12 @@ Benches draws its UI with [Rune](https://github.com/anomalyco/rune) and emulates
 - [Configuration](configuration.md): the config file and each of its settings.
 - [Command line](command-line.md): the `config` and `plugin` commands.
 - [Terminal compatibility](terminal-compatibility.md): `TERM`, terminfo over ssh, and the escape sequences that Benches supports.
-- [Write a plugin](writing-plugins.md): add your own rows to the command centre.
-- [Plugin reference](plugin-reference.md): the `plugin.toml` manifest and the JSON protocol.
+
+## Plugins
+
+- [Plugins](plugins/_index.md): the bundled plugins, and turning them off.
+- [Write a plugin](plugins/write-a-plugin.md): add your own rows to the command centre.
+- [Plugin reference](plugins/reference.md): the `plugin.toml` manifest and the JSON protocol.
 
 ## Working on Benches
 

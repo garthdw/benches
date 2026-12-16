@@ -81,7 +81,7 @@ The `[font]` table takes Ghostty's syntax, and each setting falls back to Ghostt
 
 | Setting | Default | Description |
 |---------|---------|-------------|
-| `disabled` | `[]` | The names of [plugins](writing-plugins.md) to leave out, such as `worktrunk` or `places`. |
+| `disabled` | `[]` | The names of [plugins](plugins/_index.md) to leave out, such as `worktrunk` or `places`. |
 
 ## Files and git
 

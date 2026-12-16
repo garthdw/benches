@@ -9,11 +9,11 @@ weight: 50
 
 These rules apply to every page under `docs/`. They build on the [Google developer documentation style guide](https://developers.google.com/style), with British spelling. Run `scripts/docs` to check a change against the rules that a linter can check.
 
-When a change to the code makes a page wrong or incomplete, update the page in the same change. Tests check that [Keyboard shortcuts](../keyboard-shortcuts.md) lists every command's shortcut, and that [Configuration](../configuration.md) and [Plugin reference](../plugin-reference.md) have a table row for every setting.
+When a change to the code makes a page wrong or incomplete, update the page in the same change. Tests check that [Keyboard shortcuts](../keyboard-shortcuts.md) lists every command's shortcut, and that [Configuration](../configuration.md) and [Plugin reference](../plugins/reference.md) have a table row for every setting.
 
 ## Readers
 
-Pages outside `contributing/` are for people who use Benches. Assume that they know a terminal and a shell, and not how a terminal emulator works. [Writing plugins](../writing-plugins.md) and [Plugin reference](../plugin-reference.md) are for people who can write a script. `architecture.md` and the pages in `contributing/` are for people who change Benches.
+Pages outside `contributing/` are for people who use Benches. Assume that they know a terminal and a shell, and not how a terminal emulator works. The pages in `plugins/` are for people who can write a script. `architecture.md` and the pages in `contributing/` are for people who change Benches.
 
 ## Page types
 

@@ -17,7 +17,7 @@ Benches is a Cargo workspace. The UI is the root `benches` package, built on [Ru
 | `benches-core` (`core.rs`, which also holds `LogErr`) | `actor`, `effects`, `protocol`, `grid`, `terminal_input`, `link`, `search`, `images`, `config`, `history`, `process` and `plugins`: discovery, manifest checks, `requires` probing and the oneshot and persistent runners. |
 | `benches-font` (`font.rs`) | `font`, `coretext`, `swash`, `colr`, `constraint`, `sprite` and `nerd_font_table`, with `DEFAULT_FONT_FAMILY` and the `Fnv` hasher. |
 | `benches-platform` (`platform.rs`) | OS services behind one API. See [Platforms](#platforms). |
-| `benches-plugin` (`plugin.rs`) | The [plugin manifest and protocol](plugin-reference.md) as serde types, plus `strip_escapes` and `abbreviate_home`, shared by the host and plugins written in Rust. |
+| `benches-plugin` (`plugin.rs`) | The [plugin manifest and protocol](plugins/reference.md) as serde types, plus `strip_escapes` and `abbreviate_home`, shared by the host and plugins written in Rust. |
 | `plugins/worktrunk` (`benches-worktrunk`) | The bundled `worktrunk` plugin, which runs `wt list` and `wt switch --create`. It depends only on `benches-plugin`. |
 | `plugins/places` (`benches-places`) | The bundled folder provider, from `to` bookmarks then `zoxide query --list`. |
 
@@ -95,7 +95,7 @@ flowchart TB
 
 ## Plugins
 
-`plugins.rs` in the app is the command centre's side of [plugins](plugin-reference.md). `Fleet` holds the plugins that every window offers, loaded at launch and on **Reload config**, with `requires` probed off the UI thread. Their prefix rows, commands and row actions become `Action::Plugin` calls. These run off the UI thread as a `Busy` or a loading `Page`, and the effects that they answer with run on the UI thread. A `CancelOnDrop` ends the process once its `Busy` or `Page` goes. [Plugin design](contributing/plugin-design.md) explains the choices.
+`plugins.rs` in the app is the command centre's side of [plugins](plugins/reference.md). `Fleet` holds the plugins that every window offers, loaded at launch and on **Reload config**, with `requires` probed off the UI thread. Their prefix rows, commands and row actions become `Action::Plugin` calls. These run off the UI thread as a `Busy` or a loading `Page`, and the effects that they answer with run on the UI thread. A `CancelOnDrop` ends the process once its `Busy` or `Page` goes. [Plugin design](contributing/plugin-design.md) explains the choices.
 
 Benches looks for a plugin's executable in its folder, then beside the Benches executable (`Contents/MacOS`, `PREFIX/bin` or `target/debug`), then on the login shell's `PATH`.
 

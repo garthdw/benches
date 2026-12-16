@@ -7,7 +7,7 @@ weight: 40
 
 # Plugin design
 
-Plugins are separate executables. A `plugin.toml` manifest describes each one, and Benches speaks to it in JSON Lines. They return rows and effects, and the command centre stays the only code that touches the UI. The bundled `worktrunk` and `places` plugins use the same interface as a plugin of yours. [Plugin reference](../plugin-reference.md) describes the manifest and the protocol. This page explains the choices.
+Plugins are separate executables. A `plugin.toml` manifest describes each one, and Benches speaks to it in JSON Lines. They return rows and effects, and the command centre stays the only code that touches the UI. The bundled `worktrunk` and `places` plugins use the same interface as a plugin of yours. [Plugin reference](../plugins/reference.md) describes the manifest and the protocol. This page explains the choices.
 
 ## Decisions
 
@@ -83,7 +83,7 @@ The host is in `benches-core`, so it stays free of Rune; only the command centre
 
 **Discovery**: bundled plugins first (`Benches.app/Contents/Resources/plugins`, or `PREFIX/share/benches/plugins` on Linux beside terminfo, through `dirs.rs`; a debug build reads the source tree's `plugins/`), then `~/.config/benches/plugins/*`. A bundled plugin's executable sits beside the app's (`Contents/MacOS`, `PREFIX/bin`), where code belongs in a signed bundle. A user plugin with the same name overrides a bundled one. `plugins.disabled = ["worktrunk"]` in the config turns one off, and Reload Config rescans.
 
-**Trust**: plugins run with the user's privileges, like their shell config. Arguments go in as argv, never spliced into a script, as `login_args` does. No sandbox, and [Write a plugin](../writing-plugins.md) says so.
+**Trust**: plugins run with the user's privileges, like their shell config. Arguments go in as argv, never spliced into a script, as `login_args` does. No sandbox, and [Write a plugin](../plugins/write-a-plugin.md) says so.
 
 ## Alternatives considered
 

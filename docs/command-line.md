@@ -27,6 +27,6 @@ ln -s /Applications/Benches.app/Contents/MacOS/Benches ~/.local/bin/benches
 | `benches config init` | Writes `config.toml`, with every setting commented out, and `config.schema.json` beside it. Fails if `config.toml` exists. |
 | `benches config migrate` | Rewrites `config.schema.json` and the `#:schema` line of `config.toml`, keeping the rest of the file. |
 | `benches config schema` | Prints the JSON schema of `config.toml`. |
-| `benches plugin schema` | Prints the JSON schema of a plugin's `plugin.toml`. See [Plugin reference](plugin-reference.md). |
+| `benches plugin schema` | Prints the JSON schema of a plugin's `plugin.toml`. See [Plugin reference](plugins/reference.md). |
 
 [Configuration](configuration.md) describes the config file.

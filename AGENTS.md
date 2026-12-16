@@ -45,7 +45,7 @@ The `justfile` wraps the common ones (`just` lists them; `just check` runs fmt, 
 
 Read [`docs/architecture.md`](docs/architecture.md) before changing code: the crates, the one-way data flow from the PTY to the screen, threading and fd rules, rendering, fonts, the workspace, windows and drags, input, links, plugins and platform code. [`docs/contributing/plugin-design.md`](docs/contributing/plugin-design.md) explains the plugin host.
 
-`docs/` is the user and contributor documentation, published as a site from `docs-site/`. When a change makes a page wrong or incomplete, update it in the same change, following [`docs/contributing/writing-docs.md`](docs/contributing/writing-docs.md), and run `scripts/docs`. Tests fail when `docs/keyboard-shortcuts.md` misses a command's shortcut, or `docs/configuration.md` or `docs/plugin-reference.md` misses a setting.
+`docs/` is the user and contributor documentation, published as a site from `docs-site/`. When a change makes a page wrong or incomplete, update it in the same change, following [`docs/contributing/writing-docs.md`](docs/contributing/writing-docs.md), and run `scripts/docs`. Tests fail when `docs/keyboard-shortcuts.md` misses a command's shortcut, or `docs/configuration.md` or `docs/plugins/reference.md` misses a setting.
 
 ## Rust coding guidelines
 

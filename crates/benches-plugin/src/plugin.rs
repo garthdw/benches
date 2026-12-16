@@ -1,5 +1,5 @@
 //! Command palette plugins: the `plugin.toml` manifest and protocol v1, which the host and
-//! plugins written in Rust share, with helpers for both. See `docs/plugin-reference.md`.
+//! plugins written in Rust share, with helpers for both. See `docs/plugins/reference.md`.
 
 use std::collections::HashMap;
 use std::io::{self, BufRead, Write};
@@ -718,7 +718,7 @@ hint = "worktrees"
 
     #[test]
     fn the_docs_describe_every_manifest_setting() {
-        let page = include_str!("../../../docs/plugin-reference.md");
+        let page = include_str!("../../../docs/plugins/reference.md");
         let schema: Value = serde_json::from_str(&schema()).unwrap();
         let tables = schema["$defs"]
             .as_object()
@@ -736,7 +736,7 @@ hint = "worktrees"
             .collect();
         assert!(
             missing.is_empty(),
-            "docs/plugin-reference.md has no table row for {missing:?}"
+            "docs/plugins/reference.md has no table row for {missing:?}"
         );
     }
 }
