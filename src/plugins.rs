@@ -550,7 +550,13 @@ fn run_effect(state: &mut State, effect: &Effect, tx: &mut Tx) -> Result<()> {
             );
             open_tab(state, title, command.as_deref(), cwd.as_deref());
         }
-        Effect::OpenTray { command, cwd } => open_tray(state, command, cwd.as_deref()),
+        Effect::OpenTray { command, cwd } => {
+            ensure!(
+                state.workspace.project().is_some(),
+                "No project to run a command in"
+            );
+            open_tray(state, command, cwd.as_deref());
+        }
         Effect::SwitchProject { root } => {
             let index = state
                 .workspace
@@ -1089,6 +1095,23 @@ printf '{{"id":%s,"subjects":[{{"folder":{{"path":"/dev"}}}},{{"folder":{{"path"
         assert_eq!(
             state.palette.error.as_deref(),
             Some("No command “merge_into_main” here")
+        );
+    }
+
+    #[test]
+    fn a_tray_command_without_a_project_says_why_it_did_not_run() {
+        let mut state = State::default();
+        run_effects(
+            &mut state,
+            &[Effect::OpenTray {
+                command: "pnpm dev".to_owned(),
+                cwd: None,
+            }],
+            &mut Tx::default(),
+        );
+        assert_eq!(
+            state.palette.error.as_deref(),
+            Some("No project to run a command in")
         );
     }
 
