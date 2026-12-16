@@ -15,7 +15,7 @@ benches config init
 
 In the macOS app, the command is `/Applications/Benches.app/Contents/MacOS/Benches`. See [Command line](command-line.md).
 
-The file is `~/.config/benches/config.toml`, or `$XDG_CONFIG_HOME/benches/config.toml`. Its first line points at `config.schema.json` beside it, so editors with a TOML language server complete and check the settings. To apply a change, choose **Reload config**, or press `⇧⌘,`.
+The file is `~/.config/benches/config.toml`, or `$XDG_CONFIG_HOME/benches/config.toml`. Its first line points at `config.schema.json` beside it, so editors with a TOML language server complete and check the settings. To apply a change, choose **Reload config**, or press `⇧⌘,`. Once Benches has applied it and loaded the plugins again, a toast says so. If the file has an error, a banner shows it and the old settings stay.
 
 ## Ghostty's settings
 

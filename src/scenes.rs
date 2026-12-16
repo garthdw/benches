@@ -10,6 +10,7 @@ use anyhow::Context;
 use crate::palette::{Action, Page, PageRow, RowAction};
 use crate::session::Session;
 use crate::split::Edge;
+use crate::windows::ReloadToast;
 use crate::workspace::{Project, Status, Tab};
 use benches_core::grid::{Grid, GridBuilder, Presentation, new_terminal};
 use benches_core::protocol::{Progress, ProgressKind};
@@ -378,6 +379,12 @@ pub(crate) const SCENES: &[Scene] = &[
         state.config_error = toml::from_str::<toml::Table>("shel = \"/bin/zsh\"\nfont = [")
             .err()
             .map(|error| format!("parse config.toml: {error}"));
+    }),
+    ("config-reloaded", |state| {
+        show_workspace_scene(state);
+        state.reload_toast = ReloadToast::Shown {
+            until: f64::INFINITY,
+        };
     }),
     ("full-disk-access", |state| {
         show_workspace_scene(state);
