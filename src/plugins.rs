@@ -96,13 +96,22 @@ pub(crate) fn poll_plugins(state: &mut State) -> bool {
     changed
 }
 
-fn holds(when: Option<When>, workspace: &Workspace, torn_off: bool) -> bool {
-    match when {
-        None => true,
-        Some(When::Project) => workspace.project().is_some(),
-        Some(When::TornOff) => torn_off,
-        Some(When::NotTornOff) => !torn_off,
-        Some(When::SeveralProjects) => workspace.projects.len() > 1,
+/// The window the command centre is open in, which decides the contributions it offers.
+#[derive(Clone, Copy)]
+pub(crate) struct Here<'a> {
+    pub(crate) workspace: &'a Workspace,
+    pub(crate) torn_off: bool,
+}
+
+impl Here<'_> {
+    fn holds(&self, when: Option<When>) -> bool {
+        match when {
+            None => true,
+            Some(When::Project) => self.workspace.project().is_some(),
+            Some(When::TornOff) => self.torn_off,
+            Some(When::NotTornOff) => !self.torn_off,
+            Some(When::SeveralProjects) => self.workspace.projects.len() > 1,
+        }
     }
 }
 
@@ -112,10 +121,9 @@ pub(crate) fn prefix_actions(
     query: &str,
     answered: Option<(&PluginCall, &[PageRow])>,
     plugins: &[Plugin],
-    workspace: &Workspace,
-    torn_off: bool,
+    here: Here,
 ) -> Vec<Action> {
-    let calls = prefix_calls(query, plugins, workspace, torn_off).into_iter();
+    let calls = prefix_calls(query, plugins, here).into_iter();
     calls
         .flat_map(|(dynamic, call)| match answered {
             Some((answered, rows)) if dynamic && !rows.is_empty() && *answered == call => {
@@ -127,29 +135,19 @@ pub(crate) fn prefix_actions(
 }
 
 /// The first dynamic prefix `query` starts with, whose plugin is asked for rows to replace it.
-pub(crate) fn dynamic_prefix(
-    query: &str,
-    plugins: &[Plugin],
-    workspace: &Workspace,
-    torn_off: bool,
-) -> Option<PluginCall> {
-    prefix_calls(query, plugins, workspace, torn_off)
+pub(crate) fn dynamic_prefix(query: &str, plugins: &[Plugin], here: Here) -> Option<PluginCall> {
+    prefix_calls(query, plugins, here)
         .into_iter()
         .find_map(|(dynamic, call)| dynamic.then_some(call))
 }
 
 /// The calls of the prefixes `query` starts with, each with whether it is dynamic.
-fn prefix_calls(
-    query: &str,
-    plugins: &[Plugin],
-    workspace: &Workspace,
-    torn_off: bool,
-) -> Vec<(bool, PluginCall)> {
-    let project = workspace.project().map_or("", |project| &project.name);
+fn prefix_calls(query: &str, plugins: &[Plugin], here: Here) -> Vec<(bool, PluginCall)> {
+    let project = (here.workspace.project()).map_or("", |project| &project.name);
     let mut calls = Vec::new();
     for plugin in plugins {
         for (prefix, arg) in plugin.prefixes(query) {
-            if !holds(prefix.when, workspace, torn_off) {
+            if !here.holds(prefix.when) {
                 continue;
             }
             let template = match &prefix.label_with_arg {
@@ -177,15 +175,11 @@ fn prefix_calls(
 }
 
 /// The plugin commands offered here, ranked with the built-in ones.
-pub(crate) fn command_actions(
-    plugins: &[Plugin],
-    workspace: &Workspace,
-    torn_off: bool,
-) -> Vec<Action> {
+pub(crate) fn command_actions(plugins: &[Plugin], here: Here) -> Vec<Action> {
     let mut actions = Vec::new();
     for plugin in plugins {
         for command in &plugin.manifest.commands {
-            if !holds(command.when, workspace, torn_off) {
+            if !here.holds(command.when) {
                 continue;
             }
             let label = command.label.clone();
@@ -723,20 +717,19 @@ esac"#;
         action.label(Path::new("/"))
     }
 
+    /// The main window's command centre's rows for `query`.
+    fn offered(query: &str, workspace: &Workspace, plugins: &[Plugin]) -> Vec<Action> {
+        let here = Here {
+            workspace,
+            torn_off: false,
+        };
+        palette_actions(query, None, &[], here, &Config::default(), plugins)
+    }
+
     #[test]
     fn a_prefix_offers_its_row_first_with_its_label_filled_in() {
         let (_dir, plugins) = stub();
-        let actions = |query, workspace: &Workspace| {
-            palette_actions(
-                query,
-                None,
-                &[],
-                workspace,
-                &Config::default(),
-                false,
-                &plugins,
-            )
-        };
+        let actions = |query, workspace: &Workspace| offered(query, workspace, &plugins);
         let workspace = one_project();
         assert_eq!(
             label(&actions("stub", &workspace)[0]),
@@ -763,17 +756,7 @@ esac"#;
     #[test]
     fn plugin_commands_rank_with_the_built_in_ones_once_something_is_typed() {
         let (_dir, plugins) = stub();
-        let actions = |query| {
-            palette_actions(
-                query,
-                None,
-                &[],
-                &one_project(),
-                &Config::default(),
-                false,
-                &plugins,
-            )
-        };
+        let actions = |query| offered(query, &one_project(), &plugins);
         assert_eq!(label(&actions("browse")[0]), "Browse stub things");
         assert!(
             actions("")
@@ -1135,17 +1118,7 @@ printf '{{"id":%s,"subjects":[{{"folder":{{"path":"/dev"}}}},{{"folder":{{"path"
 
     /// The worktrunk call `query` offers first, if any.
     fn worktrunk_call(query: &str, workspace: &Workspace) -> Option<PluginCall> {
-        let plugins = worktrunk();
-        let actions = palette_actions(
-            query,
-            None,
-            &[],
-            workspace,
-            &Config::default(),
-            false,
-            &plugins,
-        );
-        match actions.into_iter().next() {
+        match offered(query, workspace, &worktrunk()).into_iter().next() {
             Some(Action::Plugin(call)) => Some(call),
             _ => None,
         }
@@ -1221,18 +1194,10 @@ printf '{{"id":%s,"subjects":[{{"folder":{{"path":"/dev"}}}},{{"folder":{{"path"
     fn worktree_commands_are_searchable_only_with_a_project() {
         let plugins = worktrunk();
         let labels = |query, workspace: &Workspace| -> Vec<String> {
-            palette_actions(
-                query,
-                None,
-                &[],
-                workspace,
-                &Config::default(),
-                false,
-                &plugins,
-            )
-            .iter()
-            .map(label)
-            .collect()
+            offered(query, workspace, &plugins)
+                .iter()
+                .map(label)
+                .collect()
         };
         for (query, command) in [
             ("open worktree", "Open worktree…"),
