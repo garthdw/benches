@@ -1,6 +1,8 @@
 //! The command centre's side of palette plugins: loading them for every window, the rows their
 //! manifests offer, calling them, and running the effects they answer with.
 
+use std::cell::RefCell;
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 use std::time::Duration;
@@ -96,13 +98,46 @@ pub(crate) fn poll_plugins(state: &mut State) -> bool {
     changed
 }
 
-fn holds(when: Option<When>, workspace: &Workspace, torn_off: bool) -> bool {
-    match when {
-        None => true,
-        Some(When::Project) => workspace.project().is_some(),
-        Some(When::TornOff) => torn_off,
-        Some(When::NotTornOff) => !torn_off,
-        Some(When::SeveralProjects) => workspace.projects.len() > 1,
+/// The window the command centre is open in, which decides the contributions it offers.
+#[derive(Clone, Copy)]
+pub(crate) struct Here<'a> {
+    pub(crate) workspace: &'a Workspace,
+    pub(crate) torn_off: bool,
+    pub(crate) files: &'a ProjectFiles,
+}
+
+impl Here<'_> {
+    /// Whether a contribution with these conditions is offered.
+    fn holds(&self, when: Option<When>, files: &[String]) -> bool {
+        let when = match when {
+            None => true,
+            Some(When::Project) => self.workspace.project().is_some(),
+            Some(When::TornOff) => self.torn_off,
+            Some(When::NotTornOff) => !self.torn_off,
+            Some(When::SeveralProjects) => self.workspace.projects.len() > 1,
+        };
+        when && (files.is_empty()
+            || (self.workspace.project())
+                .is_some_and(|project| self.files.holds_any(&project.root, files)))
+    }
+}
+
+/// Which files the command centre found in project roots, for contributions' `files`. Rows are
+/// built on every frame, so each path is looked for once, until the command centre next opens.
+#[derive(Default)]
+pub(crate) struct ProjectFiles(RefCell<HashMap<PathBuf, bool>>);
+
+impl ProjectFiles {
+    fn holds_any(&self, root: &Path, names: &[String]) -> bool {
+        let mut found = self.0.borrow_mut();
+        names.iter().any(|name| {
+            let path = root.join(name);
+            *found.entry(path).or_insert_with_key(|path| path.exists())
+        })
+    }
+
+    pub(crate) fn forget(&mut self) {
+        self.0.get_mut().clear();
     }
 }
 
@@ -112,10 +147,9 @@ pub(crate) fn prefix_actions(
     query: &str,
     answered: Option<(&PluginCall, &[PageRow])>,
     plugins: &[Plugin],
-    workspace: &Workspace,
-    torn_off: bool,
+    here: Here,
 ) -> Vec<Action> {
-    let calls = prefix_calls(query, plugins, workspace, torn_off).into_iter();
+    let calls = prefix_calls(query, plugins, here).into_iter();
     calls
         .flat_map(|(dynamic, call)| match answered {
             Some((answered, rows)) if dynamic && !rows.is_empty() && *answered == call => {
@@ -127,29 +161,19 @@ pub(crate) fn prefix_actions(
 }
 
 /// The first dynamic prefix `query` starts with, whose plugin is asked for rows to replace it.
-pub(crate) fn dynamic_prefix(
-    query: &str,
-    plugins: &[Plugin],
-    workspace: &Workspace,
-    torn_off: bool,
-) -> Option<PluginCall> {
-    prefix_calls(query, plugins, workspace, torn_off)
+pub(crate) fn dynamic_prefix(query: &str, plugins: &[Plugin], here: Here) -> Option<PluginCall> {
+    prefix_calls(query, plugins, here)
         .into_iter()
         .find_map(|(dynamic, call)| dynamic.then_some(call))
 }
 
 /// The calls of the prefixes `query` starts with, each with whether it is dynamic.
-fn prefix_calls(
-    query: &str,
-    plugins: &[Plugin],
-    workspace: &Workspace,
-    torn_off: bool,
-) -> Vec<(bool, PluginCall)> {
-    let project = workspace.project().map_or("", |project| &project.name);
+fn prefix_calls(query: &str, plugins: &[Plugin], here: Here) -> Vec<(bool, PluginCall)> {
+    let project = (here.workspace.project()).map_or("", |project| &project.name);
     let mut calls = Vec::new();
     for plugin in plugins {
         for (prefix, arg) in plugin.prefixes(query) {
-            if !holds(prefix.when, workspace, torn_off) {
+            if !here.holds(prefix.when, &prefix.files) {
                 continue;
             }
             let template = match &prefix.label_with_arg {
@@ -177,15 +201,11 @@ fn prefix_calls(
 }
 
 /// The plugin commands offered here, ranked with the built-in ones.
-pub(crate) fn command_actions(
-    plugins: &[Plugin],
-    workspace: &Workspace,
-    torn_off: bool,
-) -> Vec<Action> {
+pub(crate) fn command_actions(plugins: &[Plugin], here: Here) -> Vec<Action> {
     let mut actions = Vec::new();
     for plugin in plugins {
         for command in &plugin.manifest.commands {
-            if !holds(command.when, workspace, torn_off) {
+            if !here.holds(command.when, &command.files) {
                 continue;
             }
             let label = command.label.clone();
@@ -650,6 +670,19 @@ id = "everything"
 prefix = "everything"
 label = "Everything"
 
+[[command]]
+id = "recipes"
+label = "Run just recipe…"
+fill = "just "
+files = ["justfile", "Justfile"]
+
+[[prefix]]
+id = "just"
+prefix = "just "
+arg = '^\S+$'
+label = "Run just {arg}"
+files = ["justfile", "Justfile"]
+
 [[row_action]]
 id = "list"
 subject = "folder"
@@ -723,20 +756,20 @@ esac"#;
         action.label(Path::new("/"))
     }
 
+    /// The main window's command centre's rows for `query`.
+    fn offered(query: &str, workspace: &Workspace, plugins: &[Plugin]) -> Vec<Action> {
+        let here = Here {
+            workspace,
+            torn_off: false,
+            files: &ProjectFiles::default(),
+        };
+        palette_actions(query, None, &[], here, &Config::default(), plugins)
+    }
+
     #[test]
     fn a_prefix_offers_its_row_first_with_its_label_filled_in() {
         let (_dir, plugins) = stub();
-        let actions = |query, workspace: &Workspace| {
-            palette_actions(
-                query,
-                None,
-                &[],
-                workspace,
-                &Config::default(),
-                false,
-                &plugins,
-            )
-        };
+        let actions = |query, workspace: &Workspace| offered(query, workspace, &plugins);
         let workspace = one_project();
         assert_eq!(
             label(&actions("stub", &workspace)[0]),
@@ -761,19 +794,47 @@ esac"#;
     }
 
     #[test]
+    fn a_contribution_needing_files_is_offered_only_in_a_project_root_holding_one() {
+        let (_dir, mut runtime) = plugin_runtime();
+        let root = tempfile::tempdir().unwrap();
+        let workspace = &mut runtime.state.workspace;
+        workspace.add_project(Project::new(root.path().to_owned(), Vec::new()));
+        let offers = |runtime: &mut Runtime<State>| {
+            let wanted = [
+                ("just recipe", "Run just recipe…"),
+                ("just build", "Run just build"),
+            ];
+            wanted.map(|(query, wanted)| {
+                runtime.state.palette.edit = rune::TextEdit::new(query);
+                shown_labels(runtime).iter().any(|label| label == wanted)
+            })
+        };
+        assert_eq!(offers(&mut runtime), [false, false]);
+        std::fs::write(root.path().join("Justfile"), "").unwrap();
+        assert_eq!(
+            offers(&mut runtime),
+            [false, false],
+            "looked for once per opening"
+        );
+        press(&mut runtime, Key::Escape, Mods::default());
+        press_command(&mut runtime, Command::Palette);
+        assert_eq!(offers(&mut runtime), [true, true]);
+        runtime.state.workspace.select_project(0);
+        assert_eq!(offers(&mut runtime), [false, false], "another project");
+        let (_dir, plugins) = stub();
+        let nowhere = offered("just recipe", &Workspace::default(), &plugins);
+        assert!(
+            nowhere
+                .iter()
+                .all(|action| label(action) != "Run just recipe…"),
+            "no project"
+        );
+    }
+
+    #[test]
     fn plugin_commands_rank_with_the_built_in_ones_once_something_is_typed() {
         let (_dir, plugins) = stub();
-        let actions = |query| {
-            palette_actions(
-                query,
-                None,
-                &[],
-                &one_project(),
-                &Config::default(),
-                false,
-                &plugins,
-            )
-        };
+        let actions = |query| offered(query, &one_project(), &plugins);
         assert_eq!(label(&actions("browse")[0]), "Browse stub things");
         assert!(
             actions("")
@@ -1135,17 +1196,7 @@ printf '{{"id":%s,"subjects":[{{"folder":{{"path":"/dev"}}}},{{"folder":{{"path"
 
     /// The worktrunk call `query` offers first, if any.
     fn worktrunk_call(query: &str, workspace: &Workspace) -> Option<PluginCall> {
-        let plugins = worktrunk();
-        let actions = palette_actions(
-            query,
-            None,
-            &[],
-            workspace,
-            &Config::default(),
-            false,
-            &plugins,
-        );
-        match actions.into_iter().next() {
+        match offered(query, workspace, &worktrunk()).into_iter().next() {
             Some(Action::Plugin(call)) => Some(call),
             _ => None,
         }
@@ -1221,18 +1272,10 @@ printf '{{"id":%s,"subjects":[{{"folder":{{"path":"/dev"}}}},{{"folder":{{"path"
     fn worktree_commands_are_searchable_only_with_a_project() {
         let plugins = worktrunk();
         let labels = |query, workspace: &Workspace| -> Vec<String> {
-            palette_actions(
-                query,
-                None,
-                &[],
-                workspace,
-                &Config::default(),
-                false,
-                &plugins,
-            )
-            .iter()
-            .map(label)
-            .collect()
+            offered(query, workspace, &plugins)
+                .iter()
+                .map(label)
+                .collect()
         };
         for (query, command) in [
             ("open worktree", "Open worktree…"),

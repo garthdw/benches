@@ -13,7 +13,7 @@ use rune::{
 use crate::app::{State, open_project, open_tab, open_tray, run_command, tray_action};
 use crate::jump;
 use crate::keymap::{COMMANDS, Command, chord_hint, field_shortcut};
-use crate::plugins::{self, PluginCall};
+use crate::plugins::{self, Here, PluginCall, ProjectFiles};
 use crate::view::{danger, keycap, pill_spans};
 use crate::workspace::{Status, Workspace};
 use benches_core::LogErr;
@@ -49,6 +49,7 @@ pub(crate) struct Palette {
     pub(crate) folders: Lookup<String, Vec<PathBuf>>,
     /// The rows a dynamic prefix's plugin answered with, for its call.
     pub(crate) prefix: Lookup<PluginCall, Vec<PageRow>>,
+    files: ProjectFiles,
     pub(crate) page: Option<Page>,
     pub(crate) busy: Option<Busy>,
     /// Why the last action failed, shown in the command centre until the next edit.
@@ -322,6 +323,14 @@ impl State {
             .collect()
     }
 
+    pub(crate) fn here(&self) -> Here<'_> {
+        Here {
+            workspace: &self.workspace,
+            torn_off: self.is_torn_off(),
+            files: &self.palette.files,
+        }
+    }
+
     /// `tray` makes run rows run in the tray, as ⌘↵ would.
     pub(crate) fn palette_rows(&self, tray: bool) -> Rows {
         let Rows { actions, ghost } = match Query::of(&self.palette.edit.text) {
@@ -331,9 +340,8 @@ impl State {
                     query,
                     (self.palette.prefix.query.as_ref()).zip(self.palette.prefix.found.as_deref()),
                     &self.found_folders(),
-                    &self.workspace,
+                    self.here(),
                     &self.config,
-                    self.is_torn_off(),
                     &self.fleet.plugins(),
                 ),
                 ghost: None,
@@ -559,14 +567,18 @@ pub(crate) fn palette_actions(
     query: &str,
     answered: Option<(&PluginCall, &[PageRow])>,
     folders: &[&Path],
-    workspace: &Workspace,
+    here: Here,
     config: &Config,
-    torn_off: bool,
     plugins: &[Plugin],
 ) -> Vec<Action> {
+    let Here {
+        workspace,
+        torn_off,
+        ..
+    } = here;
     let query = query.trim();
     let needle = query.to_lowercase();
-    let mut actions = plugins::prefix_actions(query, answered, plugins, workspace, torn_off);
+    let mut actions = plugins::prefix_actions(query, answered, plugins, here);
     let folder_actions = || folders.iter().map(|root| Action::Jump(root.to_path_buf()));
     if query.is_empty() {
         actions.extend(
@@ -582,7 +594,7 @@ pub(crate) fn palette_actions(
         .iter()
         .filter(|spec| (spec.enabled)(workspace, config, torn_off))
         .map(|spec| (spec.label.to_owned(), Action::Command(spec.command)));
-    let from_plugins = plugins::command_actions(plugins, workspace, torn_off)
+    let from_plugins = plugins::command_actions(plugins, here)
         .into_iter()
         .map(|action| (action.label(&config.working_directory), action));
     let mut matched: Vec<(String, Action, Match)> = built_in
@@ -652,6 +664,7 @@ pub(crate) fn open_palette_with(state: &mut State, text: &str, tx: &mut Tx) {
     state.palette.selected = 0;
     state.palette.page = None;
     state.palette.error = None;
+    state.palette.files.forget();
     tx.focus("palette-input", false);
     if state.paths.is_some() {
         let shell = state.config.shell.clone();
@@ -876,7 +889,7 @@ pub(crate) fn poll_prefix(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     let call = match Query::of(&state.palette.edit.text) {
         Query::Search(query) if state.palette.open && state.palette.page.is_none() => {
             let plugins = state.fleet.plugins();
-            plugins::dynamic_prefix(query, &plugins, &state.workspace, state.is_torn_off())
+            plugins::dynamic_prefix(query, &plugins, state.here())
         }
         _ => None,
     };
@@ -1230,9 +1243,12 @@ mod tests {
             query,
             None,
             &Vec::from_iter(jump),
-            workspace,
+            Here {
+                workspace,
+                torn_off: false,
+                files: &ProjectFiles::default(),
+            },
             config,
-            false,
             &[],
         )
     }
@@ -2307,9 +2323,12 @@ mod tests {
                 query,
                 None,
                 &[],
-                &workspace,
+                Here {
+                    workspace: &workspace,
+                    torn_off,
+                    files: &ProjectFiles::default(),
+                },
                 &Config::default(),
-                torn_off,
                 &[],
             )
             .into_iter()

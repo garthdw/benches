@@ -61,6 +61,9 @@ pub struct CommandContribution {
     pub id: String,
     pub label: String,
     pub when: Option<When>,
+    /// Offered only in a project whose root holds a file or folder with one of these names.
+    #[serde(default)]
+    pub files: Vec<String>,
     /// The contribution to invoke the plugin with.
     pub invoke: Option<String>,
     /// Text to put in the palette's input instead, without running the plugin.
@@ -90,6 +93,9 @@ pub struct PrefixContribution {
     #[serde(default)]
     pub dynamic: bool,
     pub when: Option<When>,
+    /// Offered only in a project whose root holds a file or folder with one of these names.
+    #[serde(default)]
+    pub files: Vec<String>,
     pub busy: Option<String>,
     pub loading: Option<String>,
     pub timeout: Option<String>,
@@ -519,6 +525,38 @@ hint = "worktrees"
         assert_eq!(manifest.commands[0].invoke.as_deref(), Some("list"));
         assert_eq!(manifest.prefixes[1].when, Some(When::Project));
         assert_eq!(manifest.row_actions[0].subject, SubjectKind::Folder);
+    }
+
+    #[test]
+    fn commands_and_prefixes_may_need_files_in_the_project() {
+        let manifest: Manifest = toml::from_str(
+            r#"
+name = "just"
+exec = "benches-just"
+
+[[command]]
+id = "recipes"
+label = "Run just recipe…"
+invoke = "recipes"
+files = ["justfile", "Justfile", ".justfile"]
+
+[[command]]
+id = "anywhere"
+label = "Anywhere"
+fill = "just "
+
+[[prefix]]
+id = "run"
+prefix = "just "
+label = "Run just {arg}"
+files = ["justfile"]
+"#,
+        )
+        .unwrap();
+        let commands = &manifest.commands;
+        assert_eq!(commands[0].files, ["justfile", "Justfile", ".justfile"]);
+        assert!(commands[1].files.is_empty());
+        assert_eq!(manifest.prefixes[0].files, ["justfile"]);
     }
 
     #[test]
