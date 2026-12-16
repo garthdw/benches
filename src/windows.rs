@@ -585,7 +585,7 @@ pub(crate) fn adopt_config(state: &mut State, tx: &mut Tx) -> bool {
 /// Running sessions take the theme and the like; the shell, tabs and folder apply to new tabs.
 fn apply_config(state: &mut State, config: Config, tx: &mut Tx) {
     for tab in state.workspace.tabs_mut() {
-        tab.session.configure(&config);
+        tab.session.configure(&config, state.dark);
     }
     tx.set_window_transparent(config.background_opacity < 1.0);
     state.config = config;

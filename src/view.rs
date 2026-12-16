@@ -237,7 +237,7 @@ fn terminal_surface(mark: u32, key: &str, state: &State, pane: Pane) -> El {
 /// pointer is down there.
 fn link_preview(state: &State, session: &Session, key: &str) -> Option<El> {
     let preview = session.link_preview()?;
-    let theme = chrome_theme(state.config.theme.background);
+    let theme = chrome_theme(state.theme().background);
     let inset = Some(LINK_PREVIEW_INSET);
     let (top, bottom) = if preview.near_bottom {
         (inset, None)
@@ -1233,7 +1233,7 @@ fn terminal_area(
 }
 
 pub(crate) fn view(state: &State, cx: &mut Cx<State>) -> El {
-    let theme = chrome_theme(state.config.theme.background);
+    let theme = chrome_theme(state.theme().background);
     let accent = cx.accent();
     let areas = Rc::new(DropAreas::new(state, cx, sidebar_metrics(state).1));
     let mut overlays = Vec::new();

@@ -29,7 +29,7 @@ const PROGRESS_TIMEOUT: Duration = Duration::from_secs(15);
 pub struct Config {
     pub shell: PathBuf,
     pub font: FontConfig,
-    pub theme: Theme,
+    pub themes: Themes,
     /// `background-opacity`, from 0 to 1: how much the terminal's default background and the
     /// window's chrome hide what is behind the window.
     pub background_opacity: f32,
@@ -123,6 +123,19 @@ impl Default for Theme {
     }
 }
 
+/// The themes for a light and a dark system appearance; a single theme is both.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Themes {
+    pub light: Theme,
+    pub dark: Theme,
+}
+
+impl Themes {
+    pub fn pick(&self, dark: bool) -> &Theme {
+        if dark { &self.dark } else { &self.light }
+    }
+}
+
 impl Default for Config {
     fn default() -> Self {
         Self {
@@ -143,7 +156,7 @@ impl Default for Config {
                 shaping_breaks_at_cursor: true,
                 adjust_icon_height: None,
             },
-            theme: Theme::default(),
+            themes: Themes::default(),
             background_opacity: 1.0,
             background_blur: false,
             tabs: default_tabs(claude_installed(
@@ -520,9 +533,10 @@ impl Config {
         Ok(Self::resolve(read_file(paths)?, paths, defaults))
     }
 
-    pub fn terminal(&self) -> TerminalSettings {
+    /// What a session takes, with the theme for a `dark` or light appearance.
+    pub fn terminal(&self, dark: bool) -> TerminalSettings {
         TerminalSettings {
-            theme: self.theme.clone(),
+            theme: self.themes.pick(dark).clone(),
             command_finish_after: self.command_finish_after,
             clipboard_read: self.clipboard_read,
             clipboard_write: self.clipboard_write,
@@ -556,10 +570,10 @@ impl Config {
                 })
                 .unwrap_or(default)
         };
-        let theme = file
+        let themes = file
             .theme
             .or_else(|| ghostty_value("theme"))
-            .and_then(|name| load_theme(&name, paths).log_err("theme"))
+            .and_then(|name| load_themes(&name, paths))
             .unwrap_or_default();
         Self {
             shell: file.shell.unwrap_or(defaults.shell),
@@ -601,7 +615,7 @@ impl Config {
                     .or_else(|| ghostty_value("adjust-icon-height"))
                     .and_then(|value| value.parse().log_err("adjust-icon-height")),
             },
-            theme,
+            themes,
             background_opacity: file
                 .background_opacity
                 .or_else(|| {
@@ -843,13 +857,29 @@ fn ghostty_blur(value: &str) -> bool {
     !matches!(value, "false" | "0")
 }
 
-/// A theme name as Ghostty takes it; `light:X,dark:Y` picks the dark one, as Benches is dark.
+/// A theme name as Ghostty takes it: one theme, or `light:X,dark:Y`. A half that can't be loaded
+/// takes the other's theme, so a typo in one doesn't lose both.
+fn load_themes(name: &str, paths: &Paths) -> Option<Themes> {
+    let half = |prefix| {
+        name.split(',')
+            .find_map(|part| part.trim().strip_prefix(prefix))
+            .map(str::trim)
+    };
+    let load = |name: &str| load_theme(name, paths).log_err("theme");
+    let (light, dark) = match (half("light:"), half("dark:")) {
+        (None, None) => {
+            let theme = load(name.trim());
+            (theme.clone(), theme)
+        }
+        (light, dark) => (light.and_then(load), dark.and_then(load)),
+    };
+    Some(Themes {
+        light: light.clone().or_else(|| dark.clone())?,
+        dark: dark.or(light)?,
+    })
+}
+
 fn load_theme(name: &str, paths: &Paths) -> Result<Theme> {
-    let name = name
-        .split(',')
-        .find_map(|part| part.trim().strip_prefix("dark:"))
-        .unwrap_or(name)
-        .trim();
     let path = if Path::new(name).is_absolute() {
         PathBuf::from(name)
     } else {
@@ -925,6 +955,7 @@ mod tests {
                 "palette = 1=#ff0000\nbackground = #101010\nforeground = #eeeeee\n",
             )
             .unwrap();
+            std::fs::write(dir.join("themes/dawn"), "background = #f0f0f0\n").unwrap();
             if let Some(text) = text {
                 let name = if dir == &paths.dir {
                     "config.toml"
@@ -1060,7 +1091,7 @@ mod tests {
             }
         );
         assert_eq!(
-            config.theme.background,
+            config.themes.dark.background,
             Rgb {
                 r: 0x10,
                 g: 0x10,
@@ -1068,7 +1099,7 @@ mod tests {
             }
         );
         assert_eq!(
-            config.theme.palette,
+            config.themes.dark.palette,
             [(
                 1,
                 Rgb {
@@ -1388,14 +1419,53 @@ mod tests {
     }
 
     #[test]
-    fn a_light_and_dark_theme_picks_the_dark_one() {
-        let (_root, paths) = paths(Some("theme = \"light:nope,dark:dusk\"\n"), None);
+    fn a_light_and_dark_theme_loads_both() {
+        let (_root, paths) = paths(Some("theme = \"dark:dusk, light:dawn\"\n"), None);
+        let themes = Config::load(&paths, Config::default()).0.themes;
         assert_eq!(
-            Config::load(&paths, Config::default()).0.theme.foreground,
+            themes.dark.foreground,
             Rgb {
                 r: 0xee,
                 g: 0xee,
                 b: 0xee
+            }
+        );
+        assert_eq!(
+            themes.light.background,
+            Rgb {
+                r: 0xf0,
+                g: 0xf0,
+                b: 0xf0
+            }
+        );
+    }
+
+    #[test]
+    fn a_half_that_does_not_load_takes_the_other_theme() {
+        let (_root, paths) = paths(Some("theme = \"light:nope,dark:dusk\"\n"), None);
+        let themes = Config::load(&paths, Config::default()).0.themes;
+        assert_eq!(themes.light, themes.dark);
+        assert_eq!(
+            themes.dark.foreground,
+            Rgb {
+                r: 0xee,
+                g: 0xee,
+                b: 0xee
+            }
+        );
+    }
+
+    #[test]
+    fn a_single_theme_is_both() {
+        let (_root, paths) = paths(Some("theme = \"dawn\"\n"), None);
+        let themes = Config::load(&paths, Config::default()).0.themes;
+        assert_eq!(themes.light, themes.dark);
+        assert_eq!(
+            themes.light.background,
+            Rgb {
+                r: 0xf0,
+                g: 0xf0,
+                b: 0xf0
             }
         );
     }

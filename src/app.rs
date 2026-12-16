@@ -103,6 +103,8 @@ pub(crate) struct State {
     pub(crate) find: Find,
     pub(crate) sidebar_hidden: bool,
     pub(crate) config: config::Config,
+    /// Whether the window shows the dark theme of `config`.
+    pub(crate) dark: bool,
     /// Why config.toml wasn't applied, at launch or on the last reload; shown until a reload
     /// succeeds or it is dismissed.
     pub(crate) config_error: Option<String>,
@@ -152,6 +154,7 @@ impl Default for State {
             find: Default::default(),
             sidebar_hidden: Default::default(),
             config: default_config(),
+            dark: true,
             config_error: Default::default(),
             reload_toast: Default::default(),
             plugins_shown: Default::default(),
@@ -286,6 +289,11 @@ impl State {
         self.workspace.project()?.shown_split()
     }
 
+    /// The theme the window shows.
+    pub(crate) fn theme(&self) -> &config::Theme {
+        self.config.themes.pick(self.dark)
+    }
+
     /// The session keys go to.
     pub(crate) fn session(&self) -> Option<&Session> {
         self.workspace.focused_session()
@@ -298,7 +306,8 @@ impl State {
 
     pub(crate) fn spawn_tab(&self, title: &str, command: Option<&str>, cwd: &Path) -> Tab {
         let retarget = Retarget::new(self.window_waker());
-        let mut tab = match Session::spawn(command, cwd, &self.config, retarget.waker()) {
+        let mut tab = match Session::spawn(command, cwd, &self.config, self.dark, retarget.waker())
+        {
             Ok(session) => {
                 let mut tab = Tab::new(title, session);
                 tab.retarget = Some(retarget);
