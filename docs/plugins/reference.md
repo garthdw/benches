@@ -16,6 +16,8 @@ Benches loads the plugins in these folders, one plugin to a subfolder:
 1. The bundled plugins: `Benches.app/Contents/Resources/plugins` on macOS, and `PREFIX/share/benches/plugins` on Linux.
 2. `~/.config/benches/plugins`.
 
+Plugins run with your permissions, without a sandbox. See [Trust](_index.md#trust).
+
 A plugin of yours with the same `name` as a bundled one replaces it. The [`plugins.disabled`](../configuration.md#plugins) setting leaves plugins out. **Reload config** loads the plugins again, and restarts persistent ones.
 
 A manifest that doesn't parse, or that breaks a rule below, leaves its plugin out, and a banner names it. The other plugins still load.
