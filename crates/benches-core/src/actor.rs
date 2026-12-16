@@ -14,6 +14,7 @@ use benches_platform::Link;
 use benches_platform::command::kill_group;
 use crossbeam_channel::{Receiver, Sender, never, select};
 use libghostty_vt::mode::Mode;
+use libghostty_vt::report::ColorScheme;
 use libghostty_vt::terminal::ScrollViewport;
 use libghostty_vt::{Terminal, focus, key, mouse};
 use nix::errno::Errno;
@@ -23,7 +24,7 @@ use nix::sys::termios::{LocalFlags, tcgetattr};
 use nix::unistd::Pid;
 
 use crate::config::TerminalSettings;
-use crate::effects::{SessionEffects, osc52_reply};
+use crate::effects::{SessionEffects, color_scheme, osc52_reply};
 use crate::grid::{
     ECHO_WAIT, FRAME, Grid, GridBuilder, Presentation, ScrollbarFade, Surface, apply_theme,
     new_terminal,
@@ -66,6 +67,16 @@ fn focus_report(terminal: &Terminal<'_>, focused: bool) -> Result<Option<Vec<u8>
     };
     let mut buffer = [0; 8];
     let length = event.encode(&mut buffer)?;
+    Ok(Some(buffer[..length].to_vec()))
+}
+
+/// What a program that set mode 2031 is sent when the theme turns light or dark.
+fn scheme_report(terminal: &Terminal<'_>, scheme: ColorScheme) -> Result<Option<Vec<u8>>> {
+    if !terminal.mode(Mode::COLOR_SCHEME_REPORT)? {
+        return Ok(None);
+    }
+    let mut buffer = [0; 16];
+    let length = scheme.encode(&mut buffer)?;
     Ok(Some(buffer[..length].to_vec()))
 }
 
@@ -453,8 +464,16 @@ impl Actor {
                     }
                     Ok(Msg::Stop) => terminate(&mut self.child, &self.pid),
                     Ok(Msg::Configure(settings)) => {
+                        let scheme = color_scheme(&settings.theme);
+                        let scheme_changed = scheme != color_scheme(&self.settings.theme);
                         self.settings = settings;
                         apply_theme(&mut terminal, &self.settings.theme).log_err("apply theme");
+                        if scheme_changed
+                            && let Some(Some(report)) =
+                                scheme_report(&terminal, scheme).log_err("encode color scheme report")
+                        {
+                            self.input.send(report).log_err("queue color scheme report");
+                        }
                         if let Some(effects) = SessionEffects::of(&mut terminal).log_err("configure effects") {
                             effects.configure(&self.settings);
                         }

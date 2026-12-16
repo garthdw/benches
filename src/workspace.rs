@@ -1098,7 +1098,7 @@ mod tests {
     fn an_untitled_shell_is_named_by_the_program_it_runs() {
         let config = crate::app::default_config();
         let root = std::path::Path::new("/tmp");
-        let session = Session::spawn(None, root, &config, Arc::new(|| {})).unwrap();
+        let session = Session::spawn(None, root, &config, true, Arc::new(|| {})).unwrap();
         session.paste("sleep 30\n".to_owned(), true);
         let mut workspace = Workspace::default();
         workspace.add_project(Project::new(root.into(), vec![Tab::new("shell", session)]));

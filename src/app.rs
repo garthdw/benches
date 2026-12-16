@@ -1,3 +1,4 @@
+use std::cell::Cell;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -28,7 +29,7 @@ use crate::view::{DRAWER_MARK, OVERLAY_MARK, PANE_MARK, TERMINAL_MARK, view, win
 use crate::windows::{
     Fleet, MAIN_WINDOW, ReloadToast, WindowId, adopt_config, adopt_projects,
     move_tab_to_new_window, move_to_main_window, move_to_new_window, on_close, on_close_request,
-    on_quit, on_quit_request, poll_reload_toast, quit_waits, reload_config,
+    on_quit, on_quit_request, poll_appearance, poll_reload_toast, quit_waits, reload_config,
 };
 use crate::workspace::{Project, SavedWorkspace, Slot, Status, Tab, Workspace};
 use anyhow::Context;
@@ -103,6 +104,12 @@ pub(crate) struct State {
     pub(crate) find: Find,
     pub(crate) sidebar_hidden: bool,
     pub(crate) config: config::Config,
+    /// Whether the window shows the dark theme of `config`.
+    pub(crate) dark: bool,
+    /// The system's appearance as the view last saw it, as only the view is told; `poll` applies it.
+    pub(crate) system_dark: Cell<bool>,
+    /// The native appearance last set for the window, which follows the theme's.
+    pub(crate) color_scheme: Option<ColorScheme>,
     /// Why config.toml wasn't applied, at launch or on the last reload; shown until a reload
     /// succeeds or it is dismissed.
     pub(crate) config_error: Option<String>,
@@ -152,6 +159,9 @@ impl Default for State {
             find: Default::default(),
             sidebar_hidden: Default::default(),
             config: default_config(),
+            dark: true,
+            system_dark: Cell::new(true),
+            color_scheme: Default::default(),
             config_error: Default::default(),
             reload_toast: Default::default(),
             plugins_shown: Default::default(),
@@ -286,6 +296,11 @@ impl State {
         self.workspace.project()?.shown_split()
     }
 
+    /// The theme the window shows.
+    pub(crate) fn theme(&self) -> &config::Theme {
+        self.config.themes.pick(self.dark)
+    }
+
     /// The session keys go to.
     pub(crate) fn session(&self) -> Option<&Session> {
         self.workspace.focused_session()
@@ -298,7 +313,8 @@ impl State {
 
     pub(crate) fn spawn_tab(&self, title: &str, command: Option<&str>, cwd: &Path) -> Tab {
         let retarget = Retarget::new(self.window_waker());
-        let mut tab = match Session::spawn(command, cwd, &self.config, retarget.waker()) {
+        let mut tab = match Session::spawn(command, cwd, &self.config, self.dark, retarget.waker())
+        {
             Ok(session) => {
                 let mut tab = Tab::new(title, session);
                 tab.retarget = Some(retarget);
@@ -805,6 +821,7 @@ pub(crate) fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
         }
     }
     let mut changed = adopt_projects(state) | adopt_config(state, tx);
+    changed |= poll_appearance(state, tx);
     let project_name = state.workspace.project().map(|project| &project.name);
     if state.titled.as_ref().map(Option::as_ref) != Some(project_name) {
         tx.set_title(window_title(&state.workspace));
@@ -1172,7 +1189,7 @@ pub(crate) fn window_app(
             state
         })
         .transparent(transparent)
-        // The UI is always dark, so native menus shouldn't follow a light system.
+        // The native appearance follows the theme's, which `poll` sets; until then, the default theme's.
         .color_scheme(ColorScheme::Dark)
         // Otherwise macOS moves the window when a tab is dragged.
         .chrome(Chrome {
@@ -1263,6 +1280,25 @@ mod tests {
             generation,
             ..fixture_grid(bytes)
         }
+    }
+
+    #[test]
+    fn the_window_follows_the_system_appearance() {
+        let mut state = workspace_state();
+        state.config.themes.light.background = libghostty_vt::color::Rgb {
+            r: 0xf0,
+            g: 0xf0,
+            b: 0xf0,
+        };
+        let mut runtime = runtime_with(state);
+        runtime.frame(1.0 / 60.0);
+        assert!(runtime.state.dark);
+        assert_eq!(runtime.state.color_scheme, Some(ColorScheme::Dark));
+        runtime.set_system_dark(false);
+        runtime.frame(2.0 / 60.0);
+        runtime.frame(3.0 / 60.0);
+        assert!(!runtime.state.dark);
+        assert_eq!(runtime.state.color_scheme, Some(ColorScheme::Light));
     }
 
     #[test]

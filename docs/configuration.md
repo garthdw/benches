@@ -52,7 +52,7 @@ title = "shell"
 
 | Setting | Default | Description |
 |---------|---------|-------------|
-| `theme` | Ghostty's | A Ghostty theme name, or an absolute path. With `light:X,dark:Y`, Benches uses the dark one. Benches looks for themes in `~/.config/benches/themes`, then in Ghostty's theme folders. |
+| `theme` | Ghostty's | A Ghostty theme name, or an absolute path. With `light:X,dark:Y`, Benches follows the system's light or dark appearance, and switches when it changes. Benches looks for themes in `~/.config/benches/themes`, then in Ghostty's theme folders. |
 | `background-opacity` | Ghostty's, then `1` | How opaque the window's background is, from 0 to 1. Backgrounds that programs set stay opaque. |
 | `background-blur` | Ghostty's, then `false` | Whether to blur what shows through a translucent background, on macOS and on Wayland compositors that offer blur. |
 | `font` | Ghostty's | The terminal font, in a `[font]` table. |

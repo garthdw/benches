@@ -160,7 +160,14 @@ pub struct Session {
 }
 
 impl Session {
-    pub fn spawn(command: Option<&str>, cwd: &Path, config: &Config, waker: Waker) -> Result<Self> {
+    /// Runs `command`, or the shell, in `cwd`, with the theme for a `dark` or light appearance.
+    pub fn spawn(
+        command: Option<&str>,
+        cwd: &Path,
+        config: &Config,
+        dark: bool,
+        waker: Waker,
+    ) -> Result<Self> {
         let (cols, rows) = (80, 24);
         let pty = open_pty(cols, rows)?;
 
@@ -256,7 +263,7 @@ impl Session {
             reported_cwd: reported_cwd.clone(),
             events: events_tx,
             waker,
-            settings: config.terminal(),
+            settings: config.terminal(dark),
         };
         thread::spawn(move || {
             if let Err(error) = actor.run() {
@@ -437,9 +444,10 @@ impl Session {
         self.send(Msg::SelectLastOutput);
     }
 
-    /// Applies the theme, clipboard access and command-finish threshold of a reloaded config.
-    pub fn configure(&self, config: &Config) {
-        self.send(Msg::Configure(config.terminal()));
+    /// Applies the theme, clipboard access and command-finish threshold of a reloaded config, or
+    /// the theme for a changed appearance.
+    pub fn configure(&self, config: &Config, dark: bool) {
+        self.send(Msg::Configure(config.terminal(dark)));
     }
 
     pub fn copy(&self) {
@@ -564,7 +572,7 @@ mod tests {
     use super::*;
     use crate::app::default_config;
     use crate::test_support::{installed, wait_until};
-    use benches_core::config::Theme;
+    use benches_core::config::{Theme, Themes};
     use benches_core::grid::{FRAME, GridBuilder, Presentation, Scrollbar, new_terminal};
     use benches_core::protocol::{Progress, ProgressKind};
     use benches_core::terminal_input::TerminalInput;
@@ -586,7 +594,8 @@ mod tests {
     /// shell without line editing, such as dash, prints its prompt after any type-ahead the
     /// terminal echoed. The command's output differs from its echo, which can't match it.
     fn spawn_ready(config: &Config) -> Session {
-        let session = Session::spawn(None, Path::new("/tmp"), config, Arc::new(|| {})).unwrap();
+        let session =
+            Session::spawn(None, Path::new("/tmp"), config, true, Arc::new(|| {})).unwrap();
         type_line(&session, "printf 'benches-%s\\n' ready");
         wait_until(
             Duration::from_secs(15),
@@ -737,6 +746,7 @@ mod tests {
             Some(r#"sh -c 'printf "\\033]52;c;?\\007"; cat'"#),
             Path::new("/tmp"),
             &default_config(),
+            true,
             Arc::new(|| {}),
         )
         .unwrap();
@@ -800,6 +810,7 @@ mod tests {
             Some("cat"),
             Path::new("/tmp"),
             &default_config(),
+            true,
             Arc::new(|| {}),
         )
         .unwrap();
@@ -1163,6 +1174,7 @@ mod tests {
             Some("sh -c 'exit 3'"),
             Path::new("/tmp"),
             &default_config(),
+            true,
             Arc::new(|| {}),
         )
         .unwrap();
@@ -1175,6 +1187,7 @@ mod tests {
             Some("cd /usr && echo a | tr a b; exit 4"),
             Path::new("/tmp"),
             &default_config(),
+            true,
             Arc::new(|| {}),
         )
         .unwrap();
@@ -1189,6 +1202,7 @@ mod tests {
             Some("sh -c 'exit 0'"),
             Path::new("/tmp"),
             &default_config(),
+            true,
             Arc::new(|| {}),
         )
         .unwrap();
@@ -1199,6 +1213,7 @@ mod tests {
             Some("sleep 100"),
             Path::new("/tmp"),
             &default_config(),
+            true,
             Arc::new(|| {}),
         )
         .unwrap();
@@ -1292,6 +1307,7 @@ mod tests {
             Some("sleep 100"),
             Path::new("/tmp"),
             &default_config(),
+            true,
             Arc::new(|| {}),
         )
         .unwrap();
@@ -1365,10 +1381,13 @@ mod tests {
     #[test]
     fn configure_changes_when_a_running_session_counts_a_command_as_long() {
         let session = spawn_with_threshold(Duration::from_secs(3600));
-        session.configure(&Config {
-            command_finish_after: Some(Duration::from_millis(200)),
-            ..default_config()
-        });
+        session.configure(
+            &Config {
+                command_finish_after: Some(Duration::from_millis(200)),
+                ..default_config()
+            },
+            true,
+        );
         session.set_visibility(Visibility::Hidden);
         type_line(&session, SLOW_FAILURE);
         wait_for_alert(&session);
@@ -1380,13 +1399,19 @@ mod tests {
         type_line(&session, "echo ready");
         wait_for_line(&session, "ready");
         let background = Rgb { r: 1, g: 2, b: 3 };
-        session.configure(&Config {
-            theme: Theme {
-                background,
-                ..Theme::default()
+        session.configure(
+            &Config {
+                themes: Themes {
+                    dark: Theme {
+                        background,
+                        ..Theme::default()
+                    },
+                    ..Themes::default()
+                },
+                ..default_config()
             },
-            ..default_config()
-        });
+            true,
+        );
         wait_until(
             Duration::from_secs(15),
             || format!("background is still {:?}", session.grid().bg),
@@ -1638,6 +1663,7 @@ mod tests {
             Some("sleep 100"),
             Path::new("/tmp"),
             &default_config(),
+            true,
             Arc::new(|| {}),
         )
         .unwrap();
@@ -1686,6 +1712,7 @@ mod tests {
             Some(&sleep),
             Path::new("/tmp"),
             &default_config(),
+            true,
             Arc::new(|| {}),
         )
         .unwrap();
@@ -1724,6 +1751,7 @@ mod tests {
                 shell: bash,
                 ..default_config()
             },
+            true,
             Arc::new(|| {}),
         )
         .unwrap();
@@ -1769,6 +1797,7 @@ mod tests {
             Some(&sleep),
             Path::new("/tmp"),
             &default_config(),
+            true,
             Arc::new(|| {}),
         )
         .unwrap();
@@ -1845,6 +1874,35 @@ mod tests {
             r#"sh -c "stty raw -echo; printf '\\033[c'; r=\$(dd bs=1 count=12 2>/dev/null); stty sane; echo reply:\${r#?}""#,
         );
         wait_for_line(&session, "reply:[?62;22;52c");
+    }
+
+    #[test]
+    fn a_program_asking_for_scheme_changes_hears_of_a_light_theme() {
+        let session = spawn_shell();
+        type_line(
+            &session,
+            r#"sh -c "stty raw -echo; printf '\\033[?2031harmed\\r\\n'; r=\$(dd bs=1 count=9 2>/dev/null); stty sane; echo report:\${r#?}""#,
+        );
+        wait_for_line(&session, "armed");
+        let light = Theme {
+            background: Rgb {
+                r: 0xf0,
+                g: 0xf0,
+                b: 0xf0,
+            },
+            ..Theme::default()
+        };
+        session.configure(
+            &Config {
+                themes: Themes {
+                    light,
+                    ..Themes::default()
+                },
+                ..default_config()
+            },
+            false,
+        );
+        wait_for_line(&session, "report:[?997;2n");
     }
 
     #[test]

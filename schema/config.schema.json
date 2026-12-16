@@ -228,7 +228,7 @@
       ]
     },
     "theme": {
-      "description": "A Ghostty theme name or absolute path; `light:X,dark:Y` picks the dark one.\nFalls back to Ghostty's theme.",
+      "description": "A Ghostty theme name or absolute path; `light:X,dark:Y` follows the system's appearance.\nFalls back to Ghostty's theme.",
       "type": [
         "string",
         "null"
