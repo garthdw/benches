@@ -200,8 +200,8 @@ Plugins never change Benches' UI directly. They ask for these effects:
 | Effect | Does |
 |--------|------|
 | `{"open_project":{"path":"…"}}` | Opens a folder as a project, or switches to it. |
-| `{"open_tab":{"title":"…","command":"…","cwd":"…"}}` | Opens a tab in the current project. `command` and `cwd` are optional. |
-| `{"open_tray":{"command":"…"}}` | Runs a command in the drawer. |
+| `{"open_tab":{"title":"…","command":"…","cwd":"…"}}` | Opens a tab in the current project. `command` and `cwd` are optional. Without `cwd`, the tab starts in the project's folder. |
+| `{"open_tray":{"command":"…","cwd":"…"}}` | Runs a command in the drawer. `cwd` is optional. Without it, the command runs in the current tab's folder, else the project's folder. |
 | `{"switch_project":{"root":"…"}}` | Switches to an open project. |
 | `{"move_project":{"path":"…"}}` | Moves the current project to another folder, with its shell when the shell is at its prompt. |
 | `{"run_command":{"id":"…"}}` | Runs one of Benches' commands, such as `new_shell` or `toggle_drawer`. |

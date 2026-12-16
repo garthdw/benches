@@ -32,7 +32,7 @@ A plugin adds **contributions** to the command centre; the host owns the rows an
 - **Subject**: a typed row the host owns, passed to plugins as context. Only `folder{path}` exists; projects, tabs and drawer processes could follow.
 - **Page**: a sub-list pushed by an invoke that returns rows, filtered on its visible labels as the user types (see [Filtering pages](#filtering-pages)); Esc pops.
 - **Busy**: a long-running invoke showing the manifest's `busy` text, cancelled with Esc.
-- **Effect**: what the host does with a result: `open_project{path}`, `open_tab{title,command?,cwd?}`, `open_tray{command}`, `switch_project{root}`, `move_project{path}`, `run_command{id}`, `fill{text}`, `open_url{url}`, `error{message}`, `close`.
+- **Effect**: what the host does with a result: `open_project{path}`, `open_tab{title,command?,cwd?}`, `open_tray{command,cwd?}`, `switch_project{root}`, `move_project{path}`, `run_command{id}`, `fill{text}`, `open_url{url}`, `error{message}`, `close`.
 
 ### Filtering pages
 

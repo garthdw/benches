@@ -345,6 +345,7 @@ pub enum Effect {
     },
     OpenTray {
         command: String,
+        cwd: Option<PathBuf>,
     },
     SwitchProject {
         root: PathBuf,
@@ -640,6 +641,25 @@ files = ["justfile"]
             rows[1].enter,
             Enter::Invoke {
                 invoke: "open".to_owned()
+            }
+        );
+    }
+
+    #[test]
+    fn a_tray_command_runs_in_the_folder_it_names_if_any() {
+        let parse = |line: &str| serde_json::from_str::<Effect>(line).unwrap();
+        assert_eq!(
+            parse(r#"{"open_tray":{"command":"pnpm dev"}}"#),
+            Effect::OpenTray {
+                command: "pnpm dev".to_owned(),
+                cwd: None,
+            }
+        );
+        assert_eq!(
+            parse(r#"{"open_tray":{"command":"pnpm dev","cwd":"/dev/site/web"}}"#),
+            Effect::OpenTray {
+                command: "pnpm dev".to_owned(),
+                cwd: Some(PathBuf::from("/dev/site/web")),
             }
         );
     }
