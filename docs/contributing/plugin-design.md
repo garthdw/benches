@@ -16,7 +16,7 @@ Plugins are separate executables. A `plugin.toml` manifest describes each one, a
 | Runtime | External process: a manifest plus any executable | Extends `process::run` (login shell, process group, timeout, `Cancel`); crash-isolated; any language |
 | Wire format | JSON Lines on stdin/stdout | Spawn cost dominates; scripts and `wt` already speak JSON (see [Alternatives](#alternatives-considered)) |
 | Plugin powers | Return data only: rows and effects | The host runs a closed effect vocabulary on the UI thread; plugins never touch `State` |
-| When a process runs | Only on invoke or a dynamic lookup | Commands, template prefix rows and row-action labels come from the manifest |
+| When a process runs | Only on invoke or a dynamic lookup | Commands, template prefix rows and row-action labels come from the manifest; a command's `fill` and a prefix's `tray` need no process |
 
 ## Concepts
 
@@ -25,7 +25,7 @@ A plugin adds **contributions** to the command centre; the host owns the rows an
 | Contribution | What it adds | Process? |
 | --- | --- | --- |
 | `command` | A static palette command, fuzzy-ranked with `COMMANDS`; `fill` prefills the input or `invoke` runs the plugin | Only with `invoke` |
-| `prefix` | Claims a query prefix. A template row (label + `arg` pattern) or a dynamic, debounced `query` | Template: on Enter only |
+| `prefix` | Claims a query prefix. A template row (label + `arg` pattern) or a dynamic, debounced `query`; `tray` runs a command in the drawer instead of invoking the plugin | Template: on Enter only; never with `tray` |
 | `row_action` | A secondary action on a host **subject** row, bound to ⌘↵ or shown as an alternative | On invoke |
 | `provider` | A debounced search source merged into ordinary queries, yielding subjects | Per lookup |
 

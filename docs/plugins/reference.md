@@ -59,7 +59,7 @@ A `[[command]]` is a row in the command centre, ranked with Benches' own command
 
 ### Prefixes
 
-A `[[prefix]]` offers a row once the query starts with `prefix`, and the rest of the query matches `arg`. Picking the row invokes the plugin with that rest as `arg`.
+A `[[prefix]]` offers a row once the query starts with `prefix`, and the rest of the query matches `arg`. Picking the row invokes the plugin with that rest as `arg`, unless the prefix sets `tray`.
 
 | Setting | Description |
 |---------|-------------|
@@ -69,6 +69,7 @@ A `[[prefix]]` offers a row once the query starts with `prefix`, and the rest of
 | `label` | The row's text. `{arg}` becomes the rest of the query, trimmed, and `{project.name}` the current project's name. |
 | `label_with_arg` | The row's text when `{arg}` isn't empty. Defaults to `label`. |
 | `dynamic` | With `true`, Benches sends a `query` request with `{arg}` once typing pauses, and the rows of the answer replace this row. Defaults to `false`. |
+| `tray` | A command to run in the drawer instead, without running the plugin, such as `just {arg}`. See below. |
 | `when` | When to offer the row. |
 | `files` | As for a command. |
 | `busy` | As for a command. |
@@ -76,6 +77,8 @@ A `[[prefix]]` offers a row once the query starts with `prefix`, and the rest of
 | `timeout` | How long a request may take. |
 
 A list that a prefix opens starts filtered by `{arg}`.
+
+In `tray`, `{arg}` becomes the rest of the query, trimmed, exactly as you typed it. Benches doesn't quote it, so your shell reads its spaces, quotes and `$` as it would at a prompt. `{project.name}` stays as written. A prefix with `tray` never runs the plugin, so it can't set `dynamic`, `busy`, `loading` or `timeout`.
 
 ### Row actions
 

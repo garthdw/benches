@@ -331,6 +331,17 @@ fn check(manifest: &Manifest) -> Result<Vec<Regex>> {
             "`files` entry {file:?} isn't a name in the project's root"
         );
     }
+    for prefix in &manifest.prefixes {
+        let invokes = prefix.dynamic
+            || prefix.busy.is_some()
+            || prefix.loading.is_some()
+            || prefix.timeout.is_some();
+        ensure!(
+            prefix.tray.is_none() || !invokes,
+            "prefix `{}` with `tray` runs no plugin, so it can't set `dynamic`, `busy`, `loading` or `timeout`",
+            prefix.id
+        );
+    }
     let timeouts = [&manifest.timeout]
         .into_iter()
         .chain(manifest.commands.iter().map(|command| &command.timeout))
@@ -584,11 +595,32 @@ mod tests {
                     "[[command]]\nid = \"x\"\nlabel = \"X\"\nfill = \"x\"\nfiles = [\"build/justfile\"]",
                 ),
             ),
+            (
+                "tray-busy",
+                &manifest(
+                    "tb",
+                    "[[prefix]]\nid = \"x\"\nprefix = \"x\"\nlabel = \"X\"\ntray = \"x\"\nbusy = \"…\"",
+                ),
+            ),
+            (
+                "tray-dynamic",
+                &manifest(
+                    "td",
+                    "[[prefix]]\nid = \"x\"\nprefix = \"x\"\nlabel = \"X\"\ntray = \"x\"\ndynamic = true",
+                ),
+            ),
+            (
+                "tray",
+                &manifest(
+                    "tray",
+                    "[[prefix]]\nid = \"x\"\nprefix = \"x\"\nlabel = \"X\"\ntray = \"x\"",
+                ),
+            ),
             ("good", &manifest("good", "")),
         ]);
         let (plugins, errors) = discover(&[dir.path().to_owned()], &[]);
-        assert_eq!(names(&plugins), ["good"]);
-        assert_eq!(errors.len(), 8, "{errors:?}");
+        assert_eq!(names(&plugins), ["good", "tray"]);
+        assert_eq!(errors.len(), 10, "{errors:?}");
         let both = format!("{:#}", errors[1]);
         assert!(
             both.contains("both/plugin.toml") && both.contains("exactly one"),
@@ -596,10 +628,15 @@ mod tests {
         );
         let files = format!("{:#}", errors[2]);
         assert!(files.contains("build/justfile"), "{files}");
+        let tray = format!("{:#}", errors[6]);
+        assert!(
+            tray.contains("tray-busy/plugin.toml") && tray.contains("runs no plugin"),
+            "{tray}"
+        );
         let (_, errors) = discover(&[dir.path().to_owned()], &["r".to_owned()]);
         assert_eq!(
             errors.len(),
-            7,
+            9,
             "a disabled plugin goes unchecked: {errors:?}"
         );
     }

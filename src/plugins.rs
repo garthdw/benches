@@ -149,28 +149,32 @@ pub(crate) fn prefix_actions(
     plugins: &[Plugin],
     here: Here,
 ) -> Vec<Action> {
-    let calls = prefix_calls(query, plugins, here).into_iter();
-    calls
-        .flat_map(|(dynamic, call)| match answered {
-            Some((answered, rows)) if dynamic && !rows.is_empty() && *answered == call => {
-                rows.iter().map(|row| row.action.clone()).collect()
-            }
-            _ => vec![Action::Plugin(call)],
-        })
-        .collect()
+    let rows = prefix_rows(query, plugins, here).into_iter();
+    rows.flat_map(|(dynamic, action)| match (answered, &action) {
+        (Some((answered, rows)), Action::Plugin(call))
+            if dynamic && !rows.is_empty() && answered == call =>
+        {
+            rows.iter().map(|row| row.action.clone()).collect()
+        }
+        _ => vec![action],
+    })
+    .collect()
 }
 
 /// The first dynamic prefix `query` starts with, whose plugin is asked for rows to replace it.
 pub(crate) fn dynamic_prefix(query: &str, plugins: &[Plugin], here: Here) -> Option<PluginCall> {
-    prefix_calls(query, plugins, here)
-        .into_iter()
-        .find_map(|(dynamic, call)| dynamic.then_some(call))
+    let mut rows = prefix_rows(query, plugins, here).into_iter();
+    rows.find_map(|(dynamic, action)| match action {
+        Action::Plugin(call) if dynamic => Some(call),
+        _ => None,
+    })
 }
 
-/// The calls of the prefixes `query` starts with, each with whether it is dynamic.
-fn prefix_calls(query: &str, plugins: &[Plugin], here: Here) -> Vec<(bool, PluginCall)> {
+/// The rows of the prefixes `query` starts with, each with whether it is dynamic. The manifest
+/// check keeps a prefix with `tray`, which needs no plugin, from being dynamic.
+fn prefix_rows(query: &str, plugins: &[Plugin], here: Here) -> Vec<(bool, Action)> {
     let project = (here.workspace.project()).map_or("", |project| &project.name);
-    let mut calls = Vec::new();
+    let mut rows = Vec::new();
     for plugin in plugins {
         for (prefix, arg) in plugin.prefixes(query) {
             if !here.holds(prefix.when, &prefix.files) {
@@ -181,21 +185,27 @@ fn prefix_calls(query: &str, plugins: &[Plugin], here: Here) -> Vec<(bool, Plugi
                 _ => &prefix.label,
             };
             let label = fill_in(template, &[("{arg}", arg), ("{project.name}", project)]);
-            let call = PluginCall {
-                arg: Some(arg.to_owned()),
-                ..PluginCall::new(
-                    plugin,
-                    &prefix.id,
-                    label,
-                    &prefix.busy,
-                    &prefix.loading,
-                    prefix.timeout.as_deref(),
-                )
+            let action = match &prefix.tray {
+                Some(tray) => {
+                    let command = fill_in(tray, &[("{arg}", arg)]);
+                    Action::Prefix(label, vec![Effect::OpenTray { command, cwd: None }])
+                }
+                None => Action::Plugin(PluginCall {
+                    arg: Some(arg.to_owned()),
+                    ..PluginCall::new(
+                        plugin,
+                        &prefix.id,
+                        label,
+                        &prefix.busy,
+                        &prefix.loading,
+                        prefix.timeout.as_deref(),
+                    )
+                }),
             };
-            calls.push((prefix.dynamic, call));
+            rows.push((prefix.dynamic, action));
         }
     }
-    calls
+    rows
 }
 
 /// `template` with each placeholder replaced by its value, in one pass, so that a value such as
@@ -713,6 +723,13 @@ arg = '^\S+$'
 label = "Run just {arg}"
 files = ["justfile", "Justfile"]
 
+[[prefix]]
+id = "run"
+prefix = "just "
+arg = '^\S.*$'
+label = "Run “just {arg}”"
+tray = "just {arg}"
+
 [[row_action]]
 id = "list"
 subject = "folder"
@@ -1165,6 +1182,29 @@ printf '{{"id":%s,"subjects":[{{"folder":{{"path":"/dev"}}}},{{"folder":{{"path"
         type_and_enter(&mut runtime, "fill stub");
         assert!(runtime.state.palette.open);
         assert_eq!(runtime.state.palette.edit.text, "stub ");
+    }
+
+    #[test]
+    fn a_tray_prefix_runs_what_is_typed_in_the_drawer_without_the_plugin() {
+        let (dir, mut runtime) = plugin_runtime();
+        let query = r#"just test "a b" $HOME {project.name}"#;
+        press(&mut runtime, Key::Text(query.into()), Mods::default());
+        let row = runtime.state.palette_rows(false).actions[0].clone();
+        let shown = label(&row);
+        assert_eq!(shown, format!("Run “{query}”"));
+        assert!(row.matched(&shown, query).is_empty());
+        press(&mut runtime, Key::Enter, Mods::default());
+        assert!(!runtime.state.palette.open);
+        let tray = &runtime.state.workspace.project().unwrap().tray;
+        assert_eq!(
+            tray.last().and_then(|tab| tab.command.as_deref()),
+            Some(query),
+            "inserted as typed, for the shell to read"
+        );
+        assert!(
+            !dir.path().join("stub/request.json").exists(),
+            "the plugin never runs"
+        );
     }
 
     #[test]

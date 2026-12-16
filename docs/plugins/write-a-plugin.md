@@ -87,6 +87,7 @@ echo '{"v":1,"id":1,"method":"invoke","contribution":"list","context":{"project"
 ## Go further
 
 - Add a `[[prefix]]` to offer a row when the query starts with some text, as the `worktrunk` plugin does for `wt BRANCH`.
+- To run what you type after a prefix in the drawer, give the `[[prefix]]` a `tray`, such as `tray = "pnpm {arg}"` for the prefix `pnpm `. Benches runs it without the plugin.
 - Add a `[[provider]]` to offer folders for what you type, as the `places` plugin does.
 - Set `mode = "persistent"` to keep the plugin running between requests. A plugin that Benches asks as you type, such as a provider, needs it, as each request otherwise starts your login shell.
 - In Rust, use the `benches-plugin` crate's types and `serve` loop, as [the bundled plugins](https://github.com/garthdw/benches/tree/main/plugins) do.
