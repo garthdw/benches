@@ -106,7 +106,8 @@ pub(crate) fn find_plugins(dirs: &[PathBuf], disabled: &[String]) -> (Vec<Plugin
 }
 
 const USAGE: &str = "usage: benches plugin schema
-       benches plugin invoke NAME CONTRIBUTION [--arg TEXT] [--query TEXT] [--project DIR]";
+       benches plugin invoke NAME CONTRIBUTION [--arg TEXT] [--query TEXT] [--project DIR]
+           [--subject DIR]";
 
 /// `benches plugin schema|invoke`, run before the app starts.
 pub(crate) fn cli_command(
@@ -131,22 +132,27 @@ fn invoke_from_cli(args: &[String], paths: &Paths, out: &mut impl std::io::Write
     let [name, contribution, flags @ ..] = args else {
         bail!(USAGE)
     };
-    let (mut arg, mut query, mut project) = (None, None, None);
+    let (mut arg, mut query, mut project, mut subject) = (None, None, None, None);
     for pair in flags.chunks(2) {
         let [flag, value] = pair else { bail!(USAGE) };
         let slot = match flag.as_str() {
             "--arg" => &mut arg,
             "--query" => &mut query,
             "--project" => &mut project,
+            "--subject" => &mut subject,
             _ => bail!(USAGE),
         };
         *slot = Some(value.clone());
     }
-    let root = match project {
+    let canonical =
+        |path: PathBuf| (path.canonicalize()).with_context(|| format!("find {}", path.display()));
+    let root = canonical(match project {
         Some(dir) => PathBuf::from(dir),
         None => std::env::current_dir().context("find the current folder")?,
-    };
-    let root = (root.canonicalize()).with_context(|| format!("find {}", root.display()))?;
+    })?;
+    let subject = subject
+        .map(|path| canonical(PathBuf::from(path)).map(|path| Subject::Folder { path }))
+        .transpose()?;
 
     let (config, error) = crate::windows::load_config(Some(paths));
     if let Some(error) = error {
@@ -178,6 +184,7 @@ fn invoke_from_cli(args: &[String], paths: &Paths, out: &mut impl std::io::Write
         },
         arg,
         query,
+        subject,
         context: Context {
             project: Some(info.clone()),
             cwd: Some(root),
@@ -1498,6 +1505,37 @@ printf '{{"id":%s,"subjects":[{{"folder":{{"path":"/dev"}}}},{{"folder":{{"path"
         let (result, out) = plugin_command(&paths, &["invoke", "stub", "fail"]);
         result.unwrap();
         assert!(out.contains("\"error\": \"✗ no such thing\""), "{out}");
+    }
+
+    #[test]
+    fn plugin_invoke_sends_a_folder_subject() {
+        let (_root, paths) = user_plugin(MANIFEST, SCRIPT);
+        let folder = tempfile::tempdir().unwrap();
+        let folder_path = folder.path().to_str().unwrap();
+        let (result, _) = plugin_command(
+            &paths,
+            &["invoke", "stub", "list", "--subject", folder_path],
+        );
+        result.unwrap();
+        assert_eq!(
+            user_request(&paths).subject,
+            Some(Subject::Folder {
+                path: folder.path().canonicalize().unwrap()
+            })
+        );
+        let missing = folder.path().join("missing");
+        let (result, _) = plugin_command(
+            &paths,
+            &[
+                "invoke",
+                "stub",
+                "list",
+                "--subject",
+                missing.to_str().unwrap(),
+            ],
+        );
+        let error = format!("{:#}", result.unwrap_err());
+        assert!(error.contains("missing"), "{error}");
     }
 
     #[test]
