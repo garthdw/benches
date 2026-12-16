@@ -142,7 +142,7 @@ impl Project {
         }
     }
 
-    fn name_of(root: &std::path::Path) -> String {
+    pub fn name_of(root: &std::path::Path) -> String {
         root.file_name().map_or_else(
             || root.display().to_string(),
             |name| name.to_string_lossy().into_owned(),

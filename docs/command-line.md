@@ -28,5 +28,18 @@ ln -s /Applications/Benches.app/Contents/MacOS/Benches ~/.local/bin/benches
 | `benches config migrate` | Rewrites `config.schema.json` and the `#:schema` line of `config.toml`, keeping the rest of the file. |
 | `benches config schema` | Prints the JSON schema of `config.toml`. |
 | `benches plugin schema` | Prints the JSON schema of a plugin's `plugin.toml`. See [Plugin reference](plugins/reference.md). |
+| `benches plugin invoke NAME CONTRIBUTION` | Sends plugin `NAME` one request for `CONTRIBUTION`, and prints its answer. See below. |
 
 [Configuration](configuration.md) describes the config file.
+
+## Invoke a plugin
+
+`benches plugin invoke` finds a plugin, starts it and waits for its answer as the command centre does, with your config's shell and timeouts. It prints the answer as indented JSON. The request comes from a window whose only project is the current folder.
+
+| Option | Sets |
+|--------|------|
+| `--arg TEXT` | The request's `arg`, as a prefix's `{arg}`. |
+| `--query TEXT` | The request's `query`, and makes it a `query` request instead of an `invoke`. |
+| `--project DIR` | The project folder, instead of the current folder. |
+
+It exits with status 1, and says why on stderr, when Benches can't find or load the plugin, the plugin times out or fails, or its answer is an `error`. When the plugin fails without answering, the message is the last line that it wrote to stderr. [Plugin reference](plugins/reference.md#protocol) describes requests and answers.

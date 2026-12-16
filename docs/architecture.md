@@ -78,7 +78,7 @@ flowchart TB
 - **`workspace.rs`** holds projects (folders), each with tabs and a tray (the drawer's processes), each with its own `Session`. Selection hides the outgoing session and shows the incoming one. A hidden session keeps reading its PTY, but doesn't publish grids or wake the UI, so a flood in a background tab costs nothing on the UI thread.
 - The compositor resizes every session to the terminal area, so hidden tabs are already the right size when shown. It keys its quad cache by session id, because generations restart for each session.
 - **Splits** (`split.rs`): a project's tabs stay one flat list, and `Project::splits` holds `Layout` trees over their session ids, so the active tab is also the focused pane. `TERMINAL_MARK` is the whole terminal area, whose size sizes every tab, panes of hidden splits included. In a split, the panes draw into `PANE_MARK` and up, in layout order.
-- **`app.rs`** holds `State`, `window_app` (the `AppSpec` and hooks), `poll`, `on_key`, and the tab, layout and close-confirm logic. `main.rs` is only the entry point, and the dispatch of the `config` and `plugin schema` commands.
+- **`app.rs`** holds `State`, `window_app` (the `AppSpec` and hooks), `poll`, `on_key`, and the tab, layout and close-confirm logic. `main.rs` is only the entry point, and the dispatch of the `config` and `plugin` commands, which `config.rs` and `plugins.rs` run.
 
 ### Windows and drags
 
@@ -98,6 +98,8 @@ flowchart TB
 `plugins.rs` in the app is the command centre's side of [plugins](plugins/reference.md). `Fleet` holds the plugins that every window offers, loaded at launch and on **Reload config**, with `requires` probed off the UI thread. Their prefix rows, commands and row actions become `Action::Plugin` calls. These run off the UI thread as a `Busy` or a loading `Page`, and the effects that they answer with run on the UI thread. A `CancelOnDrop` ends the process once its `Busy` or `Page` goes. [Plugin design](contributing/plugin-design.md) explains the choices.
 
 Benches looks for a plugin's executable in its folder, then beside the Benches executable (`Contents/MacOS`, `PREFIX/bin` or `target/debug`), then on the login shell's `PATH`.
+
+`benches plugin invoke` sends one request without a window, through the same discovery, `requires` probing and runners, so that plugin authors see what the command centre would get.
 
 ## Platforms
 

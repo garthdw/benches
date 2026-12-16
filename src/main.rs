@@ -57,18 +57,24 @@ fn log_to_file_without_terminal() -> anyhow::Result<()> {
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    if let Some((_, config_args)) = args.split_first().filter(|(name, _)| *name == "config") {
-        let result = config::Paths::from_env()
-            .context("HOME is not set")
-            .and_then(|paths| config::command(config_args, &paths, &mut std::io::stdout()));
+    let command = match args.split_first() {
+        Some((name, args)) if name == "config" => Some(
+            config::Paths::from_env()
+                .context("HOME is not set")
+                .and_then(|paths| config::command(args, &paths, &mut std::io::stdout())),
+        ),
+        Some((name, args)) if name == "plugin" => Some(plugins::cli_command(
+            args,
+            config::Paths::from_env().as_ref(),
+            &mut std::io::stdout(),
+        )),
+        _ => None,
+    };
+    if let Some(result) = command {
         if let Err(error) = result {
             eprintln!("benches: {error:#}");
             std::process::exit(1);
         }
-        return;
-    }
-    if args == ["plugin", "schema"] {
-        print!("{}", benches_plugin::schema());
         return;
     }
     log_to_file_without_terminal().log_err("log file");

@@ -113,7 +113,7 @@ Benches sends a `[[provider]]` a `query` request with what you type, once typing
 
 ## Protocol
 
-Benches and the plugin exchange JSON objects, one to a line: requests on the plugin's stdin, and answers on its stdout. Benches skips lines on stdout that aren't an answer, such as your shell's greeting. Write errors and logs to stderr.
+Benches and the plugin exchange JSON objects, one to a line: requests on the plugin's stdin, and answers on its stdout. Benches skips lines on stdout that aren't an answer, such as your shell's greeting. Write errors and logs to stderr. To send your plugin one request and see its answer, run [`benches plugin invoke`](../command-line.md#invoke-a-plugin).
 
 ### Requests
 
