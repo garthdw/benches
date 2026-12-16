@@ -39,6 +39,8 @@ const TRAY_BAR_HEIGHT: f32 = 34.0;
 pub(crate) const DRAWER_HEIGHT: f32 = 300.0;
 const LINK_PREVIEW_INSET: f32 = 6.0;
 const GRIP_HEIGHT: f32 = 10.0;
+/// Marks the split pane with the keys.
+const ACTIVE_BORDER: f32 = 2.0;
 /// The share of a pane's height, from its top, where the pointer shows its grip.
 const GRIP_AREA: f32 = 0.1;
 const OVERLAY_INSET: f32 = 40.0;
@@ -1115,16 +1117,22 @@ impl SplitView<'_> {
     fn pane(&mut self, session: u64) -> El {
         let mark = PANE_MARK + self.panes;
         self.panes += 1;
-        let active = self.state.workspace.active_session().map(Session::id);
-        let overlays = if active == Some(session) {
+        let active = self.state.workspace.active_session().map(Session::id) == Some(session);
+        let overlays = if active {
             std::mem::take(&mut self.overlays)
         } else {
             Vec::new()
         };
+        let border = el()
+            .key("active-border")
+            .pin(Some(0.0), Some(0.0), Some(0.0), None)
+            .h(ACTIVE_BORDER)
+            .fill(self.cx.accent());
         let key = pane_key(session);
         terminal_surface(mark, &key, self.state, Pane::Split(session))
             .w_full()
             .h_full()
+            .children(active.then_some(border))
             .children(split_highlight(self.state, self.cx, session, &key))
             .children(self.grip(session))
             .children(overlays)
