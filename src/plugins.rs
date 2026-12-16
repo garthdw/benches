@@ -169,6 +169,11 @@ fn invoke_from_cli(args: &[String], paths: &Paths, out: &mut impl std::io::Write
         let dirs: Vec<String> = dirs.iter().map(|dir| dir.display().to_string()).collect();
         bail!("no plugin named “{name}” in {}", dirs.join(", "));
     };
+    let prefix = (plugin.manifest.prefixes.iter()).find(|prefix| prefix.id == *contribution);
+    if let Some(tray) = prefix.and_then(|prefix| prefix.tray.as_deref()) {
+        let command = fill_in(tray, &[("{arg}", arg.as_deref().unwrap_or_default())]);
+        bail!("prefix `{contribution}` runs `{command}` in the drawer, without the plugin");
+    }
     let requires = plugin.manifest.requires.join(", ");
     let plugin = (plugins::available(&config.shell, vec![plugin]).pop()).with_context(|| {
         format!("the login shell lacks some of what “{name}” requires: {requires}")
@@ -1706,6 +1711,22 @@ printf '{{"id":%s,"subjects":[{{"folder":{{"path":"/dev"}}}},{{"folder":{{"path"
         .unwrap();
         let disabled = error(&["invoke", "stub", "list"]);
         assert!(disabled.contains("disabled"), "{disabled}");
+    }
+
+    #[test]
+    fn plugin_invoke_says_a_tray_prefix_runs_without_the_plugin() {
+        let (_root, paths) = user_plugin(MANIFEST, SCRIPT);
+        let (result, out) = plugin_command(&paths, &["invoke", "stub", "run", "--arg", "test"]);
+        let error = format!("{:#}", result.unwrap_err());
+        assert!(
+            error.contains("`run`") && error.contains("just test") && error.contains("drawer"),
+            "{error}"
+        );
+        assert!(out.is_empty(), "{out}");
+        assert!(
+            !paths.plugins().join("stub/request.json").exists(),
+            "the plugin never runs"
+        );
     }
 
     #[test]

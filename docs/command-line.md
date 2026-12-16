@@ -46,6 +46,7 @@ ln -s /Applications/Benches.app/Contents/MacOS/Benches ~/.local/bin/benches
 An `error` answer is an answer like any other, so the command prints it and exits with status 0. It exits with status 1, and says why on stderr, when:
 
 - Benches can't find or load the plugin.
+- The contribution is a prefix with `tray`, which never starts the plugin. The message shows the command the drawer would run.
 - The plugin times out, or fails without answering.
 - The plugin answers in a form that Benches can't read.
 
