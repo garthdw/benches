@@ -7,6 +7,7 @@ use std::time::Duration;
 
 use anyhow::{Context as _, Result, anyhow, bail, ensure};
 use benches_core::LogErr;
+use benches_core::config::Paths;
 use benches_core::plugins::{self, Plugin};
 use benches_core::process::Cancel;
 use benches_platform::Link;
@@ -72,6 +73,13 @@ impl PluginCall {
 /// Finds the plugins in the bundled and user folders for every window.
 pub(crate) fn load_plugins(state: &mut State) {
     let Some(paths) = &state.paths else { return };
+    let config = &state.config;
+    let dirs = plugin_dirs(paths);
+    (state.fleet).load_plugins(&dirs, &config.disabled_plugins, config.shell.clone());
+}
+
+/// The folders plugins are found in: the bundled ones, then the user's.
+fn plugin_dirs(paths: &Paths) -> Vec<PathBuf> {
     let bundled = std::env::current_exe()
         .ok()
         .and_then(|exe| benches_platform::dirs::bundled_plugins_dir(&exe));
@@ -79,13 +87,22 @@ pub(crate) fn load_plugins(state: &mut State) {
     // `cargo build` leaves beside its own. Tests load only the plugins they ask for.
     let source = (cfg!(debug_assertions) && !cfg!(test))
         .then(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("plugins"));
-    let dirs: Vec<PathBuf> = bundled
+    bundled
         .into_iter()
         .chain(source)
         .chain([paths.plugins()])
-        .collect();
-    let config = &state.config;
-    (state.fleet).load_plugins(&dirs, &config.disabled_plugins, config.shell.clone());
+        .collect()
+}
+
+/// The plugins in `dirs`, as `plugins::discover` finds them, with why any were left out, which
+/// is logged.
+pub(crate) fn find_plugins(dirs: &[PathBuf], disabled: &[String]) -> (Vec<Plugin>, Vec<String>) {
+    let (found, errors) = plugins::discover(dirs, disabled);
+    let errors: Vec<String> = errors.iter().map(|error| format!("{error:#}")).collect();
+    for error in &errors {
+        eprintln!("benches: plugin: {error}");
+    }
+    (found, errors)
 }
 
 /// Whether the plugins or why some were left out changed since this window last showed them.

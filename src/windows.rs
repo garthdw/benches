@@ -10,7 +10,7 @@ use crate::app::{
     Confirm, State, default_config, dismiss_confirms, push_confirm, save_layout, window_app,
 };
 use crate::drag::Arriving;
-use crate::plugins::load_plugins;
+use crate::plugins::{find_plugins, load_plugins};
 use crate::workspace::{Project, SavedWorkspace, Slot};
 use benches_core::LogErr;
 use benches_core::config::{Config, Paths};
@@ -238,11 +238,7 @@ impl Fleet {
     /// Finds the plugins in `dirs`, reporting broken ones, then asks the login shell off the UI
     /// thread which have what they require, waking every window once it answers.
     pub fn load_plugins(&self, dirs: &[PathBuf], disabled: &[String], shell: PathBuf) {
-        let (found, errors) = plugins::discover(dirs, disabled);
-        let errors: Vec<String> = errors.iter().map(|error| format!("{error:#}")).collect();
-        for error in &errors {
-            eprintln!("benches: plugin: {error}");
-        }
+        let (found, errors) = find_plugins(dirs, disabled);
         let (sender, receiver) = mpsc::channel();
         let wakers = {
             let mut windows = self.0.borrow_mut();
