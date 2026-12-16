@@ -379,17 +379,22 @@ pub(crate) fn move_project(state: &mut State, root: &Path) {
     }
 }
 
-/// Runs in the focused shell's folder, so a command typed for a subfolder works there.
-pub(crate) fn open_tray(state: &mut State, command: &str) {
-    let cwd = state.session().and_then(Session::cwd);
-    if let Some(cwd) = cwd.or_else(|| state.active_root()) {
-        let tab = state.spawn_tab(
-            &benches_core::history::flattened(command),
-            Some(command),
-            &cwd,
-        );
-        state.workspace.add_tray(tab);
-    }
+/// Runs in `cwd`, else the focused shell's folder, so a command typed for a subfolder works there,
+/// else the project's folder.
+pub(crate) fn open_tray(state: &mut State, command: &str, cwd: Option<&Path>) {
+    let Some(root) = state.active_root() else {
+        return;
+    };
+    let cwd = cwd
+        .map(Path::to_owned)
+        .or_else(|| state.session().and_then(Session::cwd))
+        .unwrap_or(root);
+    let tab = state.spawn_tab(
+        &benches_core::history::flattened(command),
+        Some(command),
+        &cwd,
+    );
+    state.workspace.add_tray(tab);
 }
 
 /// Stops a running tray process first and respawns it from `poll` once it exits.
@@ -2723,7 +2728,7 @@ mod tests {
         state
             .workspace
             .add_project(Project::new("/tmp".into(), vec![]));
-        open_tray(&mut state, command);
+        open_tray(&mut state, command, None);
         runtime_with(state)
     }
 
@@ -2838,7 +2843,27 @@ mod tests {
             || "shell never left /tmp".to_owned(),
             || (state.session().and_then(Session::cwd) == Some("/usr/bin".into())).then_some(()),
         );
-        open_tray(&mut state, "sleep 100");
+        open_tray(&mut state, "sleep 100", None);
+        let mut runtime = runtime_with(state);
+        let in_usr_bin = |tab: &Tab| tab.session.cwd() == Some("/usr/bin".into());
+        poll_tray_until(&mut runtime, "the tray process in /usr/bin", in_usr_bin);
+        let old = runtime.state.workspace.projects[0].tray[0].session.id();
+        restart_tray(&mut runtime.state, 0);
+        poll_tray_until(
+            &mut runtime,
+            "the restarted tray process in /usr/bin",
+            |tab| tab.session.id() != old && in_usr_bin(tab),
+        );
+    }
+
+    #[test]
+    fn a_tray_process_given_a_folder_starts_and_restarts_there() {
+        let mut state = State::default();
+        state
+            .workspace
+            .add_project(Project::new("/tmp".into(), vec![]));
+        open_tab(&mut state, "shell", Some("sleep 100"), None);
+        open_tray(&mut state, "sleep 100", Some(Path::new("/usr/bin")));
         let mut runtime = runtime_with(state);
         let in_usr_bin = |tab: &Tab| tab.session.cwd() == Some("/usr/bin".into());
         poll_tray_until(&mut runtime, "the tray process in /usr/bin", in_usr_bin);

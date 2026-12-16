@@ -799,7 +799,7 @@ pub(crate) fn run_action(state: &mut State, action: &Action, tx: &mut Tx) {
         Action::RestartTray(index, _) => tray_action(state, *index, Some("restart")),
         Action::StopTray(index, _) => tray_action(state, *index, Some("stop")),
         Action::Run(command) => open_tab(state, &history::flattened(command), Some(command), None),
-        Action::Tray(command) => open_tray(state, command),
+        Action::Tray(command) => open_tray(state, command, None),
         Action::Plugin(call) => plugins::invoke(state, call, tx),
         Action::Effects(_, effects) => plugins::run_effects(state, effects, tx),
     }

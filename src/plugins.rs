@@ -550,7 +550,7 @@ fn run_effect(state: &mut State, effect: &Effect, tx: &mut Tx) -> Result<()> {
             );
             open_tab(state, title, command.as_deref(), cwd.as_deref());
         }
-        Effect::OpenTray { command } => open_tray(state, command),
+        Effect::OpenTray { command, cwd } => open_tray(state, command, cwd.as_deref()),
         Effect::SwitchProject { root } => {
             let index = state
                 .workspace
