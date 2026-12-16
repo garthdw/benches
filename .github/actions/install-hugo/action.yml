@@ -1,0 +1,15 @@
+name: Install Hugo
+description: Installs the version of Hugo that builds the docs site, on Linux.
+
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      working-directory: ${{ runner.temp }}
+      env:
+        HUGO_VERSION: 0.172.3
+        HUGO_SHA256: b05a8b1bb32e36b4e87e83b9f3ea26ccb1376c52385b9e9b919ddcf4832ad57f
+      run: |
+        curl -fsSLo hugo.tar.gz "https://github.com/gohugoio/hugo/releases/download/v$HUGO_VERSION/hugo_${HUGO_VERSION}_linux-amd64.tar.gz"
+        echo "$HUGO_SHA256  hugo.tar.gz" | sha256sum --check
+        sudo tar -xzf hugo.tar.gz -C /usr/local/bin hugo

@@ -74,7 +74,7 @@ jobs:
         with:
           version: 0.17.1
 
-      # What the README's Linux build steps install, less `build-essential`, which the runner has:
+      # What `docs/installation.md`'s Linux build steps install, less `build-essential`, which the runner has:
       # libxkbcommon and its X11 library (loaded at run time, as are Wayland and fontconfig), and
       # Mesa's Vulkan drivers. Then for the tests: fontconfig and the fonts they expect (the
       # `monospace` family, emoji, and Unifont as a single-face family), zsh, which they otherwise
@@ -121,3 +121,23 @@ jobs:
           name: linux-fixture
           path: fixture.png
           if-no-files-found: error
+
+  docs:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: ./.github/actions/install-hugo
+      - working-directory: ${{ runner.temp }}
+        env:
+          VALE_VERSION: 3.31.0
+          VALE_SHA256: 78a1eb4c3ba135e90867cad31d4c3833aa14fb996a1ac1c8c15b1bdadf95c407
+        run: |
+          curl -fsSLo vale.tar.gz "https://github.com/vale-cli/vale/releases/download/v$VALE_VERSION/vale_${VALE_VERSION}_Linux_64-bit.tar.gz"
+          echo "$VALE_SHA256  vale.tar.gz" | sha256sum --check
+          sudo tar -xzf vale.tar.gz -C /usr/local/bin vale
+
+      # The Mermaid check starts Chrome, whose sandbox Ubuntu blocks by default.
+      - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - run: scripts/docs

@@ -1,5 +1,5 @@
 //! Command palette plugins: the `plugin.toml` manifest and protocol v1, which the host and
-//! plugins written in Rust share, with helpers for both. See `docs/plugins.md`.
+//! plugins written in Rust share, with helpers for both. See `docs/plugins/reference.md`.
 
 use std::collections::HashMap;
 use std::io::{self, BufRead, Write};
@@ -713,6 +713,30 @@ hint = "worktrees"
         assert!(
             committed == schema(),
             "schema/plugin.schema.json is out of date; run `cargo run -- plugin schema > schema/plugin.schema.json`"
+        );
+    }
+
+    #[test]
+    fn the_docs_describe_every_manifest_setting() {
+        let page = include_str!("../../../docs/plugins/reference.md");
+        let schema: Value = serde_json::from_str(&schema()).unwrap();
+        let tables = schema["$defs"]
+            .as_object()
+            .into_iter()
+            .flat_map(|defs| defs.values());
+        let missing: Vec<&String> = std::iter::once(&schema)
+            .chain(tables)
+            .filter_map(|table| table["properties"].as_object())
+            .flat_map(|properties| properties.keys())
+            .filter(|key| {
+                !page
+                    .lines()
+                    .any(|line| line.starts_with(&format!("| `{key}` |")))
+            })
+            .collect();
+        assert!(
+            missing.is_empty(),
+            "docs/plugins/reference.md has no table row for {missing:?}"
         );
     }
 }

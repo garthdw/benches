@@ -1,0 +1,204 @@
+---
+title: Plugin reference
+description: The plugin manifest, the JSON Lines protocol, and the effects that a plugin can ask Benches to run.
+page_type: reference
+weight: 20
+---
+
+# Plugin reference
+
+A plugin is a folder that holds a `plugin.toml` manifest. [Write a plugin](write-a-plugin.md) walks through an example.
+
+## Where Benches finds plugins
+
+Benches loads the plugins in these folders, one plugin to a subfolder:
+
+1. The bundled plugins: `Benches.app/Contents/Resources/plugins` on macOS, and `PREFIX/share/benches/plugins` on Linux.
+2. `~/.config/benches/plugins`.
+
+A plugin of yours with the same `name` as a bundled one replaces it. The [`plugins.disabled`](../configuration.md#plugins) setting leaves plugins out. **Reload config** loads the plugins again, and restarts persistent ones.
+
+A manifest that doesn't parse, or that breaks a rule below, leaves its plugin out, and a banner names it. The other plugins still load.
+
+## Manifest
+
+`benches plugin schema` prints the JSON schema of `plugin.toml`. To have your editor check the file, start it with a line that points at a copy of the schema, such as `#:schema ./plugin.schema.json`.
+
+| Setting | Default | Description |
+|---------|---------|-------------|
+| `name` | | The plugin's name, unique among plugins. |
+| `description` | None | What the plugin does. |
+| `exec` | | The executable. Benches looks for it in the plugin's folder, then beside its own executable, then on your login shell's `PATH`. |
+| `requires` | `[]` | Commands that your login shell must find, such as `["wt"]`. Without them, Benches hides the plugin. Benches checks once, at launch and on **Reload config**. |
+| `mode` | `oneshot` | `oneshot` starts the executable for each request. `persistent` starts it once and keeps it running. See [Processes](#processes). |
+| `timeout` | `5s` | How long a request may take, such as `5s` or `2m`, unless a contribution sets its own. |
+| `command` | `[]` | Commands, each in a `[[command]]` table. |
+| `prefix` | `[]` | Prefix rows, each in a `[[prefix]]` table. |
+| `row_action` | `[]` | Second actions on rows that Benches owns, each in a `[[row_action]]` table. |
+| `provider` | `[]` | Search sources, each in a `[[provider]]` table. |
+
+An unknown setting is an error. Each contribution has an `id`, unique among contributions of its kind, which requests name as their `contribution`.
+
+### Commands
+
+A `[[command]]` is a row in the command centre, ranked with Benches' own commands. It sets one of `invoke` and `fill`.
+
+| Setting | Description |
+|---------|-------------|
+| `id` | The command's id. |
+| `label` | The row's text. |
+| `when` | When to offer the command. See [Conditions](#conditions). |
+| `invoke` | The `contribution` to send the plugin when you pick the row. |
+| `fill` | Text to put in the command centre's input instead, without running the plugin. |
+| `busy` | Text to show while the plugin runs, with the command centre waiting for its answer. `Esc` cancels it. |
+| `loading` | Text to show while a list loads, when `busy` is unset. Defaults to `Loading…`. |
+| `timeout` | How long the request may take. |
+
+### Prefixes
+
+A `[[prefix]]` offers a row once the query starts with `prefix`, and the rest of the query matches `arg`. Picking the row invokes the plugin with that rest as `arg`.
+
+| Setting | Description |
+|---------|-------------|
+| `id` | The prefix's id. |
+| `prefix` | The text that the query starts with, such as `wt `. |
+| `arg` | A regular expression that the rest of the query must match. Defaults to `^$`, so that the prefix matches only itself. |
+| `label` | The row's text. `{arg}` becomes the rest of the query, trimmed, and `{project.name}` the current project's name. |
+| `label_with_arg` | The row's text when `{arg}` isn't empty. Defaults to `label`. |
+| `dynamic` | With `true`, Benches sends a `query` request with `{arg}` once typing pauses, and the rows of the answer replace this row. Defaults to `false`. |
+| `when` | When to offer the row. |
+| `busy` | As for a command. |
+| `loading` | As for a command. |
+| `timeout` | How long a request may take. |
+
+A list that a prefix opens starts filtered by `{arg}`.
+
+### Row actions
+
+A `[[row_action]]` adds a second action to rows that Benches owns, which `⌘↵` runs. The request carries the row as its `subject`. A plugin's row action replaces Benches' own for that subject.
+
+| Setting | Description |
+|---------|-------------|
+| `id` | The action's id. |
+| `subject` | The rows that it applies to. Only `folder`: the folders that the command centre finds. |
+| `chord` | Only `mod+enter`, the default. |
+| `hint` | The text shown after the chord, below the selected row. |
+| `busy` | As for a command. |
+| `loading` | As for a command. |
+| `timeout` | How long the request may take. |
+
+### Providers
+
+Benches sends a `[[provider]]` a `query` request with what you type, once typing pauses. It answers with subjects, which the command centre shows beside the jump command's folders. Benches asks every provider at once, and shows each one's answer as it comes. Benches asks a provider often, so give its plugin `mode = "persistent"`.
+
+| Setting | Description |
+|---------|-------------|
+| `id` | The provider's id. |
+| `subject` | What it finds. Only `folder`. |
+| `min_chars` | How many characters to wait for before asking. Defaults to 2. |
+| `timeout` | How long a request may take. |
+
+### Conditions
+
+`when` takes one of these:
+
+| Value | Offers the contribution when |
+|-------|------------------------------|
+| `project` | A project is open. |
+| `torn_off` | The window isn't the main window. |
+| `!torn_off` | The window is the main window. |
+| `projects>1` | The window has more than one project. |
+
+## Protocol
+
+Benches and the plugin exchange JSON objects, one to a line: requests on the plugin's stdin, and answers on its stdout. Benches skips lines on stdout that aren't an answer, such as your shell's greeting. Write errors and logs to stderr.
+
+### Requests
+
+```json
+{"v":1,"id":7,"method":"invoke","contribution":"create","arg":"feature-x","context":{…}}
+{"v":1,"id":8,"method":"query","contribution":"list","query":"fe","context":{…}}
+{"v":1,"method":"cancel","id":7}
+```
+
+| Field | Description |
+|-------|-------------|
+| `v` | The protocol version, `1`. |
+| `id` | The request's number, which the answer repeats. |
+| `method` | `invoke` to run a contribution, `query` to ask what matches `query`, or `cancel`. |
+| `contribution` | The `invoke` value of a command, or the `id` of a prefix, row action or provider. |
+| `arg` | A prefix's `{arg}`. |
+| `subject` | A row action's row, such as `{"folder":{"path":"/dev/site"}}`. |
+| `data` | The `data` of the row whose `enter` invoked the plugin. |
+| `query` | What you typed, for a `query`. |
+| `context` | The window that sent the request. See below. |
+
+`context` holds:
+
+| Field | Description |
+|-------|-------------|
+| `project` | The current project's `root` and `name`, or `null`. |
+| `cwd` | The current tab's folder, if Benches knows it. |
+| `working_directory` | The [`working-directory`](../configuration.md#shell-and-tabs) folder. |
+| `platform` | `macos` or `linux`. |
+| `projects` | Every open project's `root` and `name`. |
+
+A `cancel` tells a persistent plugin that Benches no longer waits for request `id`. It has no answer, and Benches drops a late answer to the request.
+
+### Answers
+
+Each answer repeats a request's `id`, and holds one of `effects`, `rows`, `subjects` or `error`:
+
+```json
+{"id":7,"effects":[{"open_project":{"path":"/dev/site.feature-x"}}]}
+{"id":7,"error":"Branch feature-x already exists"}
+{"id":9,"rows":[{"label":"main","detail":"~/dev/site","enter":[{"open_project":{"path":"/dev/site"}}]}]}
+{"id":11,"subjects":[{"folder":{"path":"/dev/site"}}]}
+```
+
+| Field | Description |
+|-------|-------------|
+| `effects` | Effects to run, in order. The command centre closes, unless an effect fills it or reports an error. |
+| `rows` | A list to show in place of the command centre's rows. `Esc` goes back. |
+| `filter` | Who filters the `rows` as you type: `host`, the default, or `plugin`. See below. |
+| `subjects` | A provider's finds, best first. |
+| `error` | A message to show in the command centre. |
+
+With `"filter":"host"`, Benches ranks the rows against what you type, by their `label`, `detail` and `keywords`. For a list too long to send whole, answer with `"filter":"plugin"`. Benches then sends a `query` with what you type, once typing pauses, and shows the rows of the answer in the plugin's order.
+
+### Rows
+
+| Field | Description |
+|-------|-------------|
+| `label` | The row's text. |
+| `detail` | Text shown dimmed after the label. |
+| `keywords` | Words that match what you type without showing, such as a full path. A match on a keyword ranks below a match on the label. |
+| `data` | Any JSON, sent back as the request's `data` when `enter` invokes the plugin. |
+| `enter` | What picking the row does: a list of effects, or `{"invoke":"CONTRIBUTION"}` to send the plugin another request. |
+| `alt` | A second action, which `⌘↵` runs: `{"hint":"…","enter":…}`. |
+
+### Effects
+
+Plugins never change Benches' UI directly. They ask for these effects:
+
+| Effect | Does |
+|--------|------|
+| `{"open_project":{"path":"…"}}` | Opens a folder as a project, or switches to it. |
+| `{"open_tab":{"title":"…","command":"…","cwd":"…"}}` | Opens a tab in the current project. `command` and `cwd` are optional. |
+| `{"open_tray":{"command":"…"}}` | Runs a command in the drawer. |
+| `{"switch_project":{"root":"…"}}` | Switches to an open project. |
+| `{"move_project":{"path":"…"}}` | Moves the current project to another folder, with its shell when the shell is at its prompt. |
+| `{"run_command":{"id":"…"}}` | Runs one of Benches' commands, such as `new_shell` or `toggle_drawer`. |
+| `{"fill":{"text":"…"}}` | Puts text in the command centre's input, and keeps it open. |
+| `{"open_url":{"url":"…"}}` | Opens a URL in your browser. |
+| `{"error":{"message":"…"}}` | Shows a message in the command centre. |
+| `"close"` | Closes the command centre. |
+
+## Processes
+
+Benches starts the executable through your login shell, in the plugin's folder, and never on the UI thread.
+
+- A `oneshot` plugin gets one request on stdin, writes its answer, and exits. When it exits without an answer, Benches shows the last line that it wrote to stderr.
+- A `persistent` plugin starts on the first request and keeps running. It may answer requests in any order, and should exit when its stdin closes. If it exits, the requests that it hasn't answered fail, and the next request starts it again.
+
+When a request times out, or you press `Esc`, Benches ends a oneshot plugin's process group, and sends a persistent plugin a `cancel`.

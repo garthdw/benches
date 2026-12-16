@@ -1,0 +1,70 @@
+---
+title: In the terminal
+description: Selection, find, prompts, links, notifications, the git overlay and the other features of a Benches terminal.
+page_type: concept
+weight: 40
+---
+
+# In the terminal
+
+Each tab is a full terminal, emulated by Ghostty's libghostty-vt. It supports true colour, hyperlinks, the Kitty graphics protocol and Nerd Font icons, which Benches sizes as Ghostty does.
+
+## Selection
+
+Selection works as it does in Ghostty:
+
+- Double-click selects a word, or a whole URL. The [`selection-word-chars`](configuration.md#terminal) setting decides where a word ends.
+- Triple-click selects a line. `⌘`-triple-click selects a command's output.
+- Shift-click, or Shift and an arrow key, extends the selection.
+- `⌘A` selects everything, and **Select last command output** in the command centre selects what the last command printed.
+
+Right-click selects the word or link under the pointer, and opens a menu with Copy, Paste and Select All.
+
+Programs can read and set the clipboard with OSC 52. By default, Benches lets them set it, and asks before they read it. The [`clipboard-read` and `clipboard-write`](configuration.md#terminal) settings change this.
+
+## Find and prompts
+
+Press `⌘F` to find text in the scrollback. Benches highlights every match.
+
+![Matches highlighted in scrollback](images/find.png)
+
+Press `⌘↑` and `⌘↓` to scroll to the previous and next prompt. Jumping between prompts, selecting a command's output and [command notifications](#notifications) need a shell that marks its prompts with OSC 133, as fish does. Other shells need an integration script that adds the marks, such as Ghostty's.
+
+## Links and files
+
+Hold `⌘` over text to see where it goes. Text that links somewhere has a dotted underline. `⌘`-click opens:
+
+- A hyperlink that a program printed with OSC 8, or a URL, in your browser.
+- A file name that exists in the shell's folder, such as `src/app.rs:12`. A text file opens in your [`editor-command`](configuration.md#files-and-git), at the line if there is one. An image or a PDF opens in its default app.
+
+Other files, and text files when `editor-command` is unset, only show in the file manager. Opening them could launch a program that the output merely named.
+
+## Notifications
+
+A tab that you aren't looking at shows a dot when it wants your attention, and so does its project in the sidebar. The dot clears when you show the tab. A tab whose last command failed turns red.
+
+Benches marks a tab, and posts a system notification, when a program in it:
+
+- Rings the bell. A bell in a window without focus also asks for your attention.
+- Posts a notification with OSC 9 or OSC 777.
+- Reports that it's waiting for your input, permission or answer.
+
+Click the notification to show the tab.
+
+To also mark a tab when a long command finishes in it, set [`notify-on-command-finish`](configuration.md#terminal) to `unfocused`. [`notify-on-command-finish-after`](configuration.md#terminal) sets how long counts as long.
+
+Programs can also show progress in their tab with OSC 9;4.
+
+## Secure keyboard entry
+
+On macOS, Benches turns on secure keyboard entry while a program reads a password, so other apps can't read your keystrokes. The [`auto-secure-input`](configuration.md#terminal) setting turns this off. To turn secure keyboard entry on or off by hand, choose **Toggle secure keyboard entry** in the command centre.
+
+## Git overlay
+
+Press `⌘G` to open `lazygit` in the project's folder, over the terminal. Press `⌘G` again to hide it, with lazygit still running. The [`git-command`](configuration.md#files-and-git) setting runs another program, or hides the overlay.
+
+![lazygit over the terminal](images/git.png)
+
+## Zoom
+
+Press `⌘=` and `⌘-` to make the font bigger or smaller, and `⌘0` to go back to the [configured size](configuration.md#font).

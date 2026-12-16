@@ -138,7 +138,7 @@ pub const COMMANDS: &[CommandSpec] = &[
         enabled: |_, _, _| false,
         ..spec(
             Command::Palette,
-            "Command palette",
+            "Command centre",
             Some(keys("mod+p", "ctrl+shift+p")),
         )
     },
@@ -404,5 +404,30 @@ mod tests {
                 && chord.mods_on(KeyPlatform::Linux) == ctrl.mods_on(KeyPlatform::Linux);
             assert!(!typed_with_ctrl, "{chord} takes a control key");
         }
+    }
+
+    #[test]
+    fn the_docs_list_every_shortcut_on_both_platforms() {
+        let page = include_str!("../docs/keyboard-shortcuts.md");
+        let label =
+            |keys: Keys, platform| Chord::parse(keys.on(platform)).unwrap().label_on(platform);
+        let missing: Vec<String> = COMMANDS
+            .iter()
+            .filter_map(|spec| {
+                let keys = spec.keys?;
+                let row = format!(
+                    "| {} | `{}` | `{}` |",
+                    spec.label,
+                    label(keys, KeyPlatform::Mac),
+                    label(keys, KeyPlatform::Linux)
+                );
+                (!page.lines().any(|line| line == row)).then_some(row)
+            })
+            .collect();
+        assert!(
+            missing.is_empty(),
+            "docs/keyboard-shortcuts.md lacks these rows:\n{}",
+            missing.join("\n")
+        );
     }
 }

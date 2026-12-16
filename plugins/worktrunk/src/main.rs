@@ -1,5 +1,5 @@
 //! Benches' worktrunk plugin: lists and creates git worktrees with Worktrunk's `wt`, as
-//! `plugin.toml` offers. See `docs/plugins.md` for the protocol.
+//! `plugin.toml` offers. See `docs/plugins/reference.md` for the protocol.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};

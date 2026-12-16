@@ -1,0 +1,34 @@
+---
+title: Contributing
+description: Build Benches, run its checks, and find the guides for changing its code and docs.
+page_type: overview
+weight: 130
+---
+
+# Contributing
+
+To build Benches, install what [Build from source](../installation.md#build-from-source-on-macos) lists, then run it from the checkout with `cargo run`. Start with [Architecture](../architecture.md) to see how the parts fit together.
+
+Before you send a change, run the checks that CI runs:
+
+```sh
+cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test
+scripts/docs      # when the change touches the docs
+```
+
+With [just](https://just.systems) installed, `just check` runs the first line and `just docs` the second. `just` lists the other recipes, such as `just snap` and `just schemas`.
+
+A change is ready when it works in the real app, not only when the tests pass. [Testing](testing.md) covers checking a change by hand.
+
+These pages go into detail:
+
+- [Testing](testing.md): the tests, headless snapshots, filming the app, and the Linux build.
+- [Plugin design](plugin-design.md): why plugins are processes that speak JSON Lines.
+- [Writing docs](writing-docs.md): where a page goes, which type it is, and the style to follow.
+- [Glossary](glossary.md): the terms that the code and docs use, each with one meaning.
+
+[`AGENTS.md`](https://github.com/garthdw/benches/blob/main/AGENTS.md) holds the commands and the Rust coding guidelines, for people and coding agents alike.
+
+## Releases
+
+Publishing a GitHub release for a `vX.Y.Z` tag runs the `release` workflow. It bundles an ad hoc signed Apple silicon build, versioned from the tag, and attaches it to the release as a zip. Bump the workspace version in a pull request before you tag.

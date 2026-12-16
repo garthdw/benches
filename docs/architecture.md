@@ -1,0 +1,123 @@
+---
+title: Architecture
+description: How Benches turns a shell's output into a drawn terminal, how its crates fit together, and why it works that way.
+page_type: concept
+weight: 120
+---
+
+# Architecture
+
+Benches is a Cargo workspace. The UI is the root `benches` package, built on [Rune](https://github.com/anomalyco/rune). Terminal emulation is Ghostty's libghostty-vt, which `benches-core` wraps. Core doesn't depend on Rune, so a second frontend could reuse it. Its `Waker` is the same type as Rune's.
+
+## Crates
+
+| Crate | Holds |
+|-------|-------|
+| `benches` (root) | `app`, `view`, `input`, `render`, `reorder`, `drag`, `session`, `split`, `workspace`, `windows`, `palette`, `plugins`, `keymap`, `find`, `jump`, `scenes`, `secure_input` and `main`. |
+| `benches-core` (`core.rs`, which also holds `LogErr`) | `actor`, `effects`, `protocol`, `grid`, `terminal_input`, `link`, `search`, `images`, `config`, `history`, `process` and `plugins`: discovery, manifest checks, `requires` probing and the oneshot and persistent runners. |
+| `benches-font` (`font.rs`) | `font`, `coretext`, `swash`, `colr`, `constraint`, `sprite` and `nerd_font_table`, with `DEFAULT_FONT_FAMILY` and the `Fnv` hasher. |
+| `benches-platform` (`platform.rs`) | OS services behind one API. See [Platforms](#platforms). |
+| `benches-plugin` (`plugin.rs`) | The [plugin manifest and protocol](plugins/reference.md) as serde types, plus `strip_escapes` and `abbreviate_home`, shared by the host and plugins written in Rust. |
+| `plugins/worktrunk` (`benches-worktrunk`) | The bundled `worktrunk` plugin, which runs `wt list` and `wt switch --create`. It depends only on `benches-plugin`. |
+| `plugins/places` (`benches-places`) | The bundled folder provider, from `to` bookmarks then `zoxide query --list`. |
+
+The crates live in `crates/`, and the bundled plugins in `plugins/`, each with its `plugin.toml`. `scripts/bundle` and `scripts/install-linux` install every folder under `plugins/`.
+
+Dependencies run one way, from the UI down to core:
+
+```mermaid
+flowchart LR
+  ui["app, view, input, render"] --> session --> actor --> protocol --> grid["grid, terminal_input"]
+```
+
+Across crates, `benches` depends on `benches-core`, which depends on `benches-font`, `benches-platform` and `benches-plugin`. The font and platform crates depend on neither core nor each other, and the font crate stays free of libghostty.
+
+## From the shell to the screen
+
+Data flows one way, from the PTY to the screen, and each `Session` owns its own threads:
+
+```mermaid
+flowchart TB
+  shell[Shell] <--> pty[PTY]
+  pty -- reader thread --> channel[Bounded channel]
+  channel --> actor["Actor thread<br>owns the Terminal"]
+  actor -- "publishes Arc#lt;Grid#gt;, calls Waker" --> poll["UI thread: poll()<br>compares generation"]
+  poll --> compositor["TerminalCompositor<br>draws quads"]
+```
+
+- **`session.rs`** holds the PTY, the process and the `Session` handle. The actor thread itself is in `actor.rs` (`Actor`, `ResizeDebounce`, `Titles`, `Publisher`).
+- **`effects.rs`** holds `SessionEffects`, the terminal's one effect handler. It covers the terminal's replies to the program (queries, OSC 52) and what the program reports (title, folder, bell, notifications, progress, OSC 133 commands). The actor drains it after each write.
+- **Threads**: libghostty types are `!Send`, so a `Terminal` must stay on its actor thread. Everything else talks to it through `Msg` over a channel. `protocol.rs` holds `Msg`, `Event` and `Visibility`. The UI only sees immutable `Arc<Grid>` snapshots, swapped into a mutex slot, with a `generation` counter for change detection.
+- **`grid.rs`** is the snapshot side: `Grid` and `Cell`, `GridBuilder` (which reads the render state into a `Grid`), `Presentation`, `Metrics`, `Surface` and `Scrollbar` with its fade, plus `new_terminal`, `apply_theme` and the `FRAME` publish interval.
+- **Back-pressure**: PTY output goes through a bounded channel, and `FRAME` caps publishing, so output floods can't stall the UI. Publishing also respects libghostty's render hold (`OnRenderHold`).
+- **Spawning** uses `benches_platform::open_pty`, plus `login_tty` in `pre_exec`. Only async-signal-safe calls may run between fork and exec, because the app has many threads. Every file descriptor that the app opens must be close-on-exec from the start, or another thread's child inherits it.
+- **Reported folder**: after an `OnPwdChanged` effect, the actor stores the local folder (OSC 7, 9;9 or 1337, parsed in `link.rs`, ignoring other hosts). `Session::cwd` prefers it over the platform crate's `process_cwd`.
+
+`Grid::from_vt` and `Session::fixture` give a grid without a process, for tests and scenes.
+
+## Drawing
+
+- **`render.rs`** is a Rune `Compositor`. It draws into the `effect(TERMINAL_MARK)` slot declared in `view` with a custom wgpu pass (`cell.wgsl`). Glyphs live in a shared atlas, and the pass draws quads by instancing.
+- A `Slot` for each effect mark rebuilds only when its generation, rect, atlas epoch or blend mode changes. Building happens in `prepare`, before the pass. A frame where no slot changed calls `effects_unchanged`, so Rune redraws only the regions that did.
+- Rune skips the draw hook for slots outside the redrawn regions, so the hook only records draws. Work for each frame, such as sizing, the pointer and the image sweep, belongs in `prepare` or `render`. Headless runs always draw the whole frame. To compare with a real window, set `RUNE_WHOLE_FRAMES=1`.
+- **Resizing**: the compositor derives columns and rows from the slot's size, and sends `Session::resize`. The actor applies a new grid size, and so sends SIGWINCH, only once the size has held for `RESIZE_SETTLE`, because inline TUIs such as Claude Code reprint on every SIGWINCH.
+
+## Fonts
+
+- **`font.rs`** handles face choice, Ghostty's metrics, run shaping and constraint placement, over a private `Backend` trait. It rasterises whole-cell premultiplied RGBA bitmaps in device pixels. A glyph with any pixel whose `rgb != alpha` counts as colour, so font smoothing must stay off. The atlas resets when the scale changes.
+- **`coretext.rs`** (macOS) and **`swash.rs`** (Linux, or macOS with the `swash` feature) are the backends. CoreText falls back through `CTLine`.
+- The **swash** backend finds fonts with fontique, shapes with harfrust and draws with swash. It falls back for each grapheme cluster: the emoji font, the script's fallback, the generic families, every family, then a monochrome pass for emoji. It synthesises missing bold and italic as Ghostty's FreeType path does, except for colour glyphs, which stay upright and regular as CoreText draws them. It draws outlines, bitmap strikes and COLR v0, CBDT and sbix emoji.
+- **`colr.rs`**, ported from Rune, paints COLR v1 glyphs (gradients, transforms, composite layers) through skrifa's paint graph, ahead of swash's sources.
+- The swash faces hold no backend state. The backend owns the font collection, scale context and fallback caches, so every measuring and drawing method takes `&self`. Under `--features swash`, tests also check its metrics and ink against CoreText.
+- **`constraint.rs`** ports Ghostty's `Constraint` and `constrain`: size modes, scale groups, padding and `icon_height`, which `adjust-icon-height` scales. Ghostty's `isSymbol` rule fits symbols that aren't Nerd Font icons, such as arrows, dingbats and pictographs.
+- **`nerd_font_table.rs`** comes from Ghostty's `nerd_font_tables.zig`, which libghostty-vt's build leaves under `target/*/build/libghostty-vt-sys/*/out/src/libghostty-vt-*/src/font/`. The bundled `crates/benches-font/assets/SymbolsNerdFont-Regular.ttf` must be the non-Mono font that Ghostty embeds, as Ghostty measured the scale groups from its glyph bounds.
+- **`sprite.rs`** draws box drawing, blocks, Powerline glyphs and tiling underlines itself, so they meet their neighbours with no seams.
+
+## Workspace
+
+- **`workspace.rs`** holds projects (folders), each with tabs and a tray (the drawer's processes), each with its own `Session`. Selection hides the outgoing session and shows the incoming one. A hidden session keeps reading its PTY, but doesn't publish grids or wake the UI, so a flood in a background tab costs nothing on the UI thread.
+- The compositor resizes every session to the terminal area, so hidden tabs are already the right size when shown. It keys its quad cache by session id, because generations restart for each session.
+- **Splits** (`split.rs`): a project's tabs stay one flat list, and `Project::splits` holds `Layout` trees over their session ids, so the active tab is also the focused pane. `TERMINAL_MARK` is the whole terminal area, whose size sizes every tab, panes of hidden splits included. In a split, the panes draw into `PANE_MARK` and up, in layout order.
+- **`app.rs`** holds `State`, `window_app` (the `AppSpec` and hooks), `poll`, `on_key`, and the tab, layout and close-confirm logic. `main.rs` is only the entry point, and the dispatch of the `config` and `plugin schema` commands.
+
+### Windows and drags
+
+- Each window has its own `State` and `Workspace`, so selection, hidden sessions and sizing stay per window. `Fleet` (in `windows.rs`) hands a `Project` to another window's inbox, which takes it in `poll` and retargets each tab's `Retarget` waker.
+- A tab torn off alone travels in a `Project` for the same folder, and `Workspace::adopt_project` joins projects that share one. Closing a torn-off window merges its projects back into the main window. Closing the main window quits. Torn-off windows aren't restored: the layout saved at quit lists their projects after the main window's.
+- **`drag.rs`**: tabs, projects and the grips of split panes are Rune payload drags, which carry an `Item` (a session or folder, never the `Project`) across windows. Each window's root is one drop target. `DropAreas::place` answers what a drop at a point does, for the highlight and the drop alike.
+- A drop from another window leaves a `Destination` in `Fleet`. The window that has the item, told that the drag ended, sends it there. An element with `on_drag_payload` never gets `on_drag`.
+
+## Input and links
+
+- **`input.rs`** maps Rune key events to `KeyInput`. The actor encodes them with libghostty's encoder, using the terminal's current modes. When `map_key` returns `None`, the key (such as a `⌘` chord) stays away from the terminal.
+- **Pointer input** (`terminal_input.rs`): the UI sends raw `Msg::Pointer` and `Msg::Wheel`. `TerminalInput` on the actor decides between mouse reports, selection, arrows on the alternate screen and scrollback, because only the actor knows the terminal's modes.
+- **Links** (`link.rs`): holding `⌘` (Ctrl on Linux) finds an OSC 8 hyperlink, else a URL, else the name of a file that exists in the shell's folder. The actor opens a URL itself, and sends `Event::OpenFile` for a file. `open_file` in `app.rs` opens it as `link::opener` says: text in `editor-command`, an image or PDF in its default app. Anything else, or text without an `editor-command`, only shows in the file manager, as opening it could launch a program that output merely named. `Session::link_preview` holds the hovered link.
+
+## Plugins
+
+`plugins.rs` in the app is the command centre's side of [plugins](plugins/reference.md). `Fleet` holds the plugins that every window offers, loaded at launch and on **Reload config**, with `requires` probed off the UI thread. Their prefix rows, commands and row actions become `Action::Plugin` calls. These run off the UI thread as a `Busy` or a loading `Page`, and the effects that they answer with run on the UI thread. A `CancelOnDrop` ends the process once its `Busy` or `Page` goes. [Plugin design](contributing/plugin-design.md) explains the choices.
+
+Benches looks for a plugin's executable in its folder, then beside the Benches executable (`Contents/MacOS`, `PREFIX/bin` or `target/debug`), then on the login shell's `PATH`.
+
+## Platforms
+
+`benches-platform` puts OS services behind one API:
+
+- Opening a link, and a PTY with both ends close-on-exec.
+- Process queries, and running a cancellable command and ending its process group.
+- The system locale, and the fallback locale and shell.
+- Thread priority, the Full Disk Access settings link, the secure-input call and notifications.
+
+Its files:
+
+
+- `platform.rs` declares each service and forwards to `os`, which `#[cfg(target_os)]` binds to `macos.rs` or `linux.rs`. Both share `open_pty`, except for opening the replica. The crate's `Cargo.toml` lists each OS's dependencies under its target.
+- `command.rs` runs commands and ends their process groups. The plugins share it through `benches-plugin`.
+- On Linux, each D-Bus user (notifications, revealing a file) blocks on its own thread, using Rune's zbus 5 over async-io.
+- `dirs.rs` holds the folders for config, state, logs, Ghostty's themes, and the installed terminfo and bundled plugins, branching with `cfg!`. Those last two are `PREFIX/share/benches/{terminfo,plugins}` beside `PREFIX/bin` on Linux, and `Contents/Resources` in the app bundle.
+
+Other platform differences stay where they're used, behind `cfg!(target_os = "macos")` or `#[cfg]`; `rg target_os` finds them. The exception is `keymap.rs`'s `Keys`, which pairs each chord for macOS and Linux through Rune's `KeyPlatform`. Rune's native menu, which holds the **Reload config** item, exists only on macOS.
+
+## Test helpers
+
+Core and font helpers that the app's tests share (`test_support`, `Font::new`, `Grid::lines`) sit behind each crate's `test-support` feature, which the root package enables as a dev-dependency. The feature only exposes helpers: Cargo unifies features across one build, so `--all-targets` hands it to the debug binary too. Behaviour for tests only, such as `app::default_config`'s `/bin/sh` shell, belongs in the app under `cfg!(test)`.
