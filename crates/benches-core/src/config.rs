@@ -1466,6 +1466,30 @@ mod schema_tests {
     }
 
     #[test]
+    fn the_docs_describe_every_setting() {
+        let page = include_str!("../../../docs/configuration.md");
+        let schema: serde_json::Value = serde_json::from_str(&schema()).unwrap();
+        let tables = schema["$defs"]
+            .as_object()
+            .into_iter()
+            .flat_map(|defs| defs.values());
+        let missing: Vec<&String> = std::iter::once(&schema)
+            .chain(tables)
+            .filter_map(|table| table["properties"].as_object())
+            .flat_map(|properties| properties.keys())
+            .filter(|key| {
+                !page
+                    .lines()
+                    .any(|line| line.starts_with(&format!("| `{key}` |")))
+            })
+            .collect();
+        assert!(
+            missing.is_empty(),
+            "docs/configuration.md has no table row for {missing:?}"
+        );
+    }
+
+    #[test]
     fn init_writes_the_config_with_the_schema_line_and_the_schema_file() {
         let (_root, paths) = dir_paths();
         run(&paths, &["init"]).unwrap();

@@ -1,0 +1,92 @@
+---
+title: Installation
+description: Install the macOS release, or build Benches from source on macOS or Linux.
+page_type: guide
+weight: 10
+---
+
+# Installation
+
+Release builds are for macOS 13 or later on Apple silicon. On Linux, and on Intel Macs, build Benches from source.
+
+## Install on macOS
+
+1. Download the zip from the [latest release](https://github.com/garthdw/benches/releases/latest).
+2. Unzip it, and move `Benches.app` to `~/Applications` or `/Applications`.
+3. Open Benches. The app isn't notarised, so macOS blocks the first launch.
+4. Choose **Open Anyway** in System Settings → Privacy & Security.
+
+Instead of steps 3 and 4, you can remove the quarantine flag that macOS blocks the launch for:
+
+```sh
+xattr -dr com.apple.quarantine /Applications/Benches.app
+```
+
+### Give programs access to their data
+
+Programs that you start in a tab run with Benches' privacy permissions. If one can't read its own data, add Benches under Full Disk Access, as you would any other terminal. For example, Firefox opened by `granted` reports a missing profile without it.
+
+1. Open System Settings → Privacy & Security → Full Disk Access. Benches offers to open this page once, on its first launch without the permission.
+2. Add Benches, and turn it on.
+3. Quit and reopen Benches.
+
+## Build from source on macOS
+
+You need:
+
+- The Rust toolchain pinned in [`rust-toolchain.toml`](https://github.com/garthdw/benches/blob/main/rust-toolchain.toml). rustup installs it.
+- Zig 0.17.x on your `PATH`, to build libghostty-vt.
+- [`cargo-about`](https://github.com/EmbarkStudios/cargo-about), to bundle the app's third-party notices: `cargo install cargo-about --features cli`.
+
+To run Benches from the checkout:
+
+```sh
+cargo run
+```
+
+To build a signed `Benches.app` into `~/Applications`, and relaunch a running copy:
+
+```sh
+scripts/install
+```
+
+## Build from source on Linux
+
+Besides Rust and Zig, the build needs a C toolchain. Benches needs libxkbcommon, which it loads when it starts, and a Vulkan driver. Mesa's drivers include lavapipe, which draws without a GPU. On X11 it also needs `libxkbcommon-x11-0`.
+
+1. Install the packages. On Debian or Ubuntu:
+
+   ```sh
+   sudo apt install build-essential libxkbcommon0 libxkbcommon-x11-0 mesa-vulkan-drivers
+   ```
+
+2. Build and install Benches, its bundled plugins and Ghostty's terminfo entry into `~/.local`:
+
+   ```sh
+   scripts/install-linux
+   ```
+
+   To install somewhere else, pass a prefix whose `bin` is on your `PATH`, such as `scripts/install-linux /usr/local`.
+
+3. Run `benches`.
+
+`cargo run --release` also runs Benches, without the bundled plugins or the terminfo entry.
+
+Desktop environments usually provide the rest:
+
+- fontconfig, to find fonts.
+- An XDG desktop portal with a file chooser, such as `xdg-desktop-portal-gtk`, for the folder picker. `xdg-desktop-portal-wlr` alone has none.
+- A notification daemon, for [notifications](in-the-terminal.md#notifications).
+- `xdg-open`, to open links.
+
+## Where Benches keeps its files
+
+| What | macOS | Linux |
+|------|-------|-------|
+| Config, your themes and your plugins | `~/.config/benches` | `~/.config/benches` |
+| The saved layout | `~/.config/benches/state.json` | `~/.local/state/benches/state.json` |
+| The log of a launch without a terminal | `~/Library/Logs/benches.log` | `~/.local/state/benches/benches.log` |
+
+`XDG_CONFIG_HOME` replaces `~/.config` on both systems, and on Linux `XDG_STATE_HOME` replaces `~/.local/state`.
+
+Themes are also found where Ghostty installs them: in `Ghostty.app` on macOS, and in a folder such as `/usr/share/ghostty/themes` on Linux.

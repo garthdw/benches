@@ -74,7 +74,7 @@ jobs:
         with:
           version: 0.17.1
 
-      # What the README's Linux build steps install, less `build-essential`, which the runner has:
+      # What `docs/installation.md`'s Linux build steps install, less `build-essential`, which the runner has:
       # libxkbcommon and its X11 library (loaded at run time, as are Wayland and fontconfig), and
       # Mesa's Vulkan drivers. Then for the tests: fontconfig and the fonts they expect (the
       # `monospace` family, emoji, and Unifont as a single-face family), zsh, which they otherwise

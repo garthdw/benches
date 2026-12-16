@@ -1,0 +1,66 @@
+---
+title: Keyboard shortcuts
+description: Every shortcut in Benches, on macOS and on Linux.
+page_type: reference
+weight: 60
+---
+
+# Keyboard shortcuts
+
+On Linux, Benches' shortcuts add Shift to the Ctrl chord, so that plain Ctrl chords such as Ctrl+C reach the terminal. These keys never reach the program in the terminal.
+
+## Commands
+
+Each of these is also a row in the [command centre](command-centre.md).
+
+| Command | macOS | Linux |
+|---------|-------|-------|
+| Command centre | `⌘P` | `Ctrl+Shift+P` |
+| New shell tab | `⌘T` | `Ctrl+Shift+T` |
+| Close tab | `⌘W` | `Ctrl+Shift+W` |
+| Open project… | `⌘N` | `Ctrl+Shift+N` |
+| Previous tab | `⇧⌘[` | `Ctrl+Page Up` |
+| Next tab | `⇧⌘]` | `Ctrl+Page Down` |
+| Toggle sidebar | `⌘B` | `Ctrl+Shift+B` |
+| Toggle drawer | `⌘J` | `Ctrl+Shift+J` |
+| Toggle git | `⌘G` | `Ctrl+Shift+G` |
+| Find in scrollback | `⌘F` | `Ctrl+Shift+F` |
+| Jump to previous prompt | `⌘↑` | `Ctrl+Shift+↑` |
+| Jump to next prompt | `⌘↓` | `Ctrl+Shift+↓` |
+| Select all | `⌘A` | `Ctrl+Shift+A` |
+| Zoom in | `⌘=` | `Ctrl+Shift+=` |
+| Zoom out | `⌘-` | `Ctrl+Shift+-` |
+| Reset zoom | `⌘0` | `Ctrl+Shift+0` |
+| Reload config | `⇧⌘,` | `Ctrl+Shift+,` |
+
+## Tabs, projects and the clipboard
+
+| Action | macOS | Linux |
+|--------|-------|-------|
+| Select tab 1 to 9 | `⌘1` to `⌘9` | `Alt+1` to `Alt+9` |
+| Select project 1 to 9 | `⌃1` to `⌃9` | `Ctrl+Shift+1` to `Ctrl+Shift+9` |
+| Copy | `⌘C` | `Ctrl+Shift+C` |
+| Paste | `⌘V` | `Ctrl+Shift+V` |
+| Open a link or file | `⌘`-click | Ctrl-click |
+
+Holding the modifier of the tab or project digits numbers the tabs or projects.
+
+## In the command centre
+
+| Key | Action |
+|-----|--------|
+| `↵` | Pick the selected row. |
+| `⌘↵` | Run the selected row's second action, which its hint names. On a `!` command, run it in the drawer. |
+| `↑` `↓` | Select the previous or next row. |
+| `Tab` or `→` | Accept the suggested `!` command. |
+| `Esc` | Close the command centre, leave a list, or stop what is running. |
+
+## Line editing on macOS
+
+Benches sends the keys that shells use for these macOS text-editing keys:
+
+| Key | Action |
+|-----|--------|
+| `⌘⌫` | Delete to the start of the line. |
+| `⌘←` `⌘→` | Move to the start or end of the line. |
+| `⌥←` `⌥→` | Move back or forward a word. |

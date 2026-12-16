@@ -1,5 +1,5 @@
 //! Benches' places plugin: finds folders for the command centre's query as a `j` that tries a
-//! `to` bookmark, then zoxide, would. See `docs/plugins.md` for the protocol.
+//! `to` bookmark, then zoxide, would. See `docs/plugin-reference.md` for the protocol.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;

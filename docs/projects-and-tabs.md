@@ -1,0 +1,50 @@
+---
+title: Projects and tabs
+description: How Benches groups terminals into projects, tabs, drawer processes, split panes and windows.
+page_type: concept
+weight: 20
+---
+
+# Projects and tabs
+
+A project is a folder with its own terminals. The sidebar lists your projects, and the tab strip shows the tabs of the selected one. Selecting another project brings back its tabs as you left them.
+
+## Projects
+
+To open a folder as a project, press `⌘N`, or find it in the [command centre](command-centre.md#open-a-folder). A new project opens the tabs that the [`tabs`](configuration.md#shell-and-tabs) setting lists. Without the setting, it opens a shell, after a `claude` tab if you have Claude Code.
+
+To move a project and its tabs to another folder, choose **Change project folder…** in the command centre.
+
+Press `⌘B` to hide or show the sidebar. To select a project by its place in the sidebar, hold `⌃` to number the projects, then press a digit.
+
+Benches saves your projects when it quits, with each tab's command, and each shell's folder. On the next launch, a project's tabs start when you first select it. Benches leaves out a project whose folder no longer exists.
+
+## Tabs
+
+Each tab runs one process: your shell, or the command that the `tabs` setting gives it. Press `⌘T` for a new shell, and `⌘W` to close a tab. When a program is running in the tab, Benches asks first.
+
+To select a tab by its place, hold `⌘` to number the tabs, then press a digit. `⇧⌘[` and `⇧⌘]` select the previous and next tab.
+
+A tab that you aren't looking at keeps running, but costs nothing to draw. When a command finishes in it, the tab can [show a mark or a notification](in-the-terminal.md#notifications).
+
+## The drawer
+
+The drawer slides up from the bottom of the window for side processes, such as a dev server, that you want near your tabs without giving them a tab. Press `⌘J` to open or close it.
+
+To start a process in the drawer, hold `⌘` while you pick a `!` command in the [command centre](command-centre.md#run-a-command). When Benches starts again, drawer processes stay stopped until you restart them.
+
+## Split panes
+
+To show two tabs side by side, drag one onto an edge of the terminal. The tab that you click, or move to with the tab shortcuts, has the focus, and a top border marks it.
+
+- To resize the panes, drag the divider between them.
+- To move a pane, drag the grip that shows near the top of the pane.
+- To take a pane out of the split, drag its grip onto the tab strip.
+
+## Windows
+
+To move a project into a window of its own, drag it out of the sidebar, or choose **Move project to new window** in the command centre. Drag a tab out of the window, or choose **Move tab to new window**, to do the same with one tab.
+
+Drag tabs and projects between windows to move them, and within a window to reorder them. A tab dropped in a window that already has a project for its folder joins that project.
+
+Closing a window that you moved projects into moves its projects back to the main window, as does **Merge window into main**. Closing the main window quits Benches. Benches saves the projects of every window, but brings them all back in the main window.

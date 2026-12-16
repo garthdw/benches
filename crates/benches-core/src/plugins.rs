@@ -1,5 +1,5 @@
 //! Command palette plugins: finding them, checking their manifests and what they require, and
-//! running them once per request or keeping them running. See `docs/plugins.md`.
+//! running them once per request or keeping them running. See `docs/contributing/plugin-design.md`.
 
 use std::collections::{HashMap, HashSet};
 use std::fmt;
