@@ -138,7 +138,7 @@ pub const COMMANDS: &[CommandSpec] = &[
         enabled: |_, _, _| false,
         ..spec(
             Command::Palette,
-            "Command palette",
+            "Command centre",
             Some(keys("mod+p", "ctrl+shift+p")),
         )
     },
