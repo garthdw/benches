@@ -75,7 +75,8 @@ pub struct CommandContribution {
     pub timeout: Option<String>,
 }
 
-/// A row offered once the query starts with `prefix` and the rest of it matches `arg`.
+/// A row offered once the query starts with `prefix` and the rest of it matches `arg`. Picking
+/// it invokes the plugin, unless it sets `tray`.
 #[derive(Clone, Debug, Deserialize, JsonSchema, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct PrefixContribution {
@@ -92,6 +93,9 @@ pub struct PrefixContribution {
     /// once they come. The row stays meanwhile, and Enter on it invokes the plugin as usual.
     #[serde(default)]
     pub dynamic: bool,
+    /// A command to run in the drawer instead of invoking the plugin, where `{arg}` is the query
+    /// after `prefix`, trimmed and unquoted, as if typed at a prompt.
+    pub tray: Option<String>,
     pub when: Option<When>,
     /// Offered only in a project whose root holds a file or folder with one of these names.
     #[serde(default)]
@@ -558,6 +562,25 @@ files = ["justfile"]
         assert_eq!(commands[0].files, ["justfile", "Justfile", ".justfile"]);
         assert!(commands[1].files.is_empty());
         assert_eq!(manifest.prefixes[0].files, ["justfile"]);
+    }
+
+    #[test]
+    fn a_prefix_may_run_its_command_in_the_drawer() {
+        let manifest: Manifest = toml::from_str(
+            r#"
+name = "just"
+exec = "benches-just"
+
+[[prefix]]
+id = "run"
+prefix = "just "
+arg = '^\S.*$'
+label = "Run “just {arg}”"
+tray = "just {arg}"
+"#,
+        )
+        .unwrap();
+        assert_eq!(manifest.prefixes[0].tray.as_deref(), Some("just {arg}"));
     }
 
     #[test]

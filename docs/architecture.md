@@ -95,7 +95,7 @@ flowchart TB
 
 ## Plugins
 
-`plugins.rs` in the app is the command centre's side of [plugins](plugins/reference.md). `Fleet` holds the plugins that every window offers, loaded at launch and on **Reload config**, with `requires` probed off the UI thread. Their prefix rows, commands and row actions become `Action::Plugin` calls. These run off the UI thread as a `Busy` or a loading `Page`, and the effects that they answer with run on the UI thread. A `CancelOnDrop` ends the process once its `Busy` or `Page` goes. [Plugin design](contributing/plugin-design.md) explains the choices.
+`plugins.rs` in the app is the command centre's side of [plugins](plugins/reference.md). `Fleet` holds the plugins that every window offers, loaded at launch and on **Reload config**, with `requires` probed off the UI thread. Their prefix rows, commands and row actions become `Action::Plugin` calls. A command's `fill` and a prefix's `tray` become effects instead, which run without the plugin. The calls run off the UI thread as a `Busy` or a loading `Page`, and the effects that they answer with run on the UI thread. A `CancelOnDrop` ends the process once its `Busy` or `Page` goes. [Plugin design](contributing/plugin-design.md) explains the choices.
 
 Benches looks for a plugin's executable in its folder, then beside the Benches executable (`Contents/MacOS`, `PREFIX/bin` or `target/debug`), then on the login shell's `PATH`.
 

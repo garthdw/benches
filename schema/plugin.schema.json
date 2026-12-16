@@ -86,7 +86,7 @@
     },
     "PrefixContribution": {
       "additionalProperties": false,
-      "description": "A row offered once the query starts with `prefix` and the rest of it matches `arg`.",
+      "description": "A row offered once the query starts with `prefix` and the rest of it matches `arg`. Picking\nit invokes the plugin, unless it sets `tray`.",
       "properties": {
         "arg": {
           "description": "A regular expression the query after `prefix` must match. Defaults to `^$`, nothing.",
@@ -138,6 +138,13 @@
           "type": "string"
         },
         "timeout": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "tray": {
+          "description": "A command to run in the drawer instead of invoking the plugin, where `{arg}` is the query\nafter `prefix`, trimmed and unquoted, as if typed at a prompt.",
           "type": [
             "string",
             "null"

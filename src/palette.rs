@@ -404,6 +404,8 @@ pub(crate) enum Action {
     Plugin(PluginCall),
     /// Runs a plugin's effects, under this label.
     Effects(String, Vec<Effect>),
+    /// Runs the effects of a plugin prefix's row without the plugin, under this label.
+    Prefix(String, Vec<Effect>),
 }
 
 impl Action {
@@ -417,7 +419,10 @@ impl Action {
         match (self, Query::of(text)) {
             // These repeat the query, so a match says nothing.
             (
-                Action::Run(_) | Action::Tray(_) | Action::Plugin(PluginCall { arg: Some(_), .. }),
+                Action::Run(_)
+                | Action::Tray(_)
+                | Action::Plugin(PluginCall { arg: Some(_), .. })
+                | Action::Prefix(..),
                 _,
             )
             | (_, Query::Shell(_)) => Vec::new(),
@@ -451,7 +456,7 @@ impl Action {
                 format!("Run “{}” in the tray", history::flattened(command))
             }
             Action::Plugin(call) => call.label.clone(),
-            Action::Effects(label, _) => label.clone(),
+            Action::Effects(label, _) | Action::Prefix(label, _) => label.clone(),
         }
     }
 }
@@ -814,7 +819,9 @@ pub(crate) fn run_action(state: &mut State, action: &Action, tx: &mut Tx) {
         Action::Run(command) => open_tab(state, &history::flattened(command), Some(command), None),
         Action::Tray(command) => open_tray(state, command, None),
         Action::Plugin(call) => plugins::invoke(state, call, tx),
-        Action::Effects(_, effects) => plugins::run_effects(state, effects, tx),
+        Action::Effects(_, effects) | Action::Prefix(_, effects) => {
+            plugins::run_effects(state, effects, tx)
+        }
     }
 }
 
