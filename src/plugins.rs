@@ -126,7 +126,7 @@ pub(crate) fn cli_command(
 }
 
 /// Sends a plugin one request from the project in `--project`, else the current folder, finding
-/// and running it as the app does, and prints its answer. An answer that is an error fails.
+/// and running it as the app does, and prints its answer.
 fn invoke_from_cli(args: &[String], paths: &Paths, out: &mut impl std::io::Write) -> Result<()> {
     let [name, contribution, flags @ ..] = args else {
         bail!(USAGE)
@@ -196,11 +196,7 @@ fn invoke_from_cli(args: &[String], paths: &Paths, out: &mut impl std::io::Write
         &Cancel::default(),
     )?;
     let json = serde_json::to_string_pretty(&response).context("encode the answer")?;
-    writeln!(out, "{json}").context("print the answer")?;
-    if let Answer::Error(message) = response.answer {
-        bail!("{name}: {message}");
-    }
-    Ok(())
+    writeln!(out, "{json}").context("print the answer")
 }
 
 /// The timeout the manifest gives `contribution`, as a command's `invoke` or the `id` of a
@@ -1497,13 +1493,10 @@ printf '{{"id":%s,"subjects":[{{"folder":{{"path":"/dev"}}}},{{"folder":{{"path"
     }
 
     #[test]
-    fn plugin_invoke_fails_on_an_error_answer_after_printing_it() {
+    fn plugin_invoke_prints_an_error_answer_as_any_other() {
         let (_root, paths) = user_plugin(MANIFEST, SCRIPT);
         let (result, out) = plugin_command(&paths, &["invoke", "stub", "fail"]);
-        assert_eq!(
-            format!("{:#}", result.unwrap_err()),
-            "stub: ✗ no such thing"
-        );
+        result.unwrap();
         assert!(out.contains("\"error\": \"✗ no such thing\""), "{out}");
     }
 

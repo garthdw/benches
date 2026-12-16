@@ -42,4 +42,4 @@ ln -s /Applications/Benches.app/Contents/MacOS/Benches ~/.local/bin/benches
 | `--query TEXT` | The request's `query`, and makes it a `query` request instead of an `invoke`. |
 | `--project DIR` | The project folder, instead of the current folder. |
 
-It exits with status 1, and says why on stderr, when Benches can't find or load the plugin, the plugin times out or fails, or its answer is an `error`. When the plugin fails without answering, the message is the last line that it wrote to stderr. [Plugin reference](plugins/reference.md#protocol) describes requests and answers.
+An `error` answer is an answer like any other, so the command prints it and exits with status 0. It exits with status 1, and says why on stderr, when Benches can't find or load the plugin, or the plugin times out, fails or answers in a form that Benches can't read. When the plugin fails without answering, the message is the last line that it wrote to stderr. [Plugin reference](plugins/reference.md#protocol) describes requests and answers.
