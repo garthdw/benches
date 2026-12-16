@@ -22,7 +22,7 @@ cargo run -- config schema > schema/config.schema.json   # regenerate the commit
 cargo run -- plugin schema > schema/plugin.schema.json   # regenerate the committed plugin.toml schema
 scripts/nerd-font-table PATH/nerd_font_tables.zig   # regenerate crates/benches-font/src/nerd_font_table.rs from Ghostty's generated table, then cargo fmt
 scripts/bundle                              # macOS: release build into a signed target/release/Benches.app, without installing
-scripts/install                             # macOS: scripts/bundle, then into ~/Applications/Benches.app, relaunching a running copy
+scripts/install                             # macOS: scripts/bundle, then into ~/Applications/Benches.app, relaunching a running copy; links ~/.local/bin/benches if absent
 scripts/icon                                # macOS: regenerate assets/benches.icns from scripts/icon.swift
 scripts/film EVENTS.json OUT.mp4            # film (or `OUT.png --at 5`) the app with a real shell and scripted input, for PRs; see the `pr` skill
 scripts/install-linux [PREFIX]              # Linux: release build into PREFIX (default ~/.local): bin/, share/benches/{terminfo,plugins}

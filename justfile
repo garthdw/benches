@@ -52,7 +52,7 @@ docs-serve:
 bundle:
     scripts/bundle
 
-# macOS: build Benches.app into ~/Applications, relaunching a running copy
+# macOS: build Benches.app into ~/Applications, relaunching a running copy, and link ~/.local/bin/benches
 install:
     scripts/install
 

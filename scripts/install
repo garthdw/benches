@@ -11,6 +11,21 @@ import json, pathlib, sys
 packages = json.load(sys.stdin)["packages"]
 print(next(pathlib.Path(p["manifest_path"]).parents[2] for p in packages if p["name"] == "rune"))
 ')
+
+# Puts `benches` on the PATH for its `config` and `plugin` commands, leaving any other file there alone.
+exe=$HOME/Applications/Benches.app/Contents/MacOS/Benches
+link=$HOME/.local/bin/benches
+if [[ ! -e $link && ! -L $link ]]; then
+  mkdir -p "$(dirname "$link")"
+  ln -s "$exe" "$link"
+  echo "Linked $link to $exe"
+elif [[ $(readlink "$link") != "$exe" ]]; then
+  echo "Left $link as it is, as it isn't a link to $exe" >&2
+fi
+case ":$PATH:" in
+  *":$HOME/.local/bin:"*) ;;
+  *) echo "Add ~/.local/bin to your PATH to run benches" >&2 ;;
+esac
 # `open` hands the app the installer's environment, which would leak the calling terminal's
 # variables into every tab, so launch it with only what launchd gives a Finder launch. The
 # real interpreter skips Xcode's python3 shim, which adds SDKROOT and friends, and Python

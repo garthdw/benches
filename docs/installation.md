@@ -44,7 +44,7 @@ To run Benches from the checkout:
 cargo run
 ```
 
-To build a signed `Benches.app` into `~/Applications`, and relaunch a running copy:
+To build a signed `Benches.app` into `~/Applications`, relaunch a running copy, and link `~/.local/bin/benches` to it for the [command line](command-line.md):
 
 ```sh
 scripts/install
