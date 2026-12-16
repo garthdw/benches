@@ -20,6 +20,12 @@ Benches comes with two plugins. Each appears once you install the program that i
 
 To turn one off, list its name in [`plugins.disabled`](../configuration.md#plugins).
 
+## Trust
+
+Benches doesn't sandbox plugins. A plugin runs with your permissions, as your shell config does, so it can read and change any file that you can, and run any program. Add a plugin to `~/.config/benches/plugins` only if you trust its author, or have read its code.
+
+Loading a manifest runs nothing. Benches starts a plugin's executable when you pick one of its rows, and a [provider](reference.md#providers)'s as you type in the command centre.
+
 ## Your own plugins
 
 - [Write a plugin](write-a-plugin.md): build a plugin step by step, with a shell script and `jq`.

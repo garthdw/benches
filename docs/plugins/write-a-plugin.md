@@ -9,7 +9,7 @@ weight: 10
 
 A plugin adds rows to the [command centre](../command-centre.md). It's a folder with a `plugin.toml` manifest and an executable, in any language. Benches sends the executable a request as one line of JSON. The executable answers with one line: rows to show, or effects for Benches to run, such as opening a tab.
 
-The manifest declares everything that the command centre shows before you press `↵`, so typing never starts a process. Plugins run with your permissions, as your shell config does. Benches doesn't sandbox them.
+The manifest declares the rows that the command centre shows before you press `↵`, so typing starts no process, except for a [provider](reference.md#providers). Plugins run with your permissions, without a sandbox. See [Trust](_index.md#trust).
 
 This guide builds a plugin that lists the scripts in the project's `package.json`, and runs the one that you pick in the [drawer](../projects-and-tabs.md#the-drawer). It needs [`jq`](https://jqlang.org) and [pnpm](https://pnpm.io).
 
