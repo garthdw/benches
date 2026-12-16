@@ -70,13 +70,22 @@ static LOCK_ICON: Icon = Icon {
     body: r#"<rect x="5" y="11" width="14" height="9.5" rx="2" fill="currentColor"/><path d="M8 11V8a4 4 0 0 1 8 0v3" fill="none" stroke="currentColor" stroke-width="1.8"/>"#,
 };
 
-/// Rune's colours with the surfaces in the terminal background's hue, so the window reads as one.
-fn chrome_theme(background: Rgb) -> tok::Theme {
+fn background_color(background: Rgb) -> Color {
     let [r, g, b] = [background.r, background.g, background.b]
         .map(|channel| srgb_decode(f32::from(channel) / 255.0));
-    let bg = Color { r, g, b, a: 1.0 };
+    Color { r, g, b, a: 1.0 }
+}
+
+/// Whether the chrome around a terminal `background` is dark.
+pub(crate) fn dark_chrome(background: Rgb) -> bool {
+    background_color(background).to_oklab()[0] < 0.6
+}
+
+/// Rune's colours with the surfaces in the terminal background's hue, so the window reads as one.
+fn chrome_theme(background: Rgb) -> tok::Theme {
+    let bg = background_color(background);
     let [lightness, green_red, blue_yellow, _] = bg.to_oklab();
-    let dark = lightness < 0.6;
+    let dark = dark_chrome(background);
     let base = tok::theme(dark);
     let surface = |lightness| Color::from_oklab([lightness, green_red, blue_yellow, 1.0]);
     let (card, indicator) = if dark {
@@ -1233,6 +1242,12 @@ fn terminal_area(
 }
 
 pub(crate) fn view(state: &State, cx: &mut Cx<State>) -> El {
+    let system_dark = cx.system_dark();
+    if state.system_dark.replace(system_dark) != system_dark
+        && let Some(waker) = &state.waker
+    {
+        waker();
+    }
     let theme = chrome_theme(state.theme().background);
     let accent = cx.accent();
     let areas = Rc::new(DropAreas::new(state, cx, sidebar_metrics(state).1));

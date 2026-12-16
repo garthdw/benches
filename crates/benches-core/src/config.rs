@@ -187,7 +187,7 @@ impl Default for Config {
 struct File {
     /// The shell new tabs run, as an absolute path.
     shell: Option<PathBuf>,
-    /// A Ghostty theme name or absolute path; `light:X,dark:Y` picks the dark one.
+    /// A Ghostty theme name or absolute path; `light:X,dark:Y` follows the system's appearance.
     /// Falls back to Ghostty's theme.
     theme: Option<String>,
     /// How opaque the window's background is, from 0 to 1, as Ghostty's `background-opacity`;

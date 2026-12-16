@@ -4,13 +4,14 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, mpsc};
 
-use rune::{CloseResponse, QuitReason, QuitResponse, Tx, WakeKey, Waker, WindowSpec};
+use rune::{CloseResponse, ColorScheme, QuitReason, QuitResponse, Tx, WakeKey, Waker, WindowSpec};
 
 use crate::app::{
     Confirm, State, default_config, dismiss_confirms, push_confirm, save_layout, window_app,
 };
 use crate::drag::Arriving;
 use crate::plugins::{find_plugins, load_plugins};
+use crate::view::dark_chrome;
 use crate::workspace::{Project, SavedWorkspace, Slot};
 use benches_core::LogErr;
 use benches_core::config::{Config, Paths};
@@ -589,6 +590,29 @@ fn apply_config(state: &mut State, config: Config, tx: &mut Tx) {
     }
     tx.set_window_transparent(config.background_opacity < 1.0);
     state.config = config;
+}
+
+/// Shows the theme for the system's appearance, and keeps the window's native appearance, as
+/// its menus and titlebar buttons have, with the theme's.
+pub(crate) fn poll_appearance(state: &mut State, tx: &mut Tx) -> bool {
+    let dark = state.system_dark.get();
+    let flipped = dark != state.dark && state.config.themes.light != state.config.themes.dark;
+    state.dark = dark;
+    if flipped {
+        for tab in state.workspace.tabs_mut() {
+            tab.session.configure(&state.config, dark);
+        }
+    }
+    let scheme = if dark_chrome(state.theme().background) {
+        ColorScheme::Dark
+    } else {
+        ColorScheme::Light
+    };
+    if state.color_scheme != Some(scheme) {
+        tx.set_color_scheme(scheme);
+        state.color_scheme = Some(scheme);
+    }
+    flipped
 }
 
 /// Takes the projects other windows handed over, pointing their sessions at this window.
