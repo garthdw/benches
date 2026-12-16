@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::process::CommandExt;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::process::{ChildStdin, ChildStdout, Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, mpsc};
@@ -319,6 +319,18 @@ fn check(manifest: &Manifest) -> Result<Vec<Regex>> {
             command.id
         );
     }
+    let files = (manifest.commands.iter().map(|command| &command.files))
+        .chain(manifest.prefixes.iter().map(|prefix| &prefix.files));
+    for file in files.flatten() {
+        let mut components = Path::new(file).components();
+        ensure!(
+            matches!(
+                (components.next(), components.next()),
+                (Some(Component::Normal(_)), None)
+            ),
+            "`files` entry {file:?} isn't a name in the project's root"
+        );
+    }
     let timeouts = [&manifest.timeout]
         .into_iter()
         .chain(manifest.commands.iter().map(|command| &command.timeout))
@@ -565,20 +577,29 @@ mod tests {
                 ),
             ),
             ("timeout", &manifest("s", "timeout = \"soon\"")),
+            (
+                "files",
+                &manifest(
+                    "f",
+                    "[[command]]\nid = \"x\"\nlabel = \"X\"\nfill = \"x\"\nfiles = [\"build/justfile\"]",
+                ),
+            ),
             ("good", &manifest("good", "")),
         ]);
         let (plugins, errors) = discover(&[dir.path().to_owned()], &[]);
         assert_eq!(names(&plugins), ["good"]);
-        assert_eq!(errors.len(), 7, "{errors:?}");
+        assert_eq!(errors.len(), 8, "{errors:?}");
         let both = format!("{:#}", errors[1]);
         assert!(
             both.contains("both/plugin.toml") && both.contains("exactly one"),
             "{both}"
         );
+        let files = format!("{:#}", errors[2]);
+        assert!(files.contains("build/justfile"), "{files}");
         let (_, errors) = discover(&[dir.path().to_owned()], &["r".to_owned()]);
         assert_eq!(
             errors.len(),
-            6,
+            7,
             "a disabled plugin goes unchecked: {errors:?}"
         );
     }

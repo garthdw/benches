@@ -50,6 +50,7 @@ A `[[command]]` is a row in the command centre, ranked with Benches' own command
 | `id` | The command's id. |
 | `label` | The row's text. |
 | `when` | When to offer the command. See [Conditions](#conditions). |
+| `files` | Names of files or folders, such as `["justfile", "Justfile"]`. Benches offers the command only when the current project's root holds one of them. See [Conditions](#conditions). |
 | `invoke` | The `contribution` to send the plugin when you pick the row. |
 | `fill` | Text to put in the command centre's input instead, without running the plugin. |
 | `busy` | Text to show while the plugin runs, with the command centre waiting for its answer. `Esc` cancels it. |
@@ -69,6 +70,7 @@ A `[[prefix]]` offers a row once the query starts with `prefix`, and the rest of
 | `label_with_arg` | The row's text when `{arg}` isn't empty. Defaults to `label`. |
 | `dynamic` | With `true`, Benches sends a `query` request with `{arg}` once typing pauses, and the rows of the answer replace this row. Defaults to `false`. |
 | `when` | When to offer the row. |
+| `files` | As for a command. |
 | `busy` | As for a command. |
 | `loading` | As for a command. |
 | `timeout` | How long a request may take. |
@@ -110,6 +112,18 @@ Benches sends a `[[provider]]` a `query` request with what you type, once typing
 | `torn_off` | The window isn't the main window. |
 | `!torn_off` | The window is the main window. |
 | `projects>1` | The window has more than one project. |
+
+`files` limits a contribution to projects that a tool applies to. Benches offers it only when a project is open, and its root folder holds a file or folder with one of the names. Benches doesn't look in subfolders, so each entry is a name, not a path. With both `when` and `files`, Benches offers the contribution only when both hold.
+
+```toml
+[[command]]
+id = "recipes"
+label = "Run just recipe…"
+invoke = "recipes"
+files = ["justfile", "Justfile", ".justfile"]
+```
+
+Benches looks for the files once each time the command centre opens. A file that you create while it's open counts the next time that you open it.
 
 ## Protocol
 

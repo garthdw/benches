@@ -13,7 +13,7 @@ use rune::{
 use crate::app::{State, open_project, open_tab, open_tray, run_command, tray_action};
 use crate::jump;
 use crate::keymap::{COMMANDS, Command, chord_hint, field_shortcut};
-use crate::plugins::{self, Here, PluginCall};
+use crate::plugins::{self, Here, PluginCall, ProjectFiles};
 use crate::view::{danger, keycap, pill_spans};
 use crate::workspace::{Status, Workspace};
 use benches_core::LogErr;
@@ -49,6 +49,7 @@ pub(crate) struct Palette {
     pub(crate) folders: Lookup<String, Vec<PathBuf>>,
     /// The rows a dynamic prefix's plugin answered with, for its call.
     pub(crate) prefix: Lookup<PluginCall, Vec<PageRow>>,
+    files: ProjectFiles,
     pub(crate) page: Option<Page>,
     pub(crate) busy: Option<Busy>,
     /// Why the last action failed, shown in the command centre until the next edit.
@@ -326,6 +327,7 @@ impl State {
         Here {
             workspace: &self.workspace,
             torn_off: self.is_torn_off(),
+            files: &self.palette.files,
         }
     }
 
@@ -572,6 +574,7 @@ pub(crate) fn palette_actions(
     let Here {
         workspace,
         torn_off,
+        ..
     } = here;
     let query = query.trim();
     let needle = query.to_lowercase();
@@ -661,6 +664,7 @@ pub(crate) fn open_palette_with(state: &mut State, text: &str, tx: &mut Tx) {
     state.palette.selected = 0;
     state.palette.page = None;
     state.palette.error = None;
+    state.palette.files.forget();
     tx.focus("palette-input", false);
     if state.paths.is_some() {
         let shell = state.config.shell.clone();
@@ -1242,6 +1246,7 @@ mod tests {
             Here {
                 workspace,
                 torn_off: false,
+                files: &ProjectFiles::default(),
             },
             config,
             &[],
@@ -2321,6 +2326,7 @@ mod tests {
                 Here {
                     workspace: &workspace,
                     torn_off,
+                    files: &ProjectFiles::default(),
                 },
                 &Config::default(),
                 &[],

@@ -1,6 +1,8 @@
 //! The command centre's side of palette plugins: loading them for every window, the rows their
 //! manifests offer, calling them, and running the effects they answer with.
 
+use std::cell::RefCell;
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 use std::time::Duration;
@@ -101,17 +103,41 @@ pub(crate) fn poll_plugins(state: &mut State) -> bool {
 pub(crate) struct Here<'a> {
     pub(crate) workspace: &'a Workspace,
     pub(crate) torn_off: bool,
+    pub(crate) files: &'a ProjectFiles,
 }
 
 impl Here<'_> {
-    fn holds(&self, when: Option<When>) -> bool {
-        match when {
+    /// Whether a contribution with these conditions is offered.
+    fn holds(&self, when: Option<When>, files: &[String]) -> bool {
+        let when = match when {
             None => true,
             Some(When::Project) => self.workspace.project().is_some(),
             Some(When::TornOff) => self.torn_off,
             Some(When::NotTornOff) => !self.torn_off,
             Some(When::SeveralProjects) => self.workspace.projects.len() > 1,
-        }
+        };
+        when && (files.is_empty()
+            || (self.workspace.project())
+                .is_some_and(|project| self.files.holds_any(&project.root, files)))
+    }
+}
+
+/// Which files the command centre found in project roots, for contributions' `files`. Rows are
+/// built on every frame, so each path is looked for once, until the command centre next opens.
+#[derive(Default)]
+pub(crate) struct ProjectFiles(RefCell<HashMap<PathBuf, bool>>);
+
+impl ProjectFiles {
+    fn holds_any(&self, root: &Path, names: &[String]) -> bool {
+        let mut found = self.0.borrow_mut();
+        names.iter().any(|name| {
+            let path = root.join(name);
+            *found.entry(path).or_insert_with_key(|path| path.exists())
+        })
+    }
+
+    pub(crate) fn forget(&mut self) {
+        self.0.get_mut().clear();
     }
 }
 
@@ -147,7 +173,7 @@ fn prefix_calls(query: &str, plugins: &[Plugin], here: Here) -> Vec<(bool, Plugi
     let mut calls = Vec::new();
     for plugin in plugins {
         for (prefix, arg) in plugin.prefixes(query) {
-            if !here.holds(prefix.when) {
+            if !here.holds(prefix.when, &prefix.files) {
                 continue;
             }
             let template = match &prefix.label_with_arg {
@@ -179,7 +205,7 @@ pub(crate) fn command_actions(plugins: &[Plugin], here: Here) -> Vec<Action> {
     let mut actions = Vec::new();
     for plugin in plugins {
         for command in &plugin.manifest.commands {
-            if !here.holds(command.when) {
+            if !here.holds(command.when, &command.files) {
                 continue;
             }
             let label = command.label.clone();
@@ -644,6 +670,19 @@ id = "everything"
 prefix = "everything"
 label = "Everything"
 
+[[command]]
+id = "recipes"
+label = "Run just recipe…"
+fill = "just "
+files = ["justfile", "Justfile"]
+
+[[prefix]]
+id = "just"
+prefix = "just "
+arg = '^\S+$'
+label = "Run just {arg}"
+files = ["justfile", "Justfile"]
+
 [[row_action]]
 id = "list"
 subject = "folder"
@@ -722,6 +761,7 @@ esac"#;
         let here = Here {
             workspace,
             torn_off: false,
+            files: &ProjectFiles::default(),
         };
         palette_actions(query, None, &[], here, &Config::default(), plugins)
     }
@@ -750,6 +790,44 @@ esac"#;
                 .iter()
                 .all(|action| !label(action).starts_with("Stub things")),
             "{without_project:?}"
+        );
+    }
+
+    #[test]
+    fn a_contribution_needing_files_is_offered_only_in_a_project_root_holding_one() {
+        let (_dir, mut runtime) = plugin_runtime();
+        let root = tempfile::tempdir().unwrap();
+        let workspace = &mut runtime.state.workspace;
+        workspace.add_project(Project::new(root.path().to_owned(), Vec::new()));
+        let offers = |runtime: &mut Runtime<State>| {
+            let wanted = [
+                ("just recipe", "Run just recipe…"),
+                ("just build", "Run just build"),
+            ];
+            wanted.map(|(query, wanted)| {
+                runtime.state.palette.edit = rune::TextEdit::new(query);
+                shown_labels(runtime).iter().any(|label| label == wanted)
+            })
+        };
+        assert_eq!(offers(&mut runtime), [false, false]);
+        std::fs::write(root.path().join("Justfile"), "").unwrap();
+        assert_eq!(
+            offers(&mut runtime),
+            [false, false],
+            "looked for once per opening"
+        );
+        press(&mut runtime, Key::Escape, Mods::default());
+        press_command(&mut runtime, Command::Palette);
+        assert_eq!(offers(&mut runtime), [true, true]);
+        runtime.state.workspace.select_project(0);
+        assert_eq!(offers(&mut runtime), [false, false], "another project");
+        let (_dir, plugins) = stub();
+        let nowhere = offered("just recipe", &Workspace::default(), &plugins);
+        assert!(
+            nowhere
+                .iter()
+                .all(|action| label(action) != "Run just recipe…"),
+            "no project"
         );
     }
 

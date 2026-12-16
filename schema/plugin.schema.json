@@ -11,6 +11,14 @@
             "null"
           ]
         },
+        "files": {
+          "default": [],
+          "description": "Offered only in a project whose root holds a file or folder with one of these names.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "fill": {
           "description": "Text to put in the palette's input instead, without running the plugin.",
           "type": [
@@ -97,6 +105,14 @@
           "default": false,
           "description": "Asks the plugin for rows matching `{arg}` once typing pauses, which replace this row\nonce they come. The row stays meanwhile, and Enter on it invokes the plugin as usual.",
           "type": "boolean"
+        },
+        "files": {
+          "default": [],
+          "description": "Offered only in a project whose root holds a file or folder with one of these names.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
         },
         "id": {
           "type": "string"
