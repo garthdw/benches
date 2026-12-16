@@ -1,0 +1,22 @@
+/* Each page's `#` heading repeats its title, which Hextra already shows. Pages keep the heading for GitHub. */
+.content > h1 {
+  display: none;
+}
+
+.content details {
+  margin-top: 1rem;
+}
+
+.content summary {
+  cursor: pointer;
+}
+
+/* Mermaid's theme variables cover colours but not shapes. Its styles are scoped by the diagram's id, so these need `!important`. */
+.mermaid .node rect {
+  rx: 6px !important;
+}
+
+.mermaid .cluster rect {
+  rx: 8px !important;
+  stroke-dasharray: 4 4 !important;
+}

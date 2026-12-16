@@ -1,0 +1,8 @@
+extends: existence
+message: "Use British spelling: '-ise' or '-yse' rather than '%s'."
+link: ../../../docs/contributing/writing-docs.md#spelling
+level: error
+ignorecase: true
+# size, prize and seize end in -ize in British English too.
+tokens:
+  - '(?!(?:re)?siz|priz|seiz)\w+[iy]z(?:e|es|ed|er|ers|ing|ation|ations)'

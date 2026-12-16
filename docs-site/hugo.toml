@@ -1,0 +1,39 @@
+title = "Benches"
+contentDir = "../docs"
+
+# Hextra's docs layout is the one with the sidebar.
+[cascade]
+type = "docs"
+
+[params.navbar]
+displayLogo = true
+
+[params.navbar.logo]
+path = "favicon.svg"
+width = 24
+height = 24
+
+# Hextra fetches `mermaid@latest` by default, so a build could change the site's diagrams with no change here.
+[params.mermaid]
+base = "https://cdn.jsdelivr.net/npm/mermaid@12.4.1/dist"
+
+# Classes instead of inline colours, so Hextra's light and dark syntax styles apply.
+[markup.highlight]
+noClasses = false
+
+[[menu.main]]
+name = "Search"
+weight = 1
+[menu.main.params]
+type = "search"
+
+[[menu.main]]
+name = "GitHub"
+weight = 2
+url = "https://github.com/garthdw/benches"
+[menu.main.params]
+icon = "github"
+
+[module]
+[[module.imports]]
+path = "github.com/imfing/hextra"
