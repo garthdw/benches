@@ -180,9 +180,7 @@ fn prefix_calls(query: &str, plugins: &[Plugin], here: Here) -> Vec<(bool, Plugi
                 Some(template) if !arg.is_empty() => template,
                 _ => &prefix.label,
             };
-            let label = template
-                .replace("{arg}", arg)
-                .replace("{project.name}", project);
+            let label = fill_in(template, &[("{arg}", arg), ("{project.name}", project)]);
             let call = PluginCall {
                 arg: Some(arg.to_owned()),
                 ..PluginCall::new(
@@ -198,6 +196,32 @@ fn prefix_calls(query: &str, plugins: &[Plugin], here: Here) -> Vec<(bool, Plugi
         }
     }
     calls
+}
+
+/// `template` with each placeholder replaced by its value, in one pass, so that a value such as
+/// what is typed is never read as a placeholder itself.
+fn fill_in(template: &str, values: &[(&str, &str)]) -> String {
+    let mut filled = String::with_capacity(template.len());
+    let mut rest = template;
+    while let Some(start) = rest.find('{') {
+        filled.push_str(&rest[..start]);
+        rest = &rest[start..];
+        let placeholder = values
+            .iter()
+            .find_map(|(name, value)| Some((rest.strip_prefix(name)?, *value)));
+        match placeholder {
+            Some((after, value)) => {
+                filled.push_str(value);
+                rest = after;
+            }
+            None => {
+                filled.push('{');
+                rest = &rest[1..];
+            }
+        }
+    }
+    filled.push_str(rest);
+    filled
 }
 
 /// The plugin commands offered here, ranked with the built-in ones.
@@ -784,6 +808,11 @@ esac"#;
         assert_eq!(
             label(&actions("stub fe", &workspace)[0]),
             "Stub things of benches matching “fe”"
+        );
+        assert_eq!(
+            label(&actions("stub {project.name}", &workspace)[0]),
+            "Stub things of benches matching “{project.name}”",
+            "what is typed isn't read as a placeholder"
         );
         assert!(
             !actions("stubx", &workspace)
