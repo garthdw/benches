@@ -24,7 +24,9 @@ use crate::render;
 use crate::reorder::List;
 use crate::session::{Attention, Session};
 use crate::split::{Axis, DIVIDER, Layout};
-use crate::windows::{move_tab_to_new_window, move_to_main_window, move_to_new_window};
+use crate::windows::{
+    ReloadToast, move_tab_to_new_window, move_to_main_window, move_to_new_window,
+};
 use crate::workspace::{Project, Slot, Status, Tab, Workspace};
 use benches_core::protocol::{Progress, ProgressKind};
 use benches_core::terminal_input::{Hover, PointerPhase, WheelInput};
@@ -1277,6 +1279,22 @@ pub(crate) fn view(state: &State, cx: &mut Cx<State>) -> El {
                 .pin(Some(12.0), None, Some(12.0), Some(12.0))
                 .gap(8.0)
                 .children(banners),
+        );
+    }
+    if matches!(state.reload_toast, ReloadToast::Shown { .. }) {
+        overlays.push(
+            row()
+                .key("config-reloaded")
+                .pin(Some(0.0), None, Some(0.0), Some(16.0))
+                .justify_center()
+                .child(
+                    el().px(12.0)
+                        .py(6.0)
+                        .radius(6.0)
+                        .fill(theme.card)
+                        .border(1.0, theme.card_border)
+                        .child(text("Config reloaded").color(theme.text)),
+                ),
         );
     }
     let focus_overlays = focus_overlays(state, &theme);

@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, mpsc};
 
-use rune::{CloseResponse, QuitReason, QuitResponse, Tx, Waker, WindowSpec};
+use rune::{CloseResponse, QuitReason, QuitResponse, Tx, WakeKey, Waker, WindowSpec};
 
 use crate::app::{
     Confirm, State, default_config, dismiss_confirms, push_confirm, save_layout, window_app,
@@ -256,6 +256,10 @@ impl Fleet {
                 wakers.wake_all_but(None);
             }
         });
+    }
+
+    pub fn plugins_loading(&self) -> bool {
+        self.0.borrow().plugins.pending.is_some()
     }
 
     /// Takes the plugins a load found, once they're ready, and answers the plugins'
@@ -519,8 +523,24 @@ pub(crate) fn start_config(state: &mut State, (config, error): (Config, Option<a
     load_plugins(state);
 }
 
+/// How long the toast saying a reload applied stays up.
+pub(crate) const RELOADED_TOAST_SECONDS: f64 = 2.0;
+// Unique in the window: the palette's lookups take 1 to 3.
+const RELOADED_TOAST: WakeKey = WakeKey::new(4);
+
+/// The toast saying a reload applied, which waits for the plugins the reload rescans.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) enum ReloadToast {
+    #[default]
+    Hidden,
+    LoadingPlugins,
+    Shown {
+        until: f64,
+    },
+}
+
 /// Rereads the config for every window. A config.toml that fails to parse changes nothing, and
-/// this window says why.
+/// this window says why; one that applies, this window says so with a toast.
 pub(crate) fn reload_config(state: &mut State, tx: &mut Tx) {
     let Some(paths) = &state.paths else { return };
     match Config::reload(paths, default_config()) {
@@ -529,9 +549,24 @@ pub(crate) fn reload_config(state: &mut State, tx: &mut Tx) {
             state.fleet.share_config(state.window, &config);
             apply_config(state, config, tx);
             load_plugins(state);
+            state.reload_toast = ReloadToast::LoadingPlugins;
         }
         Err(error) => report_config_error(state, Some(error)),
     }
+}
+
+/// Shows the reload toast once the plugins have loaded, and hides it once its time is up.
+pub(crate) fn poll_reload_toast(state: &mut State, now: f64, tx: &mut Tx) -> bool {
+    state.reload_toast = match state.reload_toast {
+        ReloadToast::LoadingPlugins if !state.fleet.plugins_loading() => {
+            let until = now + RELOADED_TOAST_SECONDS;
+            tx.wake_at_key(RELOADED_TOAST, until);
+            ReloadToast::Shown { until }
+        }
+        ReloadToast::Shown { until } if now >= until => ReloadToast::Hidden,
+        _ => return false,
+    };
+    true
 }
 
 /// Logs why config.toml was skipped and shows it in the banner, or clears the banner.
@@ -807,6 +842,50 @@ mod tests {
         reload(&mut runtime);
         click(&mut runtime, "config-error-dismiss");
         assert!(runtime.find("config-error").is_none());
+    }
+
+    #[test]
+    fn a_reload_that_applies_shows_a_toast_once_plugins_load_that_hides_itself() {
+        let mut runtime = workspace_runtime();
+        let root = tempfile::tempdir().unwrap();
+        let paths = Paths::under(root.path());
+        let stub = paths.plugins().join("stub");
+        std::fs::create_dir_all(&stub).unwrap();
+        let manifest = "name = \"stub\"\nexec = \"run\"\nrequires = [\"true\"]\n";
+        std::fs::write(stub.join("plugin.toml"), manifest).unwrap();
+        // The login shell probing `requires` answers once the gate opens.
+        let gate = root.path().join("gate");
+        let shell = root.path().join("shell");
+        let script = format!(
+            "#!/bin/sh\nwhile [ ! -e '{}' ]; do sleep 0.01; done\n",
+            gate.display()
+        );
+        benches_core::test_support::write_executable(&shell, &script);
+        let write = |text: &str| std::fs::write(paths.dir.join("config.toml"), text).unwrap();
+        runtime.state.paths = Some(paths.clone());
+
+        write("shel = 1\n");
+        press_command(&mut runtime, Command::ReloadConfig);
+        assert!(runtime.find("config-reloaded").is_none());
+
+        write(&format!("shell = \"{}\"\n", shell.display()));
+        press_command(&mut runtime, Command::ReloadConfig);
+        for _ in 0..30 {
+            runtime.frame(1.0 / 60.0);
+        }
+        assert!(
+            runtime.find("config-reloaded").is_none(),
+            "plugins still loading"
+        );
+        std::fs::write(&gate, "").unwrap();
+        frame_until(&mut runtime, "the toast", |runtime| {
+            runtime.find("config-reloaded").is_some()
+        });
+        assert_eq!(runtime.state.fleet.plugins().len(), 1);
+        for _ in 0..(RELOADED_TOAST_SECONDS * 60.0) as usize + 60 {
+            runtime.frame(1.0 / 60.0);
+        }
+        assert!(runtime.find("config-reloaded").is_none());
     }
 
     #[test]

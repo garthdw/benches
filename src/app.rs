@@ -26,9 +26,9 @@ use crate::session::{Attention, Retarget, Session};
 use crate::split::{DIVIDER, Layout};
 use crate::view::{DRAWER_MARK, OVERLAY_MARK, PANE_MARK, TERMINAL_MARK, view, window_title};
 use crate::windows::{
-    Fleet, MAIN_WINDOW, WindowId, adopt_config, adopt_projects, move_tab_to_new_window,
-    move_to_main_window, move_to_new_window, on_close, on_close_request, on_quit, on_quit_request,
-    quit_waits, reload_config,
+    Fleet, MAIN_WINDOW, ReloadToast, WindowId, adopt_config, adopt_projects,
+    move_tab_to_new_window, move_to_main_window, move_to_new_window, on_close, on_close_request,
+    on_quit, on_quit_request, poll_reload_toast, quit_waits, reload_config,
 };
 use crate::workspace::{Project, SavedWorkspace, Slot, Status, Tab, Workspace};
 use anyhow::Context;
@@ -106,6 +106,7 @@ pub(crate) struct State {
     /// Why config.toml wasn't applied, at launch or on the last reload; shown until a reload
     /// succeeds or it is dismissed.
     pub(crate) config_error: Option<String>,
+    pub(crate) reload_toast: ReloadToast,
     /// The plugins' generation this window last showed.
     pub(crate) plugins_shown: u64,
     /// Where to grant Full Disk Access, while the notice asking for it shows.
@@ -152,6 +153,7 @@ impl Default for State {
             sidebar_hidden: Default::default(),
             config: default_config(),
             config_error: Default::default(),
+            reload_toast: Default::default(),
             plugins_shown: Default::default(),
             full_disk_access: Default::default(),
             full_disk_access_asked: Default::default(),
@@ -817,6 +819,7 @@ pub(crate) fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     changed |= poll_busy(state, tx);
     changed |= poll_history(state);
     changed |= poll_plugins(state);
+    changed |= poll_reload_toast(state, now, tx);
     changed |= dismiss_confirms(state, |workspace, confirm| match confirm {
         Confirm::CloseProject { root, .. } => workspace.project_index(root).is_some(),
         Confirm::Quit { .. } => true,

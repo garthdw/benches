@@ -20,6 +20,8 @@ Benches comes with two plugins. Each appears once you install the program that i
 
 To turn one off, list its name in [`plugins.disabled`](../configuration.md#plugins).
 
+Benches looks for plugins, and the programs that they need, when it starts. After you install a program, add or change a plugin, or change `plugins.disabled`, choose **Reload config**, or press `⇧⌘,`, to look again. A toast says when they've loaded.
+
 ## Trust
 
 Benches doesn't sandbox plugins. A plugin runs with your permissions, as your shell config does, so it can read and change any file that you can, and run any program. Add a plugin to `~/.config/benches/plugins` only if you trust its author, or have read its code.
