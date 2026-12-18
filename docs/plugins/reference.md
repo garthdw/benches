@@ -68,7 +68,7 @@ A `[[prefix]]` offers a row once the query starts with `prefix`, and the rest of
 | `arg` | A regular expression that the rest of the query must match. Defaults to `^$`, so that the prefix matches only itself. |
 | `label` | The row's text. `{arg}` becomes the rest of the query, trimmed, and `{project.name}` the current project's name. |
 | `label_with_arg` | The row's text when `{arg}` isn't empty. Defaults to `label`. |
-| `dynamic` | With `true`, Benches sends a `query` request with `{arg}` once typing pauses, and the rows of the answer replace this row. Defaults to `false`. |
+| `dynamic` | With `true`, Benches sends a `query` request with `{arg}` once typing pauses, and the rows of the answer replace this row. With the default `"filter":"host"`, Benches keeps the rows while the command centre stays open and filters them by `{arg}`. With `"filter":"plugin"`, it asks again as `{arg}` changes and keeps the plugin's order. Defaults to `false`. |
 | `tray` | A command to run in the drawer instead, without running the plugin, such as `just {arg}`. See below. |
 | `when` | When to offer the row. |
 | `files` | As for a command. |

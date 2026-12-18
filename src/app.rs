@@ -16,8 +16,8 @@ use crate::find::{Find, open_find, poll_find};
 use crate::input::caret_rect;
 use crate::keymap::{COPY, Command, PASTE, digit_list, pressed, shortcut};
 use crate::palette::{
-    Palette, open_palette, poll_busy, poll_folders, poll_history, poll_page, poll_page_query,
-    poll_prefix, poll_selection,
+    Palette, open_palette, poll_busy, poll_folders, poll_history, poll_loading, poll_page,
+    poll_page_query, poll_prefix, poll_selection,
 };
 use crate::plugins::poll_plugins;
 use crate::render::TerminalSource;
@@ -839,6 +839,7 @@ pub(crate) fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     changed |= poll_find(state, active);
     changed |= poll_page(state, tx);
     changed |= poll_busy(state, tx);
+    changed |= poll_loading(state, now, tx);
     changed |= poll_history(state);
     changed |= poll_plugins(state);
     changed |= poll_reload_toast(state, now, tx);

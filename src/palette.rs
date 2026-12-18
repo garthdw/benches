@@ -13,7 +13,7 @@ use rune::{
 use crate::app::{State, open_project, open_tab, open_tray, run_command, tray_action};
 use crate::jump;
 use crate::keymap::{COMMANDS, Command, chord_hint, field_shortcut};
-use crate::plugins::{self, Here, PluginCall, ProjectFiles};
+use crate::plugins::{self, Here, PluginCall, ProjectFiles, QueryRows};
 use crate::view::{danger, keycap, pill_spans};
 use crate::workspace::{Status, Workspace};
 use benches_core::LogErr;
@@ -21,7 +21,7 @@ use benches_core::config::Config;
 use benches_core::history;
 use benches_core::plugins::Plugin;
 use benches_core::process::Cancel;
-use benches_plugin::{Effect, Subject};
+use benches_plugin::{Effect, Filter, Subject};
 
 const PALETTE_WIDTH: f32 = 520.0;
 const PALETTE_TOP: f32 = 96.0;
@@ -30,13 +30,19 @@ const LOOKUP_DEBOUNCE: Duration = Duration::from_millis(250);
 const FOLDER_LOOKUP: WakeKey = WakeKey::new(1);
 const PREFIX_LOOKUP: WakeKey = WakeKey::new(2);
 const PAGE_LOOKUP: WakeKey = WakeKey::new(3);
+const LOADING_ANIMATION: WakeKey = WakeKey::new(5);
+const LOADING_FRAME: Duration = Duration::from_millis(16);
+const LOADING_PERIOD_SECS: f64 = 1.4;
+const LOADING_BAR_WIDTH: f32 = 140.0;
+const LOADING_BAR_HEIGHT: f32 = 2.0;
 /// What a page that loads no rows says.
 const NOTHING_FOUND: &str = "Nothing found";
 const HISTORY_ROWS: usize = 8;
 const PALETTE_PADDING: f32 = 8.0;
 const INPUT_PADDING_X: f32 = 10.0;
 const INPUT_PADDING_Y: f32 = 6.0;
-const INPUT_TEXT_WIDTH: f32 = PALETTE_WIDTH - 2.0 * (PALETTE_PADDING + INPUT_PADDING_X);
+const INPUT_WIDTH: f32 = PALETTE_WIDTH - 2.0 * PALETTE_PADDING;
+const INPUT_TEXT_WIDTH: f32 = INPUT_WIDTH - 2.0 * INPUT_PADDING_X;
 
 #[derive(Default)]
 pub(crate) struct Palette {
@@ -48,7 +54,7 @@ pub(crate) struct Palette {
     /// The folders the jump command and providers found for the query.
     pub(crate) folders: Lookup<String, Vec<PathBuf>>,
     /// The rows a dynamic prefix's plugin answered with, for its call.
-    pub(crate) prefix: Lookup<PluginCall, Vec<PageRow>>,
+    pub(crate) prefix: Lookup<PluginCall, QueryRows>,
     files: ProjectFiles,
     pub(crate) page: Option<Page>,
     pub(crate) busy: Option<Busy>,
@@ -58,6 +64,32 @@ pub(crate) struct Palette {
     pub(crate) history: Vec<String>,
     history_stamp: history::Stamp,
     history_pending: Option<mpsc::Receiver<Option<history::Loaded>>>,
+    /// When the current in-flight palette lookup started, and the latest frame timestamp, for the
+    /// phasing bottom border.
+    loading_since: Option<f64>,
+    loading_now: f64,
+}
+
+impl Palette {
+    pub(crate) fn is_loading(&self) -> bool {
+        self.open
+            && (self.folders.pending.is_some()
+                || self.prefix.due.is_some()
+                || self.prefix.pending.is_some()
+                || self.busy.is_some()
+                || self.page.as_ref().is_some_and(|page| {
+                    page.pending.is_some()
+                        || page.lookup.due.is_some()
+                        || page.lookup.pending.is_some()
+                }))
+    }
+
+    fn loading_offset(&self) -> Option<f32> {
+        let since = self.loading_since?;
+        let elapsed = (self.loading_now - since).max(0.0);
+        let phase = 0.5 - 0.5 * (elapsed * std::f64::consts::TAU / LOADING_PERIOD_SECS).cos();
+        Some((phase as f32) * (INPUT_WIDTH - LOADING_BAR_WIDTH))
+    }
 }
 
 /// What the command centre's query asks for.
@@ -72,7 +104,7 @@ impl<'a> Query<'a> {
     fn of(text: &'a str) -> Self {
         match text.trim_start().strip_prefix('!') {
             Some(command) => Query::Shell(command.trim_start()),
-            None => Query::Search(text.trim()),
+            None => Query::Search(text.trim_start()),
         }
     }
 }
@@ -160,6 +192,14 @@ impl<K: PartialEq + Clone, T> Lookup<K, T> {
     fn looked_up(&mut self, query: K) {
         self.query = Some(query);
     }
+
+    fn clear(&mut self) {
+        self.query = None;
+        self.due = None;
+        self.pending = None;
+        self.cancel.cancel().log_err("cancel lookup");
+        self.found = None;
+    }
 }
 
 /// What work off the UI thread answers the command centre with.
@@ -207,10 +247,11 @@ pub(crate) struct Page {
     /// The call whose plugin filters the rows, asked again with what is typed.
     pub(crate) requery: Option<PluginCall>,
     /// The rows the plugin answers for the text typed.
-    pub(crate) lookup: Lookup<String, Vec<PageRow>>,
+    pub(crate) lookup: Lookup<String, QueryRows>,
     pub(crate) _cancel: CancelOnDrop,
 }
 
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) struct PageRow {
     pub(crate) label: String,
     /// Shown dimmed after `label`.
@@ -241,7 +282,7 @@ pub(crate) struct VisibleRow<'a> {
 
 /// The rows matching `query` on what they show, best first, then those matching only a keyword.
 /// An empty query keeps every row in order.
-fn rank_page<'a>(rows: &'a [PageRow], query: &str) -> Vec<VisibleRow<'a>> {
+pub(crate) fn rank_page<'a>(rows: &'a [PageRow], query: &str) -> Vec<VisibleRow<'a>> {
     let mut ranked: Vec<(bool, u32, VisibleRow)> = rows
         .iter()
         .filter_map(|row| {
@@ -300,6 +341,7 @@ impl Page {
 }
 
 /// What ⌘↵ does on a row, offered beside Enter.
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) struct RowAction {
     /// Shown after ⌘↵ below the selected row.
     pub(crate) hint: String,
@@ -338,7 +380,7 @@ impl State {
             Query::Search(query) => Rows {
                 actions: palette_actions(
                     query,
-                    (self.palette.prefix.query.as_ref()).zip(self.palette.prefix.found.as_deref()),
+                    (self.palette.prefix.query.as_ref()).zip(self.palette.prefix.found.as_ref()),
                     &self.found_folders(),
                     self.here(),
                     &self.config,
@@ -406,17 +448,31 @@ pub(crate) enum Action {
     Effects(String, Vec<Effect>),
     /// Runs the effects of a plugin prefix's row without the plugin, under this label.
     Prefix(String, Vec<Effect>),
+    /// A row a dynamic prefix's plugin answered with, paired with the `{arg}` it matched.
+    PrefixRow(Box<PageRow>, String),
 }
 
 impl Action {
     /// Whether ⌘↵ does something on this row, where `palette_rows` was asked for tray rows.
     fn takes_command_enter(&self) -> bool {
         matches!(self, Action::Tray(_) | Action::Jump(_))
+            || matches!(self, Action::PrefixRow(row, _) if row.alternative.is_some())
+    }
+
+    /// The byte length of the primary label before any dimmed detail.
+    fn label_len(&self, shown: &str) -> usize {
+        match self {
+            Action::PrefixRow(row, _) => row.label.len(),
+            _ => shown.len(),
+        }
     }
 
     /// The characters of this row's `label` that `text` matched, for highlighting.
     pub(crate) fn matched(&self, label: &str, text: &str) -> Vec<usize> {
         match (self, Query::of(text)) {
+            (Action::PrefixRow(_, arg), _) => {
+                fuzzy_match(label, arg).map_or_else(Vec::new, |found| found.positions)
+            }
             // These repeat the query, so a match says nothing.
             (
                 Action::Run(_)
@@ -427,17 +483,20 @@ impl Action {
             )
             | (_, Query::Shell(_)) => Vec::new(),
             (_, Query::Search(query)) => {
-                fuzzy_match(label, query).map_or_else(Vec::new, |found| found.positions)
+                fuzzy_match(label, query.trim()).map_or_else(Vec::new, |found| found.positions)
             }
         }
     }
 
-    /// A plugin's row action on this row's subject.
+    /// A plugin's row action on this row's subject, or a dynamic prefix row's `alt`.
     fn row_action(&self, plugins: &[Plugin]) -> Option<RowAction> {
-        let Action::Jump(root) = self else {
-            return None;
-        };
-        plugins::row_action(plugins, &Subject::Folder { path: root.clone() })
+        match self {
+            Action::Jump(root) => {
+                plugins::row_action(plugins, &Subject::Folder { path: root.clone() })
+            }
+            Action::PrefixRow(row, _) => row.alternative.clone(),
+            _ => None,
+        }
     }
 
     pub(crate) fn label(&self, working_directory: &Path) -> String {
@@ -457,6 +516,7 @@ impl Action {
             }
             Action::Plugin(call) => call.label.clone(),
             Action::Effects(label, _) | Action::Prefix(label, _) => label.clone(),
+            Action::PrefixRow(row, _) => row.shown(),
         }
     }
 }
@@ -570,7 +630,7 @@ fn switch_actions(query: &str, folders: &[&Path], workspace: &Workspace) -> Vec<
 /// Everything but the fixed actions appears only once something is typed.
 pub(crate) fn palette_actions(
     query: &str,
-    answered: Option<(&PluginCall, &[PageRow])>,
+    answered: Option<(&PluginCall, &QueryRows)>,
     folders: &[&Path],
     here: Here,
     config: &Config,
@@ -581,9 +641,9 @@ pub(crate) fn palette_actions(
         torn_off,
         ..
     } = here;
+    let mut actions = plugins::prefix_actions(query.trim_start(), answered, plugins, here);
     let query = query.trim();
     let needle = query.to_lowercase();
-    let mut actions = plugins::prefix_actions(query, answered, plugins, here);
     let folder_actions = || folders.iter().map(|root| Action::Jump(root.to_path_buf()));
     if query.is_empty() {
         actions.extend(
@@ -660,6 +720,7 @@ pub(crate) fn palette_actions(
 }
 
 pub(crate) fn open_palette(state: &mut State, tx: &mut Tx) {
+    state.palette.prefix.clear();
     open_palette_with(state, "", tx);
 }
 
@@ -794,7 +855,7 @@ fn run_palette(state: &mut State, index: usize, tray: bool, tx: &mut Tx) {
         return;
     };
     match action.row_action(&state.fleet.plugins()) {
-        Some(row_action) if tray => run_action(state, &row_action.action, tx),
+        Some(row_action) if tray => close_and_run(state, &row_action.action, tx),
         _ if tray && !action.takes_command_enter() => {}
         _ => close_and_run(state, action, tx),
     }
@@ -822,6 +883,7 @@ pub(crate) fn run_action(state: &mut State, action: &Action, tx: &mut Tx) {
         Action::Effects(_, effects) | Action::Prefix(_, effects) => {
             plugins::run_effects(state, effects, tx)
         }
+        Action::PrefixRow(row, _) => run_action(state, &row.action, tx),
     }
 }
 
@@ -883,8 +945,8 @@ pub(crate) fn poll_page_query(state: &mut State, now: f64, tx: &mut Tx) -> bool 
         return changed;
     };
     page.lookup = lookup;
-    if let Some(rows) = found {
-        state.palette.set_page_rows(rows);
+    if let Some(found) = found {
+        state.palette.set_page_rows(found.rows);
         state.palette.selected = 0;
     }
     changed
@@ -901,6 +963,16 @@ pub(crate) fn poll_prefix(state: &mut State, now: f64, tx: &mut Tx) -> bool {
         _ => None,
     };
     let mut lookup = std::mem::take(&mut state.palette.prefix);
+    // Once a dynamic prefix answers with host-side filtering, further typing filters its rows
+    // locally without asking the plugin again.
+    let call = match (&call, &lookup.query, &lookup.found) {
+        (Some(next), Some(cached), Some(found))
+            if found.filter == Filter::Host && next.same_contribution(cached) =>
+        {
+            Some(cached.clone())
+        }
+        _ => call,
+    };
     let changed = lookup.poll(call, now, PREFIX_LOOKUP, tx, |call, cancel| {
         let arg = call.arg.clone().unwrap_or_default();
         plugins::query_rows(state, &call, arg, &cancel)
@@ -1005,11 +1077,28 @@ pub(crate) fn poll_selection(state: &mut State) -> bool {
     true
 }
 
+/// Advances the command centre's loading indicator while any async lookup or invoke is in flight.
+pub(crate) fn poll_loading(state: &mut State, now: f64, tx: &mut Tx) -> bool {
+    if state.palette.is_loading() {
+        state.palette.loading_since.get_or_insert(now);
+        state.palette.loading_now = now;
+        tx.wake_after_key(LOADING_ANIMATION, LOADING_FRAME);
+        true
+    } else if state.palette.loading_since.take().is_some() {
+        tx.cancel_wake(LOADING_ANIMATION);
+        true
+    } else {
+        false
+    }
+}
+
 /// Asks the jump command and the plugins' providers for folders matching the command centre's
 /// query once typing pauses.
 pub(crate) fn poll_folders(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     let query = match Query::of(&state.palette.edit.text) {
-        Query::Search(query) if state.palette.open && !query.is_empty() => Some(query.to_owned()),
+        Query::Search(query) if state.palette.open && !query.trim().is_empty() => {
+            Some(query.trim().to_owned())
+        }
         _ => None,
     };
     let mut lookup = std::mem::take(&mut state.palette.folders);
@@ -1159,8 +1248,9 @@ pub(crate) fn view(state: &State, theme: &tok::Theme, accent: Color) -> Option<E
                         .children(hint.map(|hint| keycap(theme, hint).key("palette-shortcut")))
                         .children(enter_hint(theme, enter));
                     let label = action.label(&state.config.working_directory);
+                    let label_len = action.label_len(&label);
                     let positions = action.matched(&label, &state.palette.edit.text);
-                    let spans = highlight(theme, accent, &label, label.len(), &positions);
+                    let spans = highlight(theme, accent, &label, label_len, &positions);
                     let label =
                         row_label(format!("palette-{index}-label"), &label, spans).child(shortcuts);
                     palette_row(theme, index, is_selected, label, alternative).on_press(
@@ -1191,6 +1281,8 @@ pub(crate) fn view(state: &State, theme: &tok::Theme, accent: Color) -> Option<E
                     .on_press(|_: &mut State| {})
                     .child(
                         el().w_full()
+                            .radius(6.0)
+                            .clip_rounded(6.0)
                             .child(
                                 text_input(&state.palette.edit, tok::type_::BODY)
                                     .key("palette-input")
@@ -1218,6 +1310,19 @@ pub(crate) fn view(state: &State, theme: &tok::Theme, accent: Color) -> Option<E
                                     .px(INPUT_PADDING_X)
                                     .py(INPUT_PADDING_Y)
                                     .inert()
+                            }))
+                            .children(state.palette.loading_offset().map(|left| {
+                                el().key("palette-loading")
+                                    .pin(Some(0.0), None, Some(0.0), Some(0.0))
+                                    .h(LOADING_BAR_HEIGHT)
+                                    .inert()
+                                    .child(
+                                        el().key("palette-loading-bar")
+                                            .pin(Some(left), Some(0.0), None, Some(0.0))
+                                            .w(LOADING_BAR_WIDTH)
+                                            .radius(LOADING_BAR_HEIGHT / 2.0)
+                                            .fill(accent),
+                                    )
                             })),
                     )
                     .children(state.palette.error.as_deref().map(|error| {
@@ -2351,5 +2456,40 @@ mod tests {
             assert_eq!(rejoins(query, false), 0);
             assert_eq!(rejoins(query, true), 2);
         }
+    }
+
+    #[test]
+    fn loading_border_phases_while_in_flight_and_clears_when_done() {
+        let mut runtime = palette_runtime();
+        let state = &mut runtime.state;
+        let mut tx = Tx::default();
+        assert!(!state.palette.is_loading());
+        assert!(!poll_loading(state, 1.0, &mut tx));
+        assert_eq!(state.palette.loading_offset(), None);
+
+        let (_sender, receiver) = mpsc::channel();
+        runtime.state.palette.prefix.pending = Some(receiver);
+        runtime.frame(0.0);
+        let (_, input_y) = runtime.find("palette-input").unwrap();
+        let (track_x, track_y) = runtime.find("palette-loading").unwrap();
+        assert!(track_y > input_y, "loading bar sits at the input's bottom");
+        let (bar_start, _) = runtime.find("palette-loading-bar").unwrap();
+        assert!(bar_start < track_x, "bar starts on the left");
+
+        runtime.frame(LOADING_PERIOD_SECS / 2.0);
+        let half = runtime.state.palette.loading_offset().unwrap();
+        assert!((half - (INPUT_WIDTH - LOADING_BAR_WIDTH)).abs() < 0.01);
+        let (bar_mid, _) = runtime.find("palette-loading-bar").unwrap();
+        assert!(bar_mid > track_x, "bar phases across to the right");
+
+        runtime.frame(LOADING_PERIOD_SECS / 2.0);
+        let full = runtime.state.palette.loading_offset().unwrap();
+        assert!(full.abs() < 0.01);
+
+        runtime.state.palette.prefix.pending = None;
+        runtime.frame(0.1);
+        assert_eq!(runtime.state.palette.loading_offset(), None);
+        assert!(runtime.find("palette-loading").is_none());
+        assert!(!poll_loading(&mut runtime.state, 3.1, &mut tx));
     }
 }
