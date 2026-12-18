@@ -36,6 +36,7 @@ prefix = "wts"
 arg = '^(| .*)$'
 label = "Open a worktree of {project.name}"
 label_with_arg = "Open a worktree of {project.name} matching “{arg}”"
+dynamic = true
 when = "project"
 loading = "Loading worktrees…"
 

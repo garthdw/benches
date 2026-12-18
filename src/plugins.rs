@@ -25,7 +25,7 @@ use crate::jump;
 use crate::keymap::Command;
 use crate::palette::{
     Action, CancelOnDrop, Outcome, Page, PageRow, RowAction, open_page, open_palette_with,
-    show_error, spawn_waking, start_busy,
+    rank_page, show_error, spawn_waking, start_busy,
 };
 use crate::session::Session;
 use crate::workspace::{Project, Workspace};
@@ -49,6 +49,11 @@ pub(crate) struct PluginCall {
 }
 
 impl PluginCall {
+    /// Whether `self` and `other` invoke the same contribution of the same plugin.
+    pub(crate) fn same_contribution(&self, other: &Self) -> bool {
+        self.plugin == other.plugin && self.contribution == other.contribution
+    }
+
     /// A call to `contribution`, run as a contribution with these settings asks.
     fn new(
         plugin: &Plugin,
@@ -282,20 +287,40 @@ impl ProjectFiles {
     }
 }
 
+/// The rows a plugin's `query` answered with, and who filters them.
+pub(crate) struct QueryRows {
+    pub(crate) rows: Vec<PageRow>,
+    pub(crate) filter: Filter,
+}
+
 /// The rows of the prefixes `query` starts with, a dynamic prefix's replaced by the rows its
 /// plugin `answered` its call with, once it has.
 pub(crate) fn prefix_actions(
     query: &str,
-    answered: Option<(&PluginCall, &[PageRow])>,
+    answered: Option<(&PluginCall, &QueryRows)>,
     plugins: &[Plugin],
     here: Here,
 ) -> Vec<Action> {
     let rows = prefix_rows(query, plugins, here).into_iter();
     rows.flat_map(|(dynamic, action)| match (answered, &action) {
-        (Some((answered, rows)), Action::Plugin(call))
-            if dynamic && !rows.is_empty() && answered == call =>
+        (Some((answered, found)), Action::Plugin(call))
+            if dynamic && found.filter == Filter::Host && answered.same_contribution(call) =>
         {
-            rows.iter().map(|row| row.action.clone()).collect()
+            let arg = call.arg.as_deref().unwrap_or_default();
+            rank_page(&found.rows, arg)
+                .into_iter()
+                .map(|visible| Action::PrefixRow(Box::new(visible.row.clone()), arg.to_owned()))
+                .collect()
+        }
+        (Some((answered, found)), Action::Plugin(call))
+            if dynamic && !found.rows.is_empty() && answered == call =>
+        {
+            let arg = call.arg.as_deref().unwrap_or_default();
+            found
+                .rows
+                .iter()
+                .map(|row| Action::PrefixRow(Box::new(row.clone()), arg.to_owned()))
+                .collect()
         }
         _ => vec![action],
     })
@@ -471,7 +496,7 @@ pub(crate) fn query_rows(
     call: &PluginCall,
     query: String,
     cancel: &Cancel,
-) -> mpsc::Receiver<Option<Vec<PageRow>>> {
+) -> mpsc::Receiver<Option<QueryRows>> {
     let rows = spawn_call(state, call, Some(query), cancel, {
         let call = call.clone();
         move |response| query_answer(response, &call).log_err("plugin query")
@@ -479,13 +504,17 @@ pub(crate) fn query_rows(
     rows.unwrap_or_else(|error| answered(Err(error)))
 }
 
-fn query_answer(response: Result<Response>, call: &PluginCall) -> Result<Vec<PageRow>> {
-    let rows = match response?.answer {
+fn query_answer(response: Result<Response>, call: &PluginCall) -> Result<QueryRows> {
+    let response = response?;
+    let rows = match response.answer {
         Answer::Rows(rows) => rows,
         Answer::Error(message) => bail!(message),
         _ => bail!("{} answered a query without rows", call.plugin),
     };
-    Ok(rows.into_iter().map(|row| page_row(row, call)).collect())
+    Ok(QueryRows {
+        rows: rows.into_iter().map(|row| page_row(row, call)).collect(),
+        filter: response.filter,
+    })
 }
 
 /// How many folders the command centre offers for its query, at most.
@@ -847,6 +876,21 @@ label = "Search for {arg}"
 dynamic = true
 
 [[prefix]]
+id = "recipes"
+prefix = "rec "
+arg = '^.*$'
+label = "Search recipes"
+label_with_arg = "Search recipes for {arg}"
+dynamic = true
+
+[[prefix]]
+id = "rec_run"
+prefix = "rec "
+arg = '^\S.*$'
+label = "Run “rec {arg}”"
+tray = "rec {arg}"
+
+[[prefix]]
 id = "everything"
 prefix = "everything"
 label = "Everything"
@@ -882,10 +926,14 @@ hint = "stub things"
 printf '%s\n' "$line" > request.json
 id=$(printf '%s' "$line" | sed 's/.*"id":\([0-9]*\).*/\1/')
 case "$line" in
+*'"contribution":"recipes"'*)
+    query=$(printf '%s' "$line" | sed 's/.*"query":"\([^"]*\)".*/\1/')
+    echo "$query" >> queries
+    printf '{"id":%s,"rows":[{"label":"docs","detail":"Build the docs","enter":["close"]},{"label":"docs-serve","detail":"Preview the docs","enter":["close"],"alt":{"hint":"arguments","enter":[{"fill":{"text":"rec docs-serve "}}]}},{"label":"check","detail":"Run tests","enter":["close"]}]}\n' "$id" ;;
 *'"method":"query"'*)
     query=$(printf '%s' "$line" | sed 's/.*"query":"\([^"]*\)".*/\1/')
     echo "$query" >> queries
-    printf '{"id":%s,"rows":[{"label":"%s first","enter":["close"]},{"label":"zz second","enter":["close"]}]}\n' "$id" "$query" ;;
+    printf '{"id":%s,"rows":[{"label":"%s first","enter":["close"]},{"label":"zz second","enter":["close"]}],"filter":"plugin"}\n' "$id" "$query" ;;
 *'"contribution":"everything"'*)
     printf '{"id":%s,"rows":[{"label":"alpha","enter":["close"]},{"label":"beta","enter":["close"]}],"filter":"plugin"}\n' "$id" ;;
 *'"contribution":"list"'*)
@@ -1136,6 +1184,56 @@ esac"#;
         );
         press(&mut runtime, Key::Enter, Mods::default());
         wait_for_answer(&mut runtime);
+    }
+
+    #[test]
+    fn a_host_filtered_dynamic_prefix_caches_filters_locally_and_keeps_detail_and_alt() {
+        let (dir, mut runtime) = plugin_runtime();
+        press(&mut runtime, Key::Text("rec ".into()), Mods::default());
+        assert_eq!(shown_labels(&runtime)[0], "Search recipes");
+        frame_until(&mut runtime, "the plugin's rows", |runtime| {
+            shown_labels(runtime)[0] == "docs  Build the docs"
+        });
+        assert_eq!(
+            shown_labels(&runtime)[..3],
+            [
+                "docs  Build the docs",
+                "docs-serve  Preview the docs",
+                "check  Run tests",
+            ]
+        );
+        assert_eq!(queries(&dir), [""]);
+
+        press(&mut runtime, Key::Text("d".into()), Mods::default());
+        assert_eq!(
+            shown_labels(&runtime)[..3],
+            [
+                "docs  Build the docs",
+                "docs-serve  Preview the docs",
+                "Run “rec d”",
+            ]
+        );
+        let first = &runtime.state.palette_rows(false).actions[0];
+        let shown = label(first);
+        assert_eq!(first.matched(&shown, "rec d"), [0]);
+
+        press(&mut runtime, Key::Text("ocs-".into()), Mods::default());
+        assert_eq!(
+            shown_labels(&runtime)[..2],
+            ["docs-serve  Preview the docs", "Run “rec docs-”"]
+        );
+        assert_eq!(queries(&dir), [""], "further typing filters locally");
+
+        press(&mut runtime, Key::Enter, Mods::CMD);
+        assert!(runtime.state.palette.open);
+        assert_eq!(runtime.state.palette.edit.text, "rec docs-serve ");
+
+        press(&mut runtime, Key::Text("nope".into()), Mods::default());
+        assert_eq!(
+            shown_labels(&runtime)[0],
+            "Run “rec docs-serve nope”",
+            "no matches leaves the fallback prefix on top"
+        );
     }
 
     #[test]
