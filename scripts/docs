@@ -24,8 +24,9 @@ vale docs
 python3 -I scripts/check_docs_links.py docs README.md AGENTS.md
 # The site's browser draws the diagrams, so the build can't catch a syntax
 # error. mermaid-cli 12 renders with Mermaid 12, as docs-site/hugo.toml pins.
+# grep finds no page when no doc has a diagram, which pipefail would treat as a failure.
 mkdir -p target/mermaid
-grep -rl --include='*.md' '^```mermaid' docs | while read -r page; do
+{ grep -rl --include='*.md' '^```mermaid' docs || true; } | while read -r page; do
   npx --yes @mermaid-js/mermaid-cli@12.2.0 -q -i "$page" -o target/mermaid/page.md ||
     { echo "$page: a Mermaid diagram doesn't parse" >&2; exit 1; }
 done
