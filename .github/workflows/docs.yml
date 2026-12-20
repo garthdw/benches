@@ -1,9 +1,10 @@
 name: docs
 
+# The site describes the latest release, so it changes only when one is published.
+# To fix a page between releases, run the workflow by hand on a tag or branch.
 on:
-  push:
-    branches: [main]
-    paths: [docs/**, docs-site/**, .github/workflows/docs.yml, .github/actions/install-hugo/**]
+  release:
+    types: [published]
   workflow_dispatch:
 
 permissions:
@@ -15,7 +16,8 @@ concurrency:
 jobs:
   build:
     # GitHub Pages sites are public, even those of a private repository.
-    if: ${{ !github.event.repository.private }}
+    # A prerelease leaves the site on the latest release.
+    if: ${{ !github.event.repository.private && !github.event.release.prerelease }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:

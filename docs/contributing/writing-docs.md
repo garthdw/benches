@@ -87,4 +87,4 @@ Take screenshots with [`scripts/film`](testing.md#film-the-app), so that they sh
 
 `scripts/docs` needs `vale`, `hugo`, `go` and `npx`: `brew install vale hugo go node`.
 
-`docs-site/` holds the [Hugo](https://gohugo.io) project that builds the site, with the [Hextra](https://imfing.github.io/hextra/) theme. The `docs` workflow publishes the site to GitHub Pages after each change on `main`.
+`docs-site/` holds the [Hugo](https://gohugo.io) project that builds the site, with the [Hextra](https://imfing.github.io/hextra/) theme. The `docs` workflow publishes the site to GitHub Pages when a release is published, so the site describes the latest release and a change on `main` waits for the next one. To fix a page sooner, run the workflow by hand on a branch or tag that has the fix.
