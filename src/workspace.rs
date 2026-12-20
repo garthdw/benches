@@ -4,6 +4,7 @@ use std::process::ExitStatus;
 
 use serde::{Deserialize, Serialize};
 
+use crate::panel::OpenPanel;
 use crate::session::{Attention, Retarget, Session};
 use crate::split::{Edge, Layout};
 use benches_core::grid::Grid;
@@ -121,6 +122,8 @@ pub struct Project {
     pub overlay_open: bool,
     /// False for a restored project until it is first shown, when its tabs start.
     pub launched: bool,
+    /// The plugin panel docked beside its terminals, which closes with it. Not saved.
+    pub(crate) panel: Option<OpenPanel>,
 }
 
 impl Project {
@@ -139,6 +142,7 @@ impl Project {
             overlay: None,
             overlay_open: false,
             launched: true,
+            panel: None,
         }
     }
 
@@ -524,6 +528,9 @@ impl Workspace {
             here.tabs.extend(project.overlay);
         }
         here.launched &= project.launched;
+        if here.panel.is_none() {
+            here.panel = project.panel.take();
+        }
         self.active = index;
         self.show_active();
     }

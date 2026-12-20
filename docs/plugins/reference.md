@@ -108,7 +108,7 @@ Benches sends a `[[provider]]` a `query` request with what you type, once typing
 
 ### Panels
 
-A `[[panel]]` adds a command, `Toggle {title}`, that docks a panel to the right of the terminals for the current project. Each project keeps its own panel while you switch between them, and closing the project closes it. This part of the protocol is an exploration, and may change.
+A `[[panel]]` adds a command, `Toggle {title}`, that docks a panel to the right of the terminals for the current project. Each project keeps its own panel while you switch between them, and takes it along to another window. Closing the project closes it, and changing the project's folder opens it again for the new folder. This part of the protocol is an exploration, and may change.
 
 - Benches sends the plugin an `open` request, whose `context.project` is the panel's project.
 - The plugin pushes the panel's whole view, unasked, on a line of its own, each time it changes: `{"panel":ID,"view":{…}}`, where `ID` is the `open` request's `id`. Push only when the view changes: Benches lays out only the rows in sight, but reads every view it gets.

@@ -1,7 +1,7 @@
 //! Plugin panels: docked beside the terminals, one for each project that opened one, drawn from
 //! the views their plugins push. See `docs/plugins/reference.md#panels`.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, mpsc};
 
 use anyhow::{Result, anyhow, bail};
@@ -14,12 +14,13 @@ use benches_plugin::{
     Answer, Context, Effect, Enter, Method, PanelRow, PanelView, ProjectInfo, Request, Response,
     TextColor,
 };
-use rune::{Key, KeyEvent, Tx};
+use rune::{Key, KeyEvent, Tx, Waker};
 use serde_json::Value;
 
 use crate::app::State;
 use crate::palette::{Action, show_error, spawn_waking};
 use crate::plugins::{Here, context, run_effects, spawn_request};
+use crate::session::Retarget;
 use crate::view::detail_columns;
 
 /// A panel contribution, which its command toggles.
@@ -48,10 +49,9 @@ pub(crate) fn panel_actions(plugins: &[Plugin], here: Here) -> Vec<Action> {
         .collect()
 }
 
-/// The window's open panels, at most one for each project.
+/// What the window's panels share. Each project keeps its own open panel.
 #[derive(Default)]
 pub(crate) struct Panels {
-    open: Vec<OpenPanel>,
     /// Whether keys go to the active project's panel rather than its terminal.
     pub(crate) focused: bool,
     /// The terminal palette of the theme the panels' detail text was last drawn in.
@@ -61,12 +61,12 @@ pub(crate) struct Panels {
 impl Panels {
     /// The active project's panel.
     pub(crate) fn active(state: &State) -> Option<&OpenPanel> {
-        Self::active_index(state).map(|index| &state.panels.open[index])
+        state.workspace.project()?.panel.as_ref()
     }
 
-    fn active_index(state: &State) -> Option<usize> {
-        let root = &state.workspace.project()?.root;
-        (state.panels.open.iter()).position(|panel| panel.root == *root)
+    fn active_mut(state: &mut State) -> Option<&mut OpenPanel> {
+        let active = state.workspace.active;
+        state.workspace.projects.get_mut(active)?.panel.as_mut()
     }
 
     /// The colour of `color` in the terminal theme.
@@ -84,7 +84,10 @@ impl Panels {
 /// A plugin panel open for a project.
 pub(crate) struct OpenPanel {
     pub(crate) toggle: PanelToggle,
+    /// The folder the panel was opened for, so it opens again when its project moves.
     root: PathBuf,
+    /// Wakes the window showing the panel, which changes when its project moves to another.
+    retarget: Retarget,
     /// The `open` request's id, which names the panel to its plugin.
     id: u64,
     /// The plugins as loaded when the panel opened, which it is closed through.
@@ -117,6 +120,11 @@ pub(crate) enum Line {
 }
 
 impl OpenPanel {
+    /// Wakes the window `waker` wakes from now on, as the project moved to it.
+    pub(crate) fn retarget(&self, waker: Waker) {
+        self.retarget.set(waker);
+    }
+
     fn show(&mut self, view: PanelView) {
         let sections = view.sections.iter().enumerate();
         self.lines = sections
@@ -174,21 +182,17 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 /// Closes the active project's panel if `toggle` opened it, else opens `toggle`'s in its place,
 /// with the keys.
 pub(crate) fn toggle_panel(state: &mut State, toggle: &PanelToggle) {
-    let open = Panels::active_index(state).map(|index| state.panels.open.remove(index));
-    if open.is_some_and(|open| open.toggle == *toggle) {
+    let index = state.workspace.active;
+    let Some(project) = state.workspace.projects.get_mut(index) else {
+        return show_error(state, &anyhow!("No project to show {} for", toggle.title));
+    };
+    if (project.panel.take()).is_some_and(|open| open.toggle == *toggle) {
         state.panels.focused = false;
         return;
     }
-    let Some(root) = state
-        .workspace
-        .project()
-        .map(|project| project.root.clone())
-    else {
-        return show_error(state, &anyhow!("No project to show {} for", toggle.title));
-    };
-    match open_panel(state, toggle.clone(), &root) {
+    match open_panel(state, toggle.clone(), index) {
         Ok(panel) => {
-            state.panels.open.push(panel);
+            state.workspace.projects[index].panel = Some(panel);
             state.panels.focused = true;
         }
         Err(error) => show_error(state, &error),
@@ -197,24 +201,18 @@ pub(crate) fn toggle_panel(state: &mut State, toggle: &PanelToggle) {
 
 /// Opens the active project's panel again, as after its plugin ended.
 pub(crate) fn reopen_panel(state: &mut State) {
-    let Some(index) = Panels::active_index(state) else {
-        return;
-    };
-    let toggle = state.panels.open.remove(index).toggle.clone();
-    toggle_panel(state, &toggle);
+    let active = state.workspace.active;
+    let open = (state.workspace.projects.get_mut(active)).and_then(|project| project.panel.take());
+    if let Some(open) = open {
+        toggle_panel(state, &open.toggle);
+    }
 }
 
-/// Asks the plugin, off the UI thread, to open the panel for the project at `root`, waking the
-/// window with each view it pushes.
-fn open_panel(state: &State, toggle: PanelToggle, root: &Path) -> Result<OpenPanel> {
-    let index = state.workspace.project_index(root);
-    let project = index.and_then(|index| state.workspace.projects.get(index));
-    let Some(project) = project else {
-        bail!(
-            "No project at {} to show {} for",
-            root.display(),
-            toggle.title
-        );
+/// Asks the plugin, off the UI thread, to open the panel for project `index`, waking the window
+/// with each view it pushes.
+fn open_panel(state: &State, toggle: PanelToggle, index: usize) -> Result<OpenPanel> {
+    let Some(project) = state.workspace.projects.get(index) else {
+        bail!("No project to show {} for", toggle.title);
     };
     let context = Context {
         project: Some(ProjectInfo {
@@ -238,26 +236,26 @@ fn open_panel(state: &State, toggle: PanelToggle, root: &Path) -> Result<OpenPan
         ..Request::new(id, toggle.contribution.clone())
     };
     let heard = Arc::new(Mutex::new(Heard::default()));
+    let retarget = Retarget::new(state.window_waker());
     let show = {
-        let (heard, waker) = (heard.clone(), state.waker.clone());
+        let (heard, waker) = (heard.clone(), retarget.waker());
         move |event| {
             match event {
                 PanelEvent::View(view) => lock(&heard).view = Some(view),
                 PanelEvent::Ended(why) => lock(&heard).ended = Some(why),
             }
-            if let Some(waker) = &waker {
-                waker();
-            }
+            waker();
         }
     };
     let (shell, timeout) = (state.config.shell.clone(), plugins[plugin].timeout(None));
-    let opening = spawn_waking(state.waker.clone(), {
+    let opening = spawn_waking(Some(retarget.waker()), {
         let plugins = plugins.clone();
         move || panel_effects(plugins[plugin].open_panel(&shell, &request, timeout, show))
     });
     Ok(OpenPanel {
         toggle,
-        root: root.to_owned(),
+        root: project.root.clone(),
+        retarget,
         id,
         plugins,
         plugin,
@@ -279,15 +277,12 @@ fn panel_effects(response: Result<Response>) -> Result<Vec<Effect>> {
     }
 }
 
-/// Closes the panels of projects the window no longer has, takes what the plugins told them,
-/// and runs the effects their calls answered with.
+/// Opens again the panels that went stale, takes what the plugins told the panels, and runs the
+/// effects their calls answered with.
 pub(crate) fn poll_panels(state: &mut State, tx: &mut Tx) -> bool {
-    let before = state.panels.open.len();
-    let projects = &state.workspace.projects;
-    (state.panels.open).retain(|panel| projects.iter().any(|project| project.root == panel.root));
-    let mut changed = state.panels.open.len() != before;
+    let mut changed = reopen_stale(state);
     let theme = state.theme();
-    if !state.panels.open.is_empty()
+    if (state.workspace.projects.iter()).any(|project| project.panel.is_some())
         && (state.panels.palette.as_ref()).is_none_or(|(of, _)| of != theme)
         && let Some(palette) = theme_palette(theme).log_err("resolve the panel palette")
     {
@@ -295,7 +290,8 @@ pub(crate) fn poll_panels(state: &mut State, tx: &mut Tx) -> bool {
         changed = true;
     }
     let mut answers = Vec::new();
-    for panel in &mut state.panels.open {
+    let panels = state.workspace.projects.iter_mut();
+    for panel in panels.filter_map(|project| project.panel.as_mut()) {
         let heard = std::mem::take(&mut *lock(&panel.heard));
         if let Some(view) = heard.view
             && panel.view.as_ref() != Some(&view)
@@ -325,7 +321,11 @@ pub(crate) fn poll_panels(state: &mut State, tx: &mut Tx) -> bool {
             }
             Err(error) => Some(format!("{error:#}")),
         };
-        if let Some(panel) = state.panels.open.iter_mut().find(|panel| panel.id == id) {
+        let panels = state.workspace.projects.iter_mut();
+        if let Some(panel) = panels
+            .filter_map(|project| project.panel.as_mut())
+            .find(|panel| panel.id == id)
+        {
             panel.error = error;
         }
     }
@@ -336,15 +336,23 @@ pub(crate) fn poll_panels(state: &mut State, tx: &mut Tx) -> bool {
     changed
 }
 
-/// Opens again, through the reloaded plugins, the panels that the old ones kept, which ended
-/// with them; and closes those whose plugin or panel is gone.
-pub(crate) fn reopen_reloaded(state: &mut State) {
+/// Opens again the panels of projects moved to another folder, and those that the reloaded
+/// plugins' predecessors kept, which ended with them; and closes those whose plugin or panel is
+/// gone.
+fn reopen_stale(state: &mut State) -> bool {
     let plugins = state.fleet.plugins();
-    let (stale, current): (Vec<OpenPanel>, _) = std::mem::take(&mut state.panels.open)
-        .into_iter()
-        .partition(|panel| !Arc::ptr_eq(&panel.plugins, &plugins));
-    state.panels.open = current;
-    for old in stale {
+    let stale: Vec<usize> = (state.workspace.projects.iter().enumerate())
+        .filter(|(_, project)| {
+            project.panel.as_ref().is_some_and(|panel| {
+                !Arc::ptr_eq(&panel.plugins, &plugins) || panel.root != project.root
+            })
+        })
+        .map(|(index, _)| index)
+        .collect();
+    for &index in &stale {
+        let Some(old) = state.workspace.projects[index].panel.take() else {
+            continue;
+        };
         let offered = plugins.iter().any(|plugin| {
             plugin.name() == old.toggle.plugin
                 && (plugin.manifest.panels.iter()).any(|panel| panel.id == old.toggle.contribution)
@@ -352,14 +360,15 @@ pub(crate) fn reopen_reloaded(state: &mut State) {
         if !offered {
             continue;
         }
-        match open_panel(state, old.toggle.clone(), &old.root) {
+        match open_panel(state, old.toggle.clone(), index) {
             Ok(mut panel) => {
                 panel.selected = old.selected.clone();
-                state.panels.open.push(panel);
+                state.workspace.projects[index].panel = Some(panel);
             }
             Err(error) => eprintln!("benches: reopen a plugin panel: {error:#}"),
         }
     }
+    !stale.is_empty()
 }
 
 /// What clicking a panel's row or button does: its effects, or an invoke of its plugin with
@@ -369,10 +378,9 @@ pub(crate) fn activate(state: &mut State, enter: &Enter, data: Option<Value>, tx
         Enter::Effects(effects) => return run_effects(state, effects, tx),
         Enter::Invoke { invoke } => invoke.clone(),
     };
-    let Some(index) = Panels::active_index(state) else {
+    let Some(panel) = Panels::active(state) else {
         return;
     };
-    let panel = &state.panels.open[index];
     let request = Request {
         data,
         panel: Some(panel.id),
@@ -389,7 +397,9 @@ pub(crate) fn activate(state: &mut State, enter: &Enter, data: Option<Value>, tx
         Cancel::default(),
         panel_effects,
     );
-    state.panels.open[index].calls.push(call);
+    if let Some(panel) = Panels::active_mut(state) {
+        panel.calls.push(call);
+    }
 }
 
 /// The element key of the row with `key` in section `section`.
@@ -400,10 +410,9 @@ pub(crate) fn row_key(section: usize, key: &str) -> String {
 /// Selects a row of the active panel, and does what selecting it does. Whether selecting it
 /// does anything.
 pub(crate) fn select(state: &mut State, section: usize, key: &str, tx: &mut Tx) -> bool {
-    let Some(index) = Panels::active_index(state) else {
+    let Some(panel) = Panels::active_mut(state) else {
         return false;
     };
-    let panel = &mut state.panels.open[index];
     let selected = (section, key.to_owned());
     let select =
         (panel.row(&selected)).and_then(|row| Some((row.select.clone()?, row.data.clone())));
@@ -675,6 +684,32 @@ done"#;
         assert_eq!(opens.len(), 1, "switching back reuses the panel");
         let project = opens[0].context.project.as_ref().unwrap();
         assert_eq!(project.root, Path::new("/dev/benches"));
+    }
+
+    #[test]
+    fn a_panel_opens_again_for_its_projects_new_folder() {
+        let (dir, mut runtime) = open_runtime(SCRIPT);
+        runtime.state.workspace.change_root("/dev/moved".into());
+        frame_until(&mut runtime, "the panel to open again", |_| {
+            requests(&dir, "opens").len() == 2
+        });
+        let opens = requests(&dir, "opens");
+        let project = opens[1].context.project.as_ref().unwrap();
+        assert_eq!(project.root, Path::new("/dev/moved"));
+        assert_eq!(requests(&dir, "closes").len(), 1, "the old panel closed");
+    }
+
+    #[test]
+    fn a_panel_moves_with_its_project_to_another_window() {
+        let (dir, mut runtime) = open_runtime(SCRIPT);
+        let project = runtime.state.workspace.take_project(0).unwrap();
+        runtime.state.fleet.send(1, project);
+        let mut second = second_window(&runtime.state.fleet, 1);
+        frame_until(&mut second, "the panel's rows", |second| {
+            second.find(&row_key(0, "a")).is_some()
+        });
+        assert_eq!(requests(&dir, "opens").len(), 1, "it moved, not reopened");
+        assert!(requests(&dir, "closes").is_empty());
     }
 
     #[test]

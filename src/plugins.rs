@@ -27,7 +27,6 @@ use crate::palette::{
     Action, CancelOnDrop, Outcome, Page, PageRow, RowAction, open_page, open_palette_with,
     rank_page, show_error, spawn_waking, start_busy,
 };
-use crate::panel;
 use crate::session::Session;
 use crate::workspace::{Project, Workspace};
 
@@ -238,14 +237,10 @@ fn own_timeout<'a>(manifest: &'a Manifest, contribution: &str) -> Option<&'a str
 }
 
 /// Whether the plugins or why some were left out changed since this window last showed them.
-/// Opens the panels of reloaded plugins again.
 pub(crate) fn poll_plugins(state: &mut State) -> bool {
     let generation = state.fleet.poll_plugins();
     let changed = generation != state.plugins_shown;
     state.plugins_shown = generation;
-    if changed {
-        panel::reopen_reloaded(state);
-    }
     changed
 }
 
