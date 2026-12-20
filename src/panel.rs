@@ -617,6 +617,17 @@ done"#;
     }
 
     #[test]
+    fn clicking_the_terminal_takes_the_keys_from_the_panel() {
+        let (_dir, mut runtime) = open_runtime();
+        // Rune checks a live-only handler once the view has been still for a while.
+        runtime.frame(1.0);
+        click(&mut runtime, "terminal");
+        settle(&mut runtime);
+        assert!(!runtime.state.panels.focused);
+        assert_eq!(runtime.live_only_warnings(), &[] as &[String]);
+    }
+
+    #[test]
     fn clicking_a_row_gives_the_panel_the_keys() {
         let (_dir, mut runtime) = open_runtime();
         press(&mut runtime, Key::Escape, Mods::default());

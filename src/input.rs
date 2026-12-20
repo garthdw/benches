@@ -219,20 +219,21 @@ pub(crate) fn pointer_phase(phase: Phase) -> PointerPhase {
     }
 }
 
-/// Pressing a terminal that doesn't have the keys gives it them.
+/// Pressing a terminal that doesn't have the keys, from a panel or another terminal, gives it
+/// them.
 pub(crate) fn focus_on_press(state: &mut State, pane: Pane, phase: PointerPhase, tx: &mut Tx) {
-    if phase == PointerPhase::Press {
-        state.panels.focused = false;
-    }
+    let press = phase == PointerPhase::Press;
+    let from_panel = press && std::mem::take(&mut state.panels.focused);
     let pressed = pane
         .session(&state.workspace)
         .map(Session::id)
-        .filter(|_| phase == PointerPhase::Press);
+        .filter(|_| press);
     match pressed {
         Some(session) if state.session().map(Session::id) != Some(session) => {
             state.workspace.reveal(session);
         }
-        _ => tx.live_only(),
+        _ if !from_panel => tx.live_only(),
+        _ => {}
     }
 }
 
