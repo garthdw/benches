@@ -1513,6 +1513,8 @@ fn plugin_panel(state: &State, theme: &tok::Theme) -> Option<El> {
             .fill(theme.card)
             .border(1.0, theme.card_border)
             .focusable(true)
+            // Its title and selected row show it has the keys.
+            .no_focus_ring()
             .on_key(panel::on_key)
             .on_focus_within_change(|state: &mut State, focused, _: &mut Tx| {
                 state.panels.focused = focused;
