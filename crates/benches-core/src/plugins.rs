@@ -14,7 +14,8 @@ use std::time::Duration;
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use benches_platform::command::{kill_group, read_from_start, wait_for_exit};
 use benches_plugin::{
-    CancelRequest, Manifest, Mode, PrefixContribution, Request, Response, strip_escapes,
+    CancelRequest, Manifest, Method, Mode, PanelUpdate, PanelView, PrefixContribution, Request,
+    Response, strip_escapes,
 };
 use regex_lite::Regex;
 use serde_json::Value;
@@ -40,6 +41,28 @@ pub struct Plugin {
     args: Vec<Regex>,
     /// A persistent plugin's process, once a request has started it.
     process: Persistent,
+    panels: Panels,
+}
+
+/// Where the views a persistent plugin pushes go, by the id of their panel's `open` request.
+#[derive(Clone, Default)]
+struct Panels(Arc<Mutex<HashMap<u64, ShowView>>>);
+
+type ShowView = Box<dyn Fn(PanelEvent) + Send>;
+
+/// What an open panel hears from its plugin.
+#[derive(Debug, PartialEq)]
+pub enum PanelEvent {
+    View(PanelView),
+    /// The plugin's process ended, which ended the panel too, for this reason.
+    Ended(String),
+}
+
+impl fmt::Debug for Panels {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let open: Vec<u64> = lock(&self.0).keys().copied().collect();
+        formatter.debug_tuple("Panels").field(&open).finish()
+    }
 }
 
 /// The callers waiting on a persistent plugin's answers, by request id. `None` tells a caller
@@ -156,22 +179,27 @@ impl Plugin {
         let stdout = child.stdout.take().context("no stdout")?;
         let pending = Pending::default();
         std::thread::spawn({
-            let (pending, name) = (pending.clone(), name.clone());
-            move || route_answers(stdout, &pending, &name)
+            let (pending, panels, name) = (pending.clone(), self.panels.clone(), name.clone());
+            move || route_answers(stdout, &pending, &panels, &name)
         });
         std::thread::spawn({
-            let (slot, pending) = (self.process.0.clone(), pending.clone());
+            let (slot, pending, panels) =
+                (self.process.0.clone(), pending.clone(), self.panels.clone());
             move || {
                 // Not the end of its stdout, which a process another thread forks can hold open:
                 // macOS can't make a pipe close-on-exec as it opens it.
                 wait_for_exit(group).log_err("wait for a persistent plugin");
-                let status = {
+                let (status, ended) = {
                     let mut slot = lock(&slot);
                     if slot.as_ref().is_some_and(|running| running.group == group) {
                         *slot = None;
                     }
+                    // Taken under the slot's lock, before another request can start the plugin
+                    // again and open panels in the new process.
+                    let ended: Vec<ShowView> =
+                        lock(&panels.0).drain().map(|(_, show)| show).collect();
                     kill_group(group).log_err("end a persistent plugin's processes");
-                    child.wait()
+                    (child.wait(), ended)
                 };
                 let error = match (status, read_from_start(&mut stderr)) {
                     (Ok(status), Ok(stderr)) => no_answer(&name, &stderr, status),
@@ -179,6 +207,9 @@ impl Plugin {
                 };
                 for (_, caller) in lock(&pending).drain() {
                     caller.send(Some(Err(anyhow!("{error:#}")))).ok();
+                }
+                for show in ended {
+                    show(PanelEvent::Ended(format!("{error:#}")));
                 }
             }
         });
@@ -190,8 +221,9 @@ impl Plugin {
     }
 }
 
-/// Hands each answer the plugin prints to the caller waiting on its id.
-fn route_answers(stdout: ChildStdout, pending: &Pending, name: &str) {
+/// Hands each answer the plugin prints to the caller waiting on its id, and each view it pushes
+/// to its panel.
+fn route_answers(stdout: ChildStdout, pending: &Pending, panels: &Panels, name: &str) {
     let mut stdout = BufReader::new(stdout);
     let mut line = Vec::new();
     loop {
@@ -204,7 +236,14 @@ fn route_answers(stdout: ChildStdout, pending: &Pending, name: &str) {
                 return;
             }
         }
-        let Some((id, answer)) = response_line(name, &String::from_utf8_lossy(&line)) else {
+        let line = String::from_utf8_lossy(&line);
+        if let Some(update) = push_line(name, &line) {
+            if let Some(show) = lock(&panels.0).get(&update.panel) {
+                show(PanelEvent::View(update.view));
+            }
+            continue;
+        }
+        let Some((id, answer)) = response_line(name, &line) else {
             continue;
         };
         if let Some(caller) = lock(pending).remove(&id) {
@@ -234,6 +273,7 @@ impl Plugin {
             dir: dir.to_owned(),
             args,
             process: Persistent::default(),
+            panels: Panels::default(),
         }))
     }
 
@@ -245,6 +285,43 @@ impl Plugin {
     /// request starts it again.
     pub fn shutdown(&self) {
         self.process.shutdown();
+    }
+
+    /// Opens a panel with `request`, an `open`, handing `show` each view the plugin pushes for it
+    /// until `close_panel` or the plugin's process ends, and returns the plugin's answer to the
+    /// `open`.
+    pub fn open_panel(
+        &self,
+        shell: &Path,
+        request: &Request,
+        timeout: Duration,
+        show: impl Fn(PanelEvent) + Send + 'static,
+    ) -> Result<Response> {
+        ensure!(
+            self.manifest.mode == Mode::Persistent,
+            "{} isn't persistent, so it can't keep a panel",
+            self.name()
+        );
+        lock(&self.panels.0).insert(request.id, Box::new(show));
+        let answer = self.call_persistent(shell, request, timeout, &Cancel::default());
+        if answer.is_err() {
+            lock(&self.panels.0).remove(&request.id);
+        }
+        answer
+    }
+
+    /// Stops showing the views of the panel `open_panel` opened with request `panel`, and tells
+    /// the plugin, without waiting for its answer.
+    pub fn close_panel(&self, panel: u64, close: &Request) {
+        if lock(&self.panels.0).remove(&panel).is_none() {
+            return;
+        }
+        debug_assert_eq!(close.method, Method::Close);
+        let mut slot = lock(&self.process.0);
+        let Some(running) = &mut *slot else { return };
+        if let Some(line) = request_line(close).log_err("encode a close") {
+            (running.stdin.write_all(&line)).log_err("close a persistent plugin's panel");
+        }
     }
 
     /// The prefix contributions `query` starts with whose rest matches `arg`, each with that rest
@@ -301,11 +378,13 @@ fn check(manifest: &Manifest) -> Result<Vec<Regex>> {
     let prefixes = manifest.prefixes.iter().map(|prefix| &prefix.id);
     let row_actions = manifest.row_actions.iter().map(|action| &action.id);
     let providers = manifest.providers.iter().map(|provider| &provider.id);
+    let panels = manifest.panels.iter().map(|panel| &panel.id);
     for (kind, ids) in [
         ("command", commands.collect::<Vec<_>>()),
         ("prefix", prefixes.collect()),
         ("row_action", row_actions.collect()),
         ("provider", providers.collect()),
+        ("panel", panels.collect()),
     ] {
         let mut seen = HashSet::new();
         if let Some(id) = ids.into_iter().find(|id| !seen.insert(*id)) {
@@ -319,8 +398,13 @@ fn check(manifest: &Manifest) -> Result<Vec<Regex>> {
             command.id
         );
     }
+    ensure!(
+        manifest.panels.is_empty() || manifest.mode == Mode::Persistent,
+        "only a persistent plugin can keep a panel up to date"
+    );
     let files = (manifest.commands.iter().map(|command| &command.files))
-        .chain(manifest.prefixes.iter().map(|prefix| &prefix.files));
+        .chain(manifest.prefixes.iter().map(|prefix| &prefix.files))
+        .chain(manifest.panels.iter().map(|panel| &panel.files));
     for file in files.flatten() {
         let mut components = Path::new(file).components();
         ensure!(
@@ -507,6 +591,19 @@ fn response_line(name: &str, line: &str) -> Option<(u64, Result<Response>)> {
     let response = serde_json::from_value::<Response>(value)
         .with_context(|| format!("{name} answered in a form Benches can't read"));
     Some((id, response))
+}
+
+/// The view a line of plugin `name`'s output pushes for a panel, unless it pushes none. A push
+/// carries no request `id`.
+fn push_line(name: &str, line: &str) -> Option<PanelUpdate> {
+    let line = strip_escapes(line);
+    let value = serde_json::from_str::<Value>(&line[line.find('{')?..]).ok()?;
+    if value.get("id").is_some() || value.get("panel").is_none() {
+        return None;
+    }
+    serde_json::from_value(value)
+        .with_context(|| format!("{name} pushed a view Benches can't read"))
+        .log_err("plugin panel")
 }
 
 /// Why the plugin ended without answering: its last line on stderr, else how it exited.
@@ -854,12 +951,17 @@ printf '{before}{{"id":%s,{answer}}}\n' "$id""#
 
     /// Answers each request until stdin closes: `fill` with its own pid, after a second for
     /// `slow`, never for `hang`, and exiting for `crash`. Keeps its pid in `pids` once per start
-    /// and the ids of cancelled requests in `cancels`.
+    /// and the ids of cancelled requests in `cancels`. An `open` pushes a view before answering,
+    /// and a `close` keeps its id in `closes`.
     const PERSISTENT: &str = r#"echo $$ >> pids
 while read -r line; do
     id=$(printf '%s' "$line" | sed 's/.*"id":\([0-9]*\).*/\1/')
     case "$line" in
     *'"method":"cancel"'*) echo "$id" >> cancels ;;
+    *'"method":"open"'*)
+        printf '{"panel":%s,"view":{"status":"main"}}\n' "$id"
+        printf '{"id":%s,"effects":[]}\n' "$id" ;;
+    *'"method":"close"'*) echo "$id" >> closes ;;
     *'"contribution":"slow"'*) (sleep 1; printf '{"id":%s,"effects":["close"]}\n' "$id") & ;;
     *'"contribution":"hang"'*) ;;
     *'"contribution":"crash"'*) echo '✗ crashed' >&2; exit 3 ;;
@@ -974,6 +1076,78 @@ done"#;
         plugin.shutdown();
         wait_for_pid_exit(pid, Duration::from_secs(15), "the plugin");
         assert_ne!(answering_pid(&plugin), pid.to_string());
+    }
+
+    #[test]
+    fn a_panel_shows_the_views_its_plugin_pushes_until_it_closes() {
+        let (dir, plugin) = persistent();
+        let (sender, views) = mpsc::channel();
+        let open = Request {
+            method: Method::Open,
+            ..request("changes")
+        };
+        let answer = plugin
+            .open_panel(
+                Path::new(SHELL),
+                &open,
+                Duration::from_secs(15),
+                move |view| {
+                    sender.send(view).ok();
+                },
+            )
+            .unwrap();
+        assert_eq!(answer.answer, Answer::Effects(Vec::new()));
+        let Ok(PanelEvent::View(view)) = views.recv_timeout(Duration::from_secs(15)) else {
+            panic!("no view");
+        };
+        assert_eq!(view.status.as_deref(), Some("main"));
+        let close = Request {
+            method: Method::Close,
+            panel: Some(open.id),
+            ..request("changes")
+        };
+        plugin.close_panel(open.id, &close);
+        let closes = dir.path().join("stub/closes");
+        assert_eq!(wait_for_lines(&closes, 1), [close.id.to_string()]);
+    }
+
+    #[test]
+    fn a_panel_hears_when_its_plugin_ends() {
+        let (_dir, plugin) = persistent();
+        let (sender, events) = mpsc::channel();
+        let open = Request {
+            method: Method::Open,
+            ..request("changes")
+        };
+        (plugin.open_panel(
+            Path::new(SHELL),
+            &open,
+            Duration::from_secs(15),
+            move |event| {
+                sender.send(event).ok();
+            },
+        ))
+        .unwrap();
+        call(&plugin, &request("crash")).unwrap_err();
+        let ended = std::iter::from_fn(|| events.recv_timeout(Duration::from_secs(15)).ok())
+            .find(|event| matches!(event, PanelEvent::Ended(_)));
+        assert_eq!(ended, Some(PanelEvent::Ended("stub: ✗ crashed".to_owned())));
+    }
+
+    #[test]
+    fn only_a_persistent_plugin_may_have_a_panel() {
+        let panel = "[[panel]]\nid = \"changes\"\ntitle = \"Changes\"";
+        let dir = plugins_dir(&[
+            ("oneshot", &manifest("oneshot", panel)),
+            (
+                "persistent",
+                &manifest("persistent", &format!("mode = \"persistent\"\n{panel}")),
+            ),
+        ]);
+        let (plugins, errors) = discover(&[dir.path().to_owned()], &[]);
+        assert_eq!(names(&plugins), ["persistent"]);
+        let error = format!("{:#}", errors[0]);
+        assert!(error.contains("only a persistent plugin"), "{error}");
     }
 
     #[test]
