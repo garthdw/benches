@@ -848,6 +848,8 @@ pub(crate) fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
         tx.close_window();
     }
     launch_active(state);
+    // The terminal shows as unfocused while a field or panel has the keys.
+    state.workspace.set_keys_elsewhere(tx.focused().is_some());
     let active = state.session().map(Session::id);
     changed |= poll_selection(state);
     changed |= poll_folders(state, now, tx);

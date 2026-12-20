@@ -597,6 +597,18 @@ done"#;
     }
 
     #[test]
+    fn the_terminal_shows_unfocused_while_the_panel_has_the_keys() {
+        let (_dir, mut runtime) = open_runtime(SCRIPT);
+        runtime.state.workspace.set_window_focused(true);
+        settle(&mut runtime);
+        let focused = |runtime: &Runtime<State>| runtime.state.session().unwrap().focused();
+        assert!(!focused(&runtime));
+        press(&mut runtime, Key::Escape, Mods::default());
+        settle(&mut runtime);
+        assert!(focused(&runtime));
+    }
+
+    #[test]
     fn enter_presses_the_focused_panels_row_though_the_tab_exited() {
         let (dir, mut runtime) = open_runtime(SCRIPT);
         let project = &mut runtime.state.workspace.projects[0];
