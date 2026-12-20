@@ -107,8 +107,9 @@ pub(crate) struct State {
     pub(crate) palette: Palette,
     pub(crate) find: Find,
     pub(crate) sidebar_hidden: bool,
-    /// The widths the sidebar and plugin panels were dragged to.
+    /// How wide the sidebar was dragged to.
     pub(crate) sidebar_width: f32,
+    /// How wide the plugin panels were dragged to.
     pub(crate) panel_width: f32,
     pub(crate) config: config::Config,
     /// Whether the window shows the dark theme of `config`.

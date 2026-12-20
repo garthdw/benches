@@ -110,9 +110,18 @@ impl Persistent {
         let mut slot = lock(&self.0);
         let Some(running) = &mut *slot else { return };
         lock(&running.pending).remove(&id);
-        let line = request_line(&CancelRequest::new(id));
-        if let Some(line) = line.log_err("encode a cancel") {
-            (running.stdin.write_all(&line)).log_err("cancel a persistent plugin's request");
+        running.send(
+            &CancelRequest::new(id),
+            "cancel a persistent plugin's request",
+        );
+    }
+}
+
+impl Running {
+    /// Writes `message` to the plugin without waiting for an answer, logging a failure to `what`.
+    fn send(&mut self, message: &impl serde::Serialize, what: &str) {
+        if let Some(line) = request_line(message).log_err(what) {
+            self.stdin.write_all(&line).log_err(what);
         }
     }
 }
@@ -236,18 +245,18 @@ fn route_answers(stdout: ChildStdout, pending: &Pending, panels: &Panels, name: 
                 return;
             }
         }
-        let line = String::from_utf8_lossy(&line);
-        if let Some(update) = push_line(name, &line) {
-            if let Some(show) = lock(&panels.0).get(&update.panel) {
-                show(PanelEvent::View(update.view));
+        match output_line(name, &String::from_utf8_lossy(&line)) {
+            Some(Output::Answer(id, answer)) => {
+                if let Some(caller) = lock(pending).remove(&id) {
+                    caller.send(Some(answer)).ok();
+                }
             }
-            continue;
-        }
-        let Some((id, answer)) = response_line(name, &line) else {
-            continue;
-        };
-        if let Some(caller) = lock(pending).remove(&id) {
-            caller.send(Some(answer)).ok();
+            Some(Output::Push(update)) => {
+                if let Some(show) = lock(&panels.0).get(&update.panel) {
+                    show(PanelEvent::View(update.view));
+                }
+            }
+            None => {}
         }
     }
 }
@@ -310,17 +319,20 @@ impl Plugin {
         answer
     }
 
-    /// Stops showing the views of the panel `open_panel` opened with request `panel`, and tells
-    /// the plugin, without waiting for its answer.
-    pub fn close_panel(&self, panel: u64, close: &Request) {
+    /// Stops showing the views of the panel `open_panel` opened with request `panel` for
+    /// `contribution`, and tells the plugin, without waiting for its answer.
+    pub fn close_panel(&self, panel: u64, contribution: &str) {
         if lock(&self.panels.0).remove(&panel).is_none() {
             return;
         }
-        debug_assert_eq!(close.method, Method::Close);
+        let close = Request {
+            method: Method::Close,
+            panel: Some(panel),
+            ..Request::new(next_request_id(), contribution.to_owned())
+        };
         let mut slot = lock(&self.process.0);
-        let Some(running) = &mut *slot else { return };
-        if let Some(line) = request_line(close).log_err("encode a close") {
-            (running.stdin.write_all(&line)).log_err("close a persistent plugin's panel");
+        if let Some(running) = &mut *slot {
+            running.send(&close, "close a persistent plugin's panel");
         }
     }
 
@@ -559,7 +571,10 @@ fn invoke_once(
     let stdout = String::from_utf8_lossy(&output.stdout);
     let answers: Vec<_> = stdout
         .lines()
-        .filter_map(|line| response_line(plugin.name(), line))
+        .filter_map(|line| match output_line(plugin.name(), line)? {
+            Output::Answer(id, answer) => Some((id, answer)),
+            Output::Push(_) => None,
+        })
         .collect();
     let other = answers.first().map(|(id, _)| *id);
     if let Some((_, answer)) = answers.into_iter().find(|(id, _)| *id == request.id) {
@@ -581,29 +596,30 @@ fn request_line(request: &impl serde::Serialize) -> Result<Vec<u8>> {
     Ok(line)
 }
 
-/// The id a line of plugin `name`'s output answers and its answer, unless the line answers
-/// nothing. A login shell's rc may print escapes or a greeting ahead of the answer, even on its
-/// line.
-fn response_line(name: &str, line: &str) -> Option<(u64, Result<Response>)> {
-    let line = strip_escapes(line);
-    let value = serde_json::from_str::<Value>(&line[line.find('{')?..]).ok()?;
-    let id = value.get("id").and_then(Value::as_u64)?;
-    let response = serde_json::from_value::<Response>(value)
-        .with_context(|| format!("{name} answered in a form Benches can't read"));
-    Some((id, response))
+/// What a line of a plugin's output says.
+enum Output {
+    /// The answer to the request with this id.
+    Answer(u64, Result<Response>),
+    /// A view pushed for a panel, which carries no request `id`.
+    Push(PanelUpdate),
 }
 
-/// The view a line of plugin `name`'s output pushes for a panel, unless it pushes none. A push
-/// carries no request `id`.
-fn push_line(name: &str, line: &str) -> Option<PanelUpdate> {
+/// What a line of plugin `name`'s output says, unless it says nothing. A login shell's rc may
+/// print escapes or a greeting ahead of it, even on its line.
+fn output_line(name: &str, line: &str) -> Option<Output> {
     let line = strip_escapes(line);
     let value = serde_json::from_str::<Value>(&line[line.find('{')?..]).ok()?;
-    if value.get("id").is_some() || value.get("panel").is_none() {
-        return None;
+    if let Some(id) = value.get("id") {
+        let id = id.as_u64()?;
+        let response = serde_json::from_value::<Response>(value)
+            .with_context(|| format!("{name} answered in a form Benches can't read"));
+        return Some(Output::Answer(id, response));
     }
+    value.get("panel")?;
     serde_json::from_value(value)
         .with_context(|| format!("{name} pushed a view Benches can't read"))
         .log_err("plugin panel")
+        .map(Output::Push)
 }
 
 /// Why the plugin ended without answering: its last line on stderr, else how it exited.
@@ -952,7 +968,7 @@ printf '{before}{{"id":%s,{answer}}}\n' "$id""#
     /// Answers each request until stdin closes: `fill` with its own pid, after a second for
     /// `slow`, never for `hang`, and exiting for `crash`. Keeps its pid in `pids` once per start
     /// and the ids of cancelled requests in `cancels`. An `open` pushes a view before answering,
-    /// and a `close` keeps its id in `closes`.
+    /// and a `close` keeps the panel it closes in `closes`.
     const PERSISTENT: &str = r#"echo $$ >> pids
 while read -r line; do
     id=$(printf '%s' "$line" | sed 's/.*"id":\([0-9]*\).*/\1/')
@@ -961,7 +977,7 @@ while read -r line; do
     *'"method":"open"'*)
         printf '{"panel":%s,"view":{"status":"main"}}\n' "$id"
         printf '{"id":%s,"effects":[]}\n' "$id" ;;
-    *'"method":"close"'*) echo "$id" >> closes ;;
+    *'"method":"close"'*) printf '%s\n' "$line" | sed 's/.*"panel":\([0-9]*\).*/\1/' >> closes ;;
     *'"contribution":"slow"'*) (sleep 1; printf '{"id":%s,"effects":["close"]}\n' "$id") & ;;
     *'"contribution":"hang"'*) ;;
     *'"contribution":"crash"'*) echo '✗ crashed' >&2; exit 3 ;;
@@ -1101,14 +1117,9 @@ done"#;
             panic!("no view");
         };
         assert_eq!(view.status.as_deref(), Some("main"));
-        let close = Request {
-            method: Method::Close,
-            panel: Some(open.id),
-            ..request("changes")
-        };
-        plugin.close_panel(open.id, &close);
+        plugin.close_panel(open.id, "changes");
         let closes = dir.path().join("stub/closes");
-        assert_eq!(wait_for_lines(&closes, 1), [close.id.to_string()]);
+        assert_eq!(wait_for_lines(&closes, 1), [open.id.to_string()]);
     }
 
     #[test]

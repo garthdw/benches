@@ -19,7 +19,8 @@ use serde_json::Value;
 
 use crate::app::State;
 use crate::palette::{Action, show_error, spawn_waking};
-use crate::plugins::{Here, context, run_effects};
+use crate::plugins::{Here, context, run_effects, spawn_request};
+use crate::view::detail_columns;
 
 /// A panel contribution, which its command toggles.
 #[derive(Clone, Debug, PartialEq)]
@@ -31,18 +32,18 @@ pub(crate) struct PanelToggle {
 
 /// The commands toggling the plugin panels offered here.
 pub(crate) fn panel_actions(plugins: &[Plugin], here: Here) -> Vec<Action> {
-    let panels = plugins.iter().flat_map(|plugin| {
-        let panels = plugin.manifest.panels.iter();
-        panels.map(move |panel| (plugin, panel))
-    });
-    panels
-        .filter(|(_, panel)| here.holds(panel.when, &panel.files))
-        .map(|(plugin, panel)| {
-            Action::Panel(PanelToggle {
-                plugin: plugin.name().to_owned(),
-                contribution: panel.id.clone(),
-                title: panel.title.clone(),
-            })
+    plugins
+        .iter()
+        .flat_map(|plugin| {
+            (plugin.manifest.panels.iter())
+                .filter(|panel| here.holds(panel.when, &panel.files))
+                .map(|panel| {
+                    Action::Panel(PanelToggle {
+                        plugin: plugin.name().to_owned(),
+                        contribution: panel.id.clone(),
+                        title: panel.title.clone(),
+                    })
+                })
         })
         .collect()
 }
@@ -59,9 +60,13 @@ pub(crate) struct Panels {
 
 impl Panels {
     /// The active project's panel.
-    pub(crate) fn active(&self, state: &State) -> Option<&OpenPanel> {
+    pub(crate) fn active(state: &State) -> Option<&OpenPanel> {
+        Self::active_index(state).map(|index| &state.panels.open[index])
+    }
+
+    fn active_index(state: &State) -> Option<usize> {
         let root = &state.workspace.project()?.root;
-        self.open.iter().find(|panel| panel.root == *root)
+        (state.panels.open.iter()).position(|panel| panel.root == *root)
     }
 
     /// The colour of `color` in the terminal theme.
@@ -74,15 +79,6 @@ impl Panels {
             }
         }
     }
-
-    fn active_index(state: &State) -> Option<usize> {
-        let root = &state.workspace.project()?.root;
-        state
-            .panels
-            .open
-            .iter()
-            .position(|panel| panel.root == *root)
-    }
 }
 
 /// A plugin panel open for a project.
@@ -93,6 +89,8 @@ pub(crate) struct OpenPanel {
     id: u64,
     /// The plugins as loaded when the panel opened, which it is closed through.
     plugins: Arc<Vec<Plugin>>,
+    /// The panel's plugin, by its index in `plugins`.
+    plugin: usize,
     /// What the plugin last told the panel, until `poll_panels` takes it.
     heard: Arc<Mutex<Heard>>,
     pub(crate) view: Option<PanelView>,
@@ -136,6 +134,22 @@ impl OpenPanel {
         let rows = &self.view.as_ref()?.sections.get(*section)?.rows;
         rows.iter().find(|row| row.key == *key)
     }
+
+    /// The selectable rows, in order, by their section and key.
+    fn row_keys(&self) -> Vec<(usize, &str)> {
+        let Some(view) = &self.view else {
+            return Vec::new();
+        };
+        (self.lines.iter())
+            .filter_map(|(line, _)| match *line {
+                Line::Row(section, at) => {
+                    let row = view.sections.get(section)?.rows.get(at)?;
+                    Some((section, row.key.as_str()))
+                }
+                Line::Title(_) => None,
+            })
+            .collect()
+    }
 }
 
 #[derive(Default)]
@@ -146,18 +160,10 @@ struct Heard {
 
 impl Drop for OpenPanel {
     fn drop(&mut self) {
-        let close = Request {
-            method: Method::Close,
-            panel: Some(self.id),
-            ..Request::new(plugins::next_request_id(), self.toggle.contribution.clone())
-        };
-        let (plugins, name, id) = (self.plugins.clone(), self.toggle.plugin.clone(), self.id);
+        let (plugins, plugin, id) = (self.plugins.clone(), self.plugin, self.id);
+        let contribution = std::mem::take(&mut self.toggle.contribution);
         // Off the UI thread, as a plugin that reads slowly can hold up the write.
-        std::thread::spawn(move || {
-            if let Some(plugin) = plugins.iter().find(|plugin| plugin.name() == name) {
-                plugin.close_panel(id, &close);
-            }
-        });
+        std::thread::spawn(move || plugins[plugin].close_panel(id, &contribution));
     }
 }
 
@@ -218,7 +224,7 @@ fn open_panel(state: &State, toggle: PanelToggle, root: &Path) -> Result<OpenPan
         ..context(state)
     };
     let plugins = state.fleet.plugins();
-    let Some(index) = plugins
+    let Some(plugin) = plugins
         .iter()
         .position(|plugin| plugin.name() == toggle.plugin)
     else {
@@ -227,7 +233,7 @@ fn open_panel(state: &State, toggle: PanelToggle, root: &Path) -> Result<OpenPan
     let id = plugins::next_request_id();
     let request = Request {
         method: Method::Open,
-        columns: Some(detail_columns(state)),
+        columns: Some(detail_columns(state.panel_width)),
         context,
         ..Request::new(id, toggle.contribution.clone())
     };
@@ -244,16 +250,17 @@ fn open_panel(state: &State, toggle: PanelToggle, root: &Path) -> Result<OpenPan
             }
         }
     };
-    let (shell, timeout) = (state.config.shell.clone(), plugins[index].timeout(None));
+    let (shell, timeout) = (state.config.shell.clone(), plugins[plugin].timeout(None));
     let opening = spawn_waking(state.waker.clone(), {
         let plugins = plugins.clone();
-        move || panel_effects(plugins[index].open_panel(&shell, &request, timeout, show))
+        move || panel_effects(plugins[plugin].open_panel(&shell, &request, timeout, show))
     });
     Ok(OpenPanel {
         toggle,
         root: root.to_owned(),
         id,
         plugins,
+        plugin,
         heard,
         view: None,
         lines: Vec::new(),
@@ -272,25 +279,16 @@ fn panel_effects(response: Result<Response>) -> Result<Vec<Effect>> {
     }
 }
 
-/// Closes the panels of projects the window no longer has, opens again those whose plugins were
-/// reloaded, takes what the plugins told them, and runs the effects their calls answered with.
+/// Closes the panels of projects the window no longer has, takes what the plugins told them,
+/// and runs the effects their calls answered with.
 pub(crate) fn poll_panels(state: &mut State, tx: &mut Tx) -> bool {
     let before = state.panels.open.len();
-    let roots: Vec<PathBuf> = (state.workspace.projects.iter())
-        .map(|project| project.root.clone())
-        .collect();
-    state
-        .panels
-        .open
-        .retain(|panel| roots.contains(&panel.root));
+    let projects = &state.workspace.projects;
+    (state.panels.open).retain(|panel| projects.iter().any(|project| project.root == panel.root));
     let mut changed = state.panels.open.len() != before;
-    changed |= reopen_reloaded(state);
     let theme = state.theme();
-    if state
-        .panels
-        .palette
-        .as_ref()
-        .is_none_or(|(of, _)| of != theme)
+    if !state.panels.open.is_empty()
+        && (state.panels.palette.as_ref()).is_none_or(|(of, _)| of != theme)
         && let Some(palette) = theme_palette(theme).log_err("resolve the panel palette")
     {
         state.panels.palette = Some((theme.clone(), palette));
@@ -331,7 +329,7 @@ pub(crate) fn poll_panels(state: &mut State, tx: &mut Tx) -> bool {
             panel.error = error;
         }
     }
-    if state.panels.focused && state.panels.active(state).is_none() {
+    if state.panels.focused && Panels::active(state).is_none() {
         state.panels.focused = false;
         changed = true;
     }
@@ -340,16 +338,12 @@ pub(crate) fn poll_panels(state: &mut State, tx: &mut Tx) -> bool {
 
 /// Opens again, through the reloaded plugins, the panels that the old ones kept, which ended
 /// with them; and closes those whose plugin or panel is gone.
-fn reopen_reloaded(state: &mut State) -> bool {
+pub(crate) fn reopen_reloaded(state: &mut State) {
     let plugins = state.fleet.plugins();
-    let stale: Vec<OpenPanel> = {
-        let (stale, current) = std::mem::take(&mut state.panels.open)
-            .into_iter()
-            .partition(|panel| !Arc::ptr_eq(&panel.plugins, &plugins));
-        state.panels.open = current;
-        stale
-    };
-    let changed = !stale.is_empty();
+    let (stale, current): (Vec<OpenPanel>, _) = std::mem::take(&mut state.panels.open)
+        .into_iter()
+        .partition(|panel| !Arc::ptr_eq(&panel.plugins, &plugins));
+    state.panels.open = current;
     for old in stale {
         let offered = plugins.iter().any(|plugin| {
             plugin.name() == old.toggle.plugin
@@ -366,7 +360,6 @@ fn reopen_reloaded(state: &mut State) -> bool {
             Err(error) => eprintln!("benches: reopen a plugin panel: {error:#}"),
         }
     }
-    changed
 }
 
 /// What clicking a panel's row or button does: its effects, or an invoke of its plugin with
@@ -380,33 +373,22 @@ pub(crate) fn activate(state: &mut State, enter: &Enter, data: Option<Value>, tx
         return;
     };
     let panel = &state.panels.open[index];
-    let Some(plugin_index) =
-        (panel.plugins.iter()).position(|plugin| plugin.name() == panel.toggle.plugin)
-    else {
-        return;
-    };
-    let plugins = panel.plugins.clone();
     let request = Request {
         data,
         panel: Some(panel.id),
-        columns: Some(detail_columns(state)),
+        columns: Some(detail_columns(state.panel_width)),
         context: context(state),
         ..Request::new(plugins::next_request_id(), invoke)
     };
-    let (shell, timeout) = (
-        state.config.shell.clone(),
-        plugins[plugin_index].timeout(None),
+    let call = spawn_request(
+        state,
+        panel.plugins.clone(),
+        panel.plugin,
+        request,
+        panel.plugins[panel.plugin].timeout(None),
+        Cancel::default(),
+        panel_effects,
     );
-    let call = spawn_waking(state.waker.clone(), move || {
-        let plugin = &plugins[plugin_index];
-        panel_effects(plugins::invoke(
-            &shell,
-            plugin,
-            &request,
-            timeout,
-            &Cancel::default(),
-        ))
-    });
     state.panels.open[index].calls.push(call);
 }
 
@@ -415,32 +397,27 @@ pub(crate) fn row_key(section: usize, key: &str) -> String {
     format!("panel-{section}-row-{key}")
 }
 
-/// How many monospace cells wide the active panel's detail is.
-fn detail_columns(state: &State) -> u16 {
-    crate::view::detail_columns(state.panel_width)
-}
-
-/// Selects a row of the active panel, and does what selecting it does.
-pub(crate) fn select(state: &mut State, section: usize, key: &str, tx: &mut Tx) {
+/// Selects a row of the active panel, and does what selecting it does. Whether selecting it
+/// does anything.
+pub(crate) fn select(state: &mut State, section: usize, key: &str, tx: &mut Tx) -> bool {
     let Some(index) = Panels::active_index(state) else {
-        return;
+        return false;
     };
     let panel = &mut state.panels.open[index];
     let selected = (section, key.to_owned());
     let select =
         (panel.row(&selected)).and_then(|row| Some((row.select.clone()?, row.data.clone())));
     panel.selected = Some(selected);
-    if let Some((select, data)) = select {
-        activate(state, &select, data, tx);
-    }
+    let Some((select, data)) = select else {
+        return false;
+    };
+    activate(state, &select, data, tx);
+    true
 }
 
 /// Does what ↵ on the active panel's selected row does.
 fn enter(state: &mut State, tx: &mut Tx) {
-    let row = Panels::active_index(state).and_then(|index| {
-        let panel = &state.panels.open[index];
-        panel.row(panel.selected.as_ref()?)
-    });
+    let row = Panels::active(state).and_then(|panel| panel.row(panel.selected.as_ref()?));
     if let Some((enter, data)) = row.and_then(|row| Some((row.enter.clone()?, row.data.clone()))) {
         activate(state, &enter, data, tx);
     }
@@ -450,12 +427,7 @@ fn enter(state: &mut State, tx: &mut Tx) {
 /// has nothing to show on selection.
 pub(crate) fn click_row(state: &mut State, section: usize, key: &str, tx: &mut Tx) {
     state.panels.focused = true;
-    select(state, section, key, tx);
-    let shows = state
-        .panels
-        .active(state)
-        .and_then(|panel| panel.row(&(section, key.to_owned())));
-    if shows.is_some_and(|row| row.select.is_none()) {
+    if !select(state, section, key, tx) {
         enter(state, tx);
     }
 }
@@ -466,22 +438,19 @@ pub(crate) fn on_key(state: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     if !state.panels.focused {
         return false;
     }
-    let Some(index) = Panels::active_index(state) else {
+    let Some(panel) = Panels::active(state) else {
         return false;
     };
-    let panel = &mut state.panels.open[index];
-    let rows: Vec<(usize, &str)> = (panel.view.iter())
-        .flat_map(|view| view.sections.iter().enumerate())
-        .flat_map(|(section, rows)| rows.rows.iter().map(move |row| (section, row.key.as_str())))
-        .collect();
-    let at = (panel.selected.as_ref())
-        .and_then(|(section, key)| rows.iter().position(|row| *row == (*section, key.as_str())));
     match event.key {
         Key::Escape => state.panels.focused = false,
-        Key::Up | Key::Down if !rows.is_empty() => {
-            let last = rows.len() - 1;
-            let up = event.key == Key::Up;
-            let next = match (up, at) {
+        Key::Up | Key::Down => {
+            let rows = panel.row_keys();
+            let Some(last) = rows.len().checked_sub(1) else {
+                return true;
+            };
+            let at = (panel.selected.as_ref())
+                .and_then(|(section, key)| rows.iter().position(|row| *row == (*section, key)));
+            let next = match (event.key == Key::Up, at) {
                 (true, Some(at)) => at.saturating_sub(1),
                 (true, None) => last,
                 (false, Some(at)) => (at + 1).min(last),
@@ -572,6 +541,15 @@ done"#;
             .collect()
     }
 
+    /// The requests in `file`, once there are at least `count`.
+    fn wait_for_requests(dir: &tempfile::TempDir, file: &str, count: usize) -> Vec<Request> {
+        wait_until(
+            Duration::from_secs(15),
+            || format!("{count} requests in {file}"),
+            || Some(requests(dir, file)).filter(|requests| requests.len() >= count),
+        )
+    }
+
     fn toggle() -> PanelToggle {
         PanelToggle {
             plugin: "stub".to_owned(),
@@ -580,12 +558,9 @@ done"#;
         }
     }
 
-    /// The window with the stub plugin's panel open for the first project, showing its rows.
-    fn open_runtime() -> (tempfile::TempDir, Runtime<State>) {
-        open_runtime_running(SCRIPT)
-    }
-
-    fn open_runtime_running(script: &str) -> (tempfile::TempDir, Runtime<State>) {
+    /// The window with the stub plugin running `script` and its panel open for the first
+    /// project, showing its rows.
+    fn open_runtime(script: &str) -> (tempfile::TempDir, Runtime<State>) {
         let (dir, plugins) = stub(script);
         let mut runtime = workspace_runtime();
         runtime.state.fleet.set_plugins(plugins);
@@ -598,16 +573,12 @@ done"#;
 
     #[test]
     fn a_panel_takes_the_keys_until_esc() {
-        let (dir, mut runtime) = open_runtime();
+        let (dir, mut runtime) = open_runtime(SCRIPT);
         assert!(runtime.state.panels.focused);
         press(&mut runtime, Key::Down, Mods::default());
         press(&mut runtime, Key::Down, Mods::default());
         press(&mut runtime, Key::Enter, Mods::default());
-        let invokes = wait_until(
-            Duration::from_secs(15),
-            || "the row's invoke".to_owned(),
-            || Some(requests(&dir, "invokes")).filter(|invokes| !invokes.is_empty()),
-        );
+        let invokes = wait_for_requests(&dir, "invokes", 1);
         let opened = requests(&dir, "opens")[0].id;
         assert_eq!(invokes[0].contribution, "pick");
         assert_eq!(invokes[0].data, Some(Value::from("b")));
@@ -618,7 +589,7 @@ done"#;
 
     #[test]
     fn clicking_the_terminal_takes_the_keys_from_the_panel() {
-        let (_dir, mut runtime) = open_runtime();
+        let (_dir, mut runtime) = open_runtime(SCRIPT);
         // Rune checks a live-only handler once the view has been still for a while.
         runtime.frame(1.0);
         click(&mut runtime, "terminal");
@@ -629,31 +600,23 @@ done"#;
 
     #[test]
     fn clicking_a_row_gives_the_panel_the_keys() {
-        let (_dir, mut runtime) = open_runtime();
+        let (_dir, mut runtime) = open_runtime(SCRIPT);
         press(&mut runtime, Key::Escape, Mods::default());
         assert!(!runtime.state.panels.focused);
         click(&mut runtime, &row_key(0, "b"));
         assert!(runtime.state.panels.focused);
-        let panel = runtime.state.panels.active(&runtime.state).unwrap();
+        let panel = Panels::active(&runtime.state).unwrap();
         assert_eq!(panel.selected, Some((0, "b".to_owned())));
-    }
-
-    fn invokes_of(dir: &tempfile::TempDir, count: usize) -> Vec<Request> {
-        wait_until(
-            Duration::from_secs(15),
-            || format!("{count} invokes"),
-            || Some(requests(dir, "invokes")).filter(|invokes| invokes.len() >= count),
-        )
     }
 
     #[test]
     fn selecting_a_row_shows_its_detail_and_enter_presses_it() {
-        let (dir, mut runtime) = open_runtime_running(DETAIL_SCRIPT);
+        let (dir, mut runtime) = open_runtime(DETAIL_SCRIPT);
         click(&mut runtime, &row_key(0, "a"));
-        let invokes = invokes_of(&dir, 1);
+        let invokes = wait_for_requests(&dir, "invokes", 1);
         assert_eq!(invokes[0].contribution, "show", "a click only selects");
         assert_eq!(invokes[0].data, Some(Value::from("a")));
-        let columns = crate::view::detail_columns(runtime.state.panel_width);
+        let columns = detail_columns(runtime.state.panel_width);
         assert_eq!(invokes[0].columns, Some(columns));
         frame_until(&mut runtime, "the detail", |runtime| {
             runtime.find("panel-detail-1").is_some()
@@ -662,12 +625,12 @@ done"#;
         assert!(panels.color(TextColor::Palette(2)).is_some());
 
         press(&mut runtime, Key::Down, Mods::default());
-        let invokes = invokes_of(&dir, 2);
+        let invokes = wait_for_requests(&dir, "invokes", 2);
         assert_eq!(invokes[1].contribution, "show");
         assert_eq!(invokes[1].data, Some(Value::from("b")));
         press(&mut runtime, Key::Down, Mods::default());
         press(&mut runtime, Key::Enter, Mods::default());
-        let invokes = invokes_of(&dir, 3);
+        let invokes = wait_for_requests(&dir, "invokes", 3);
         assert_eq!(invokes.len(), 3, "the last row stays selected");
         assert_eq!(invokes[2].contribution, "stage");
         assert_eq!(invokes[2].data, Some(Value::from("b")));
@@ -675,16 +638,16 @@ done"#;
 
     #[test]
     fn a_selecting_rows_badge_presses_it() {
-        let (dir, mut runtime) = open_runtime_running(DETAIL_SCRIPT);
+        let (dir, mut runtime) = open_runtime(DETAIL_SCRIPT);
         click(&mut runtime, &format!("{}-badge", row_key(0, "a")));
-        let invokes = invokes_of(&dir, 1);
+        let invokes = wait_for_requests(&dir, "invokes", 1);
         assert_eq!(invokes[0].contribution, "stage");
         assert_eq!(invokes[0].data, Some(Value::from("a")));
     }
 
     #[test]
     fn dragging_the_panel_edge_resizes_it() {
-        let (_dir, mut runtime) = open_runtime();
+        let (_dir, mut runtime) = open_runtime(SCRIPT);
         let before = runtime.state.panel_width;
         let (x, y) = runtime.find("panel-resize").unwrap();
         runtime.pointer_down(x, y);
@@ -700,7 +663,7 @@ done"#;
 
     #[test]
     fn each_project_keeps_its_own_panel() {
-        let (dir, mut runtime) = open_runtime();
+        let (dir, mut runtime) = open_runtime(SCRIPT);
         runtime.state.workspace.select_project(1);
         settle(&mut runtime);
         assert!(runtime.find(&row_key(0, "a")).is_none());
@@ -716,21 +679,17 @@ done"#;
 
     #[test]
     fn closing_a_panel_tells_its_plugin() {
-        let (dir, mut runtime) = open_runtime();
+        let (dir, mut runtime) = open_runtime(SCRIPT);
         click(&mut runtime, "panel-close");
         settle(&mut runtime);
         assert!(runtime.find("plugin-panel").is_none());
-        let closes = wait_until(
-            Duration::from_secs(15),
-            || "the close".to_owned(),
-            || Some(requests(&dir, "closes")).filter(|closes| !closes.is_empty()),
-        );
+        let closes = wait_for_requests(&dir, "closes", 1);
         assert_eq!(closes[0].panel, Some(requests(&dir, "opens")[0].id));
     }
 
     #[test]
     fn a_panel_says_its_plugin_stopped_and_reopens() {
-        let (dir, mut runtime) = open_runtime();
+        let (dir, mut runtime) = open_runtime(SCRIPT);
         runtime.state.fleet.plugins()[0].shutdown();
         frame_until(&mut runtime, "the stop notice", |runtime| {
             runtime.find("panel-reopen").is_some()
@@ -744,7 +703,7 @@ done"#;
 
     #[test]
     fn reloaded_plugins_open_their_panels_again() {
-        let (dir, mut runtime) = open_runtime();
+        let (dir, mut runtime) = open_runtime(SCRIPT);
         let (reloaded, _) = plugins::discover(&[dir.path().to_owned()], &[]);
         runtime.state.fleet.set_plugins(reloaded);
         frame_until(&mut runtime, "the panel to open again", |_| {

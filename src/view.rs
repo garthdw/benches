@@ -22,7 +22,7 @@ use crate::find;
 use crate::input::{self, focus_on_press, pointer_phase, send_pointer};
 use crate::keymap::{Command, chord_hint};
 use crate::palette::{self, open_palette};
-use crate::panel::{self, Line};
+use crate::panel::{self, Line, Panels};
 use crate::render;
 use crate::reorder::List;
 use crate::session::{Attention, Session};
@@ -114,6 +114,16 @@ fn chrome_theme(background: Rgb) -> tok::Theme {
 /// Marks failures, and controls that end a program.
 pub(crate) fn danger() -> Color {
     rune::color::oklch(0.66, 0.2, 25.0)
+}
+
+/// Marks what runs, and what was added.
+fn success() -> Color {
+    rune::color::oklch(0.74, 0.17, 150.0)
+}
+
+/// Marks what is paused, and what changed.
+fn warning() -> Color {
+    rune::color::oklch(0.8, 0.15, 85.0)
 }
 
 fn dot(color: Color) -> El {
@@ -393,10 +403,7 @@ fn progress_bar(theme: &tok::Theme, accent: Color, progress: Option<Progress>) -
     let (color, width) = match progress.kind {
         ProgressKind::Normal => (accent, f32::from(progress.percent)),
         ProgressKind::Error => (danger(), f32::from(progress.percent)),
-        ProgressKind::Paused => (
-            rune::color::oklch(0.8, 0.15, 85.0),
-            f32::from(progress.percent),
-        ),
+        ProgressKind::Paused => (warning(), f32::from(progress.percent)),
         ProgressKind::Indeterminate => (theme.text_secondary, 100.0),
     };
     Some(
@@ -413,7 +420,7 @@ fn progress_bar(theme: &tok::Theme, accent: Color, progress: Option<Progress>) -
 fn status_dot(theme: &tok::Theme, tab: &Tab) -> El {
     dot(match &tab.status {
         Status::Running if tab.command_failed => danger(),
-        Status::Running => rune::color::oklch(0.74, 0.17, 150.0),
+        Status::Running => success(),
         Status::Failed(_) => danger(),
         Status::Stopped | Status::Exited => theme.text_secondary,
     })
@@ -544,15 +551,13 @@ fn sidebar(
         .children(projects)
         .children(drag::drop_highlight(state, cx, Place::Sidebar))
         .children((!state.sidebar_hidden).then(|| {
-            resize_grip("sidebar-resize")
-                .pin(None, Some(0.0), Some(0.0), Some(0.0))
-                .on_drag(|state: &mut State, drag: &mut Drag, tx: &mut Tx| {
-                    if drag.phase == Phase::Down {
-                        drag.data = state.sidebar_width;
-                    }
-                    state.sidebar_width = clamp_sidebar(drag.data + drag.dx);
-                    tx.instant();
-                })
+            resize_grip(
+                "sidebar-resize",
+                |state| &mut state.sidebar_width,
+                clamp_sidebar,
+                1.0,
+            )
+            .pin(None, Some(0.0), Some(0.0), Some(0.0))
         }))
 }
 
@@ -564,11 +569,25 @@ pub(crate) fn clamp_panel(width: f32) -> f32 {
     width.clamp(PANEL_WIDTHS.0, PANEL_WIDTHS.1)
 }
 
-/// A strip along an edge that resizes what it borders when dragged.
-fn resize_grip(key: &str) -> El {
+/// A strip along an edge that resizes what it borders when dragged, by `width`, kept within
+/// `clamp`. `direction` is 1 when dragging right widens it, and -1 when dragging left does.
+fn resize_grip(
+    key: &str,
+    width: fn(&mut State) -> &mut f32,
+    clamp: fn(f32) -> f32,
+    direction: f32,
+) -> El {
     el().key(key.to_owned())
         .w(RESIZE_GRIP)
         .cursor(Cursor::ResizeColumn)
+        .on_drag(move |state: &mut State, drag: &mut Drag, tx: &mut Tx| {
+            let width = width(state);
+            if drag.phase == Phase::Down {
+                drag.data = *width;
+            }
+            *width = clamp(drag.data + direction * drag.dx);
+            tx.instant();
+        })
 }
 
 fn tab_menu(state: &State, index: usize) -> Option<PopupMenu> {
@@ -1416,7 +1435,7 @@ pub(crate) fn view(state: &State, cx: &mut Cx<State>) -> El {
 /// The active project's plugin panel, docked to the right of the terminals, drawn from the view
 /// its plugin pushed.
 fn plugin_panel(state: &State, theme: &tok::Theme) -> Option<El> {
-    let panel = state.panels.active(state)?;
+    let panel = Panels::active(state)?;
     let focused = state.panels.focused;
     let toggle = panel.toggle.clone();
     let close = small_button(theme, "panel-close", "×", "Close panel")
@@ -1443,22 +1462,12 @@ fn plugin_panel(state: &State, theme: &tok::Theme) -> Option<El> {
         .and_then(|view| view.status.clone())
         .or_else(|| (view.is_none() && panel.ended.is_none()).then(|| "Loading…".to_owned()));
     let status = status.map(|status| {
-        el().key("panel-status")
-            .px(12.0)
-            .pb(8.0)
-            .child(text(status).color(theme.text_secondary).truncate())
+        panel_note("panel-status").child(text(status).color(theme.text_secondary).truncate())
     });
-    let error = panel.error.clone().map(|error| {
-        el().key("panel-error")
-            .px(12.0)
-            .pb(8.0)
-            .child(text(error).color(danger()))
-    });
+    let error = (panel.error.clone())
+        .map(|error| panel_note("panel-error").child(text(error).color(danger())));
     let ended = panel.ended.clone().map(|why| {
-        col()
-            .key("panel-ended")
-            .px(12.0)
-            .pb(8.0)
+        panel_note("panel-ended")
             .gap(6.0)
             .child(text(format!("Stopped: {why}")).color(danger()))
             .child(
@@ -1468,7 +1477,7 @@ fn plugin_panel(state: &State, theme: &tok::Theme) -> Option<El> {
                 ),
             )
     });
-    let lines = panel.lines.len();
+    let row_theme = *theme;
     let detail = view.and_then(|view| view.detail.as_ref()).map(|detail| {
         col()
             .key("panel-detail")
@@ -1482,25 +1491,15 @@ fn plugin_panel(state: &State, theme: &tok::Theme) -> Option<El> {
                         .truncate(),
                 ),
             )
-            .child(
-                col()
-                    .key("panel-detail-body")
-                    .grow(1.0)
-                    .min_h(0.0)
-                    .scroll(ScrollSpec::default())
-                    .pb(12.0)
-                    .child(
-                        col()
-                            .key("panel-detail-lines")
-                            .growth(GrowthSpec::default())
-                            .virtual_rows(
-                                detail.lines.len(),
-                                DETAIL_LINE_HEIGHT,
-                                |_: &State, index| Cow::Owned(format!("panel-detail-{index}")),
-                                detail_line,
-                            ),
-                    ),
-            )
+            .child(scrolled_list(
+                "panel-detail-body",
+                col().key("panel-detail-lines").virtual_rows(
+                    detail.lines.len(),
+                    DETAIL_LINE_HEIGHT,
+                    |_: &State, index| Cow::Owned(format!("panel-detail-{index}")),
+                    move |state: &State, index| detail_line(state, &row_theme, index),
+                ),
+            ))
     });
     Some(
         col()
@@ -1512,45 +1511,48 @@ fn plugin_panel(state: &State, theme: &tok::Theme) -> Option<El> {
             .border(1.0, theme.card_border)
             .on_press(|state: &mut State| state.panels.focused = true)
             .child(
-                resize_grip("panel-resize")
-                    .pin(Some(0.0), Some(0.0), None, Some(0.0))
-                    .on_drag(|state: &mut State, drag: &mut Drag, tx: &mut Tx| {
-                        if drag.phase == Phase::Down {
-                            drag.data = state.panel_width;
-                        }
-                        state.panel_width = clamp_panel(drag.data - drag.dx);
-                        tx.instant();
-                    }),
+                resize_grip(
+                    "panel-resize",
+                    |state| &mut state.panel_width,
+                    clamp_panel,
+                    -1.0,
+                )
+                .pin(Some(0.0), Some(0.0), None, Some(0.0)),
             )
             .child(header)
             .children(status)
             .children(error)
             .children(ended)
-            .child(
-                col()
-                    .key("panel-body")
-                    .grow(1.0)
-                    .min_h(0.0)
-                    .scroll(ScrollSpec::default())
-                    .pb(12.0)
-                    .child(
-                        col()
-                            .key("panel-lines")
-                            .growth(GrowthSpec::default())
-                            .virtual_rows(
-                                lines,
-                                PANEL_LINE_HEIGHT,
-                                |state: &State, index| {
-                                    let panel = state.panels.active(state);
-                                    let line = panel.and_then(|panel| panel.lines.get(index));
-                                    line.map_or(Cow::Borrowed(""), |(_, key)| Cow::Borrowed(key))
-                                },
-                                panel_line,
-                            ),
-                    ),
-            )
+            .child(scrolled_list(
+                "panel-body",
+                col().key("panel-lines").virtual_rows(
+                    panel.lines.len(),
+                    PANEL_LINE_HEIGHT,
+                    |state: &State, index| {
+                        let line = Panels::active(state).and_then(|panel| panel.lines.get(index));
+                        line.map_or(Cow::Borrowed(""), |(_, key)| Cow::Borrowed(key))
+                    },
+                    move |state: &State, index| panel_line(state, &row_theme, index),
+                ),
+            ))
             .children(detail),
     )
+}
+
+/// A line of text above a panel's list.
+fn panel_note(key: &str) -> El {
+    col().key(key.to_owned()).px(12.0).pb(8.0)
+}
+
+/// `lines`, a list of virtual rows, scrolling in the panel's remaining height.
+fn scrolled_list(key: &str, lines: El) -> El {
+    col()
+        .key(key.to_owned())
+        .grow(1.0)
+        .min_h(0.0)
+        .scroll(ScrollSpec::default())
+        .pb(12.0)
+        .child(lines.growth(GrowthSpec::default()))
 }
 
 const PANEL_LINE_HEIGHT: f32 = 26.0;
@@ -1569,10 +1571,9 @@ pub(crate) fn detail_columns(width: f32) -> u16 {
 }
 
 /// Line `index` of the active panel's detail, in its styles.
-fn detail_line(state: &State, index: usize) -> El {
-    let theme = chrome_theme(state.theme().background);
+fn detail_line(state: &State, theme: &tok::Theme, index: usize) -> El {
     let panels = &state.panels;
-    let line = (panels.active(state))
+    let line = Panels::active(state)
         .and_then(|panel| panel.view.as_ref()?.detail.as_ref()?.lines.get(index));
     let Some(line) = line else {
         return el();
@@ -1613,9 +1614,8 @@ fn detail_line(state: &State, index: usize) -> El {
 }
 
 /// Line `index` of the active panel's list: a section's title or one of its rows.
-fn panel_line(state: &State, index: usize) -> El {
-    let theme = chrome_theme(state.theme().background);
-    let Some(panel) = state.panels.active(state) else {
+fn panel_line(state: &State, theme: &tok::Theme, index: usize) -> El {
+    let Some(panel) = Panels::active(state) else {
         return el();
     };
     let view = panel.view.as_ref();
@@ -1624,7 +1624,7 @@ fn panel_line(state: &State, index: usize) -> El {
             let Some(section) = view.and_then(|view| view.sections.get(section)) else {
                 return el();
             };
-            panel_title(&theme, index, section)
+            panel_title(theme, index, section)
         }
         Some(Line::Row(section, at)) => {
             let panel_row = view
@@ -1634,8 +1634,8 @@ fn panel_line(state: &State, index: usize) -> El {
                 return el();
             };
             let selected = state.panels.focused
-                && panel.selected.as_ref() == Some(&(section, panel_row.key.clone()));
-            panel_row_line(&theme, section, panel_row, selected)
+                && matches!(&panel.selected, Some((at, key)) if *at == section && *key == panel_row.key);
+            panel_row_line(theme, section, panel_row, selected)
         }
         None => el(),
     }
@@ -1719,8 +1719,8 @@ fn panel_row_line(theme: &tok::Theme, section: usize, panel_row: &PanelRow, sele
 fn tone_color(theme: &tok::Theme, tone: Tone) -> Color {
     match tone {
         Tone::Plain => theme.text_secondary,
-        Tone::Added => rune::color::oklch(0.72, 0.17, 145.0),
-        Tone::Changed => rune::color::oklch(0.78, 0.15, 80.0),
+        Tone::Added => success(),
+        Tone::Changed => warning(),
         Tone::Removed => danger(),
         Tone::Conflict => rune::color::oklch(0.68, 0.2, 330.0),
     }

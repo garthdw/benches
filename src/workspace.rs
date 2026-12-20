@@ -809,9 +809,10 @@ pub struct SavedWorkspace {
     /// Set once the Full Disk Access notice is answered, as it shows only once.
     #[serde(default)]
     pub full_disk_access_asked: bool,
-    /// The widths the sidebar and plugin panels were dragged to, if they were.
+    /// How wide the sidebar was dragged to, if it was.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sidebar_width: Option<f32>,
+    /// How wide the plugin panels were dragged to, if they were.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub panel_width: Option<f32>,
     pub projects: Vec<SavedProject>,

@@ -4,7 +4,7 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::mpsc;
+use std::sync::{Arc, mpsc};
 use std::time::Duration;
 
 use anyhow::{Context as _, Result, anyhow, bail, ensure};
@@ -27,6 +27,7 @@ use crate::palette::{
     Action, CancelOnDrop, Outcome, Page, PageRow, RowAction, open_page, open_palette_with,
     rank_page, show_error, spawn_waking, start_busy,
 };
+use crate::panel;
 use crate::session::Session;
 use crate::workspace::{Project, Workspace};
 
@@ -237,10 +238,14 @@ fn own_timeout<'a>(manifest: &'a Manifest, contribution: &str) -> Option<&'a str
 }
 
 /// Whether the plugins or why some were left out changed since this window last showed them.
+/// Opens the panels of reloaded plugins again.
 pub(crate) fn poll_plugins(state: &mut State) -> bool {
     let generation = state.fleet.poll_plugins();
     let changed = generation != state.plugins_shown;
     state.plugins_shown = generation;
+    if changed {
+        panel::reopen_reloaded(state);
+    }
     changed
 }
 
@@ -685,8 +690,30 @@ fn spawn_call<T: Send + 'static>(
         context: context(state),
         ..Request::new(plugins::next_request_id(), call.contribution.clone())
     };
-    let (shell, timeout, cancel) = (state.config.shell.clone(), call.timeout, cancel.clone());
-    Ok(spawn_waking(state.waker.clone(), move || {
+    Ok(spawn_request(
+        state,
+        plugins,
+        index,
+        request,
+        call.timeout,
+        cancel.clone(),
+        then,
+    ))
+}
+
+/// Sends `request` to plugin `index` of `plugins` off the UI thread, then wakes the window to
+/// take what `then` makes of the answer.
+pub(crate) fn spawn_request<T: Send + 'static>(
+    state: &State,
+    plugins: Arc<Vec<Plugin>>,
+    index: usize,
+    request: Request,
+    timeout: Duration,
+    cancel: Cancel,
+    then: impl FnOnce(Result<Response>) -> T + Send + 'static,
+) -> mpsc::Receiver<T> {
+    let shell = state.config.shell.clone();
+    spawn_waking(state.waker.clone(), move || {
         then(plugins::invoke(
             &shell,
             &plugins[index],
@@ -694,7 +721,7 @@ fn spawn_call<T: Send + 'static>(
             timeout,
             &cancel,
         ))
-    }))
+    })
 }
 
 pub(crate) fn context(state: &State) -> Context {
