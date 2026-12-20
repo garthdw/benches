@@ -530,6 +530,17 @@ done"#;
     }
 
     #[test]
+    fn clicking_a_row_gives_the_panel_the_keys() {
+        let (_dir, mut runtime) = open_runtime();
+        press(&mut runtime, Key::Escape, Mods::default());
+        assert!(!runtime.state.panels.focused);
+        click(&mut runtime, &row_key(0, "b"));
+        assert!(runtime.state.panels.focused);
+        let panel = runtime.state.panels.active(&runtime.state).unwrap();
+        assert_eq!(panel.selected, Some((0, "b".to_owned())));
+    }
+
+    #[test]
     fn each_project_keeps_its_own_panel() {
         let (dir, mut runtime) = open_runtime();
         runtime.state.workspace.select_project(1);
