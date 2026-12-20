@@ -3442,7 +3442,11 @@ mod tests {
     #[test]
     fn dragging_the_sidebar_edge_resizes_it_within_bounds() {
         let mut runtime = workspace_runtime();
-        drag_item(&mut runtime, "sidebar-resize", (SIDEBAR_WIDTH + 80.0, 300.0));
+        drag_item(
+            &mut runtime,
+            "sidebar-resize",
+            (SIDEBAR_WIDTH + 80.0, 300.0),
+        );
         settle(&mut runtime);
         let width = runtime.state.sidebar_width;
         assert!((width - (SIDEBAR_WIDTH + 80.0)).abs() < 4.0, "{width}");
