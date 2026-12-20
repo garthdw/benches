@@ -84,6 +84,42 @@
         }
       ]
     },
+    "PanelContribution": {
+      "additionalProperties": false,
+      "description": "A panel docked beside the terminals, which the plugin draws by pushing views while it is\nopen. Only a persistent plugin can keep one up to date.",
+      "properties": {
+        "files": {
+          "default": [],
+          "description": "Offered only in a project whose root holds a file or folder with one of these names.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "id": {
+          "type": "string"
+        },
+        "title": {
+          "description": "The panel's heading, and its command's label: `Toggle {title}`.",
+          "type": "string"
+        },
+        "when": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/When"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "title"
+      ],
+      "type": "object"
+    },
     "PrefixContribution": {
       "additionalProperties": false,
       "description": "A row offered once the query starts with `prefix` and the rest of it matches `arg`. Picking\nit invokes the plugin, unless it sets `tray`.",
@@ -304,6 +340,12 @@
     "name": {
       "description": "Unique among plugins. A user plugin overrides a bundled one with the same name.",
       "type": "string"
+    },
+    "panel": {
+      "items": {
+        "$ref": "#/$defs/PanelContribution"
+      },
+      "type": "array"
     },
     "prefix": {
       "items": {

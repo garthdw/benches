@@ -38,6 +38,7 @@ A manifest that doesn't parse, or that breaks a rule below, leaves its plugin ou
 | `prefix` | `[]` | Prefix rows, each in a `[[prefix]]` table. |
 | `row_action` | `[]` | Second actions on rows that Benches owns, each in a `[[row_action]]` table. |
 | `provider` | `[]` | Search sources, each in a `[[provider]]` table. |
+| `panel` | `[]` | Panels docked beside the terminals, each in a `[[panel]]` table. Needs `mode = "persistent"`. An exploration: see [Panels](#panels). |
 
 An unknown setting is an error. Each contribution has an `id`, unique among contributions of its kind, which requests name as their `contribution`.
 
@@ -104,6 +105,25 @@ Benches sends a `[[provider]]` a `query` request with what you type, once typing
 | `subject` | What it finds. Only `folder`. |
 | `min_chars` | How many characters to wait for before asking. Defaults to 2. |
 | `timeout` | How long a request may take. |
+
+### Panels
+
+A `[[panel]]` adds a command, `Toggle {title}`, that docks a panel to the right of the terminals for the current project. Each project keeps its own panel while you switch between them, and closing the project closes it. This part of the protocol is an exploration, and may change.
+
+- Benches sends the plugin an `open` request, whose `context.project` is the panel's project.
+- The plugin pushes the panel's whole view, unasked, on a line of its own, each time it changes: `{"panel":ID,"view":{…}}`, where `ID` is the `open` request's `id`. Push only when the view changes: Benches lays out only the rows in sight, but reads every view it gets.
+- Clicking a row, or pressing `↵` on the selected row, runs its `enter`. An invoke carries the panel's `ID` as the request's `panel`.
+- Closing the panel sends `close`, with the `ID` in `panel`. Benches doesn't wait for an answer.
+- If the plugin's process ends, the panel says why and offers to reopen it. **Reload config** reopens it.
+
+An open panel has the keys until you press `Esc` or click a terminal: `↑` and `↓` select a row, and `↵` runs it.
+
+| Setting | Description |
+|---------|-------------|
+| `id` | The panel's id. |
+| `title` | The panel's heading, and its command's label. |
+| `when` | As for a command. |
+| `files` | As for a command. |
 
 ### Conditions
 

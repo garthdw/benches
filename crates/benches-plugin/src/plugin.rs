@@ -40,6 +40,22 @@ pub struct Manifest {
     pub row_actions: Vec<RowActionContribution>,
     #[serde(default, rename = "provider")]
     pub providers: Vec<ProviderContribution>,
+    #[serde(default, rename = "panel")]
+    pub panels: Vec<PanelContribution>,
+}
+
+/// A panel docked beside the terminals, which the plugin draws by pushing views while it is
+/// open. Only a persistent plugin can keep one up to date.
+#[derive(Clone, Debug, Deserialize, JsonSchema, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct PanelContribution {
+    pub id: String,
+    /// The panel's heading, and its command's label: `Toggle {title}`.
+    pub title: String,
+    pub when: Option<When>,
+    /// Offered only in a project whose root holds a file or folder with one of these names.
+    #[serde(default)]
+    pub files: Vec<String>,
 }
 
 /// A search source asked, once typing pauses, for the subjects matching what the command centre
@@ -176,6 +192,9 @@ pub struct Request {
     /// What is typed, for a `query`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub query: Option<String>,
+    /// The `open` request's id of the panel this request comes from, or that `close` closes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub panel: Option<u64>,
     pub context: Context,
 }
 
@@ -191,6 +210,7 @@ impl Request {
             subject: None,
             data: None,
             query: None,
+            panel: None,
             context: Context::default(),
         }
     }
@@ -204,6 +224,11 @@ pub enum Method {
     /// subjects for a provider.
     Query,
     Cancel,
+    /// Opens the panel `contribution` names. The request's `id` names the open panel from then
+    /// on, in the views the plugin pushes and in the requests its rows make.
+    Open,
+    /// Closes the panel whose `open` had the id in `panel`.
+    Close,
 }
 
 /// Tells a persistent plugin the host no longer waits for the request with this `id`, which
@@ -373,6 +398,96 @@ pub enum Effect {
         message: String,
     },
     Close,
+}
+
+/// A view a persistent plugin pushes for an open panel, unasked and whole, on a line of its own.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+pub struct PanelUpdate {
+    /// The id of the panel's `open` request.
+    pub panel: u64,
+    pub view: PanelView,
+}
+
+/// What an open panel shows. The host draws it, so the vocabulary is closed, as effects are.
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
+pub struct PanelView {
+    /// A line under the panel's title, such as the branch.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sections: Vec<PanelSection>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+pub struct PanelSection {
+    pub title: String,
+    /// A button beside the title.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub action: Option<PanelButton>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub rows: Vec<PanelRow>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+pub struct PanelButton {
+    pub label: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub data: Option<Value>,
+    pub enter: Enter,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+pub struct PanelRow {
+    /// Unique in its section, so the host keeps the row's place across views.
+    pub key: String,
+    pub label: String,
+    /// Shown dimmed after the label.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+    /// A short marker before the label, such as a file's status.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub badge: Option<Badge>,
+    /// How far the row is indented, for trees.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub depth: u16,
+    /// Echoed back in the request when `enter` invokes the plugin.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub data: Option<Value>,
+    /// What clicking the row does.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub enter: Option<Enter>,
+}
+
+fn is_zero(depth: &u16) -> bool {
+    *depth == 0
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+pub struct Badge {
+    pub text: String,
+    #[serde(default)]
+    pub tone: Tone,
+}
+
+/// A badge's colour, which the host picks from its theme.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum Tone {
+    #[default]
+    Plain,
+    Added,
+    Changed,
+    Removed,
+    Conflict,
+}
+
+/// Pushes `update` on stdout, a line of its own between `serve`'s answers.
+pub fn push(update: &PanelUpdate) -> io::Result<()> {
+    let line = serde_json::to_string(update)?;
+    // `Stdout::write_fmt` holds its lock for the whole line, as `serve`'s answers do.
+    let mut stdout = io::stdout();
+    writeln!(stdout, "{line}")?;
+    stdout.flush()
 }
 
 /// The JSON schema of `plugin.toml`.
