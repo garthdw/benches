@@ -117,6 +117,7 @@ A `[[panel]]` adds a command, `Toggle {title}`, that docks a panel to the right 
 - If the plugin's process ends, the panel says why and offers to reopen it. **Reload config** reopens it.
 
 An open panel has the keys until you press `Esc` or click a terminal: `↑` and `↓` select a row, and `↵` runs it.
+Drag its left edge to resize it. Benches remembers the width for every panel in the window.
 
 | Setting | Description |
 |---------|-------------|

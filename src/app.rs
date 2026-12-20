@@ -26,7 +26,10 @@ use crate::reorder::List;
 use crate::secure_input::SecureInput;
 use crate::session::{Attention, Retarget, Session};
 use crate::split::{DIVIDER, Layout};
-use crate::view::{DRAWER_MARK, OVERLAY_MARK, PANE_MARK, TERMINAL_MARK, view, window_title};
+use crate::view::{
+    DRAWER_MARK, OVERLAY_MARK, PANE_MARK, PANEL_WIDTH, SIDEBAR_WIDTH, TERMINAL_MARK, clamp_panel,
+    clamp_sidebar, view, window_title,
+};
 use crate::windows::{
     Fleet, MAIN_WINDOW, ReloadToast, WindowId, adopt_config, adopt_projects,
     move_tab_to_new_window, move_to_main_window, move_to_new_window, on_close, on_close_request,
@@ -104,6 +107,9 @@ pub(crate) struct State {
     pub(crate) palette: Palette,
     pub(crate) find: Find,
     pub(crate) sidebar_hidden: bool,
+    /// The widths the sidebar and plugin panels were dragged to.
+    pub(crate) sidebar_width: f32,
+    pub(crate) panel_width: f32,
     pub(crate) config: config::Config,
     /// Whether the window shows the dark theme of `config`.
     pub(crate) dark: bool,
@@ -161,6 +167,8 @@ impl Default for State {
             palette: Default::default(),
             find: Default::default(),
             sidebar_hidden: Default::default(),
+            sidebar_width: SIDEBAR_WIDTH,
+            panel_width: PANEL_WIDTH,
             config: default_config(),
             dark: true,
             system_dark: Cell::new(true),
@@ -477,6 +485,8 @@ fn load_layout(state: &mut State) {
     });
     if let Some(Some(saved)) = saved.log_err("restore layout") {
         state.sidebar_hidden = saved.sidebar_hidden;
+        state.sidebar_width = saved.sidebar_width.map_or(SIDEBAR_WIDTH, clamp_sidebar);
+        state.panel_width = saved.panel_width.map_or(PANEL_WIDTH, clamp_panel);
         state.full_disk_access_asked = saved.full_disk_access_asked;
         state.workspace = Workspace::restore(saved);
     }
@@ -504,6 +514,8 @@ pub(crate) fn save_layout(state: &State) -> anyhow::Result<()> {
     let path = paths.state();
     let mut layout = state.workspace.snapshot(state.sidebar_hidden);
     layout.full_disk_access_asked = state.full_disk_access_asked;
+    layout.sidebar_width = Some(state.sidebar_width).filter(|width| *width != SIDEBAR_WIDTH);
+    layout.panel_width = Some(state.panel_width).filter(|width| *width != PANEL_WIDTH);
     let Some(layout) = state.fleet.deposit(state.window, layout) else {
         return Ok(());
     };
@@ -3075,6 +3087,8 @@ mod tests {
             active: 0,
             sidebar_hidden: false,
             full_disk_access_asked: false,
+            sidebar_width: None,
+            panel_width: None,
             projects: vec![saved_project("/"), saved_project(tmp.to_str().unwrap())],
         };
         let mut runtime = runtime_with(State {
@@ -3109,6 +3123,8 @@ mod tests {
         state.workspace.select_tab(1);
         state.workspace.add_tray(fixture_tab("pnpm dev", b""));
         state.sidebar_hidden = true;
+        state.sidebar_width = 260.0;
+        state.panel_width = 500.0;
         state.paths = Some(paths());
         save_layout(&state).unwrap();
         let mut loaded = State {
@@ -3117,6 +3133,7 @@ mod tests {
         };
         load_layout(&mut loaded);
         assert!(loaded.sidebar_hidden);
+        assert_eq!((loaded.sidebar_width, loaded.panel_width), (260.0, 500.0));
         assert_eq!(
             loaded.workspace.snapshot(true),
             state.workspace.snapshot(true)
@@ -3420,6 +3437,18 @@ mod tests {
         runtime.pointer_move(to.0, to.1);
         runtime.pointer_up(to.0, to.1);
         runtime.frame(2.0 / 60.0);
+    }
+
+    #[test]
+    fn dragging_the_sidebar_edge_resizes_it_within_bounds() {
+        let mut runtime = workspace_runtime();
+        drag_item(&mut runtime, "sidebar-resize", (SIDEBAR_WIDTH + 80.0, 300.0));
+        settle(&mut runtime);
+        let width = runtime.state.sidebar_width;
+        assert!((width - (SIDEBAR_WIDTH + 80.0)).abs() < 4.0, "{width}");
+        assert_eq!(sidebar_width(&runtime), width);
+        drag_item(&mut runtime, "sidebar-resize", (10.0, 300.0));
+        assert_eq!(runtime.state.sidebar_width, 140.0);
     }
 
     #[test]

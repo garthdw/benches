@@ -541,6 +541,22 @@ done"#;
     }
 
     #[test]
+    fn dragging_the_panel_edge_resizes_it() {
+        let (_dir, mut runtime) = open_runtime();
+        let before = runtime.state.panel_width;
+        let (x, y) = runtime.find("panel-resize").unwrap();
+        runtime.pointer_down(x, y);
+        runtime.pointer_move(x - 50.0, y);
+        runtime.pointer_move(x - 100.0, y);
+        runtime.pointer_up(x - 100.0, y);
+        settle(&mut runtime);
+        let width = runtime.state.panel_width;
+        assert!((width - (before + 100.0)).abs() < 4.0, "{width}");
+        let shown = runtime.presented("plugin-panel").map(|(rect, _)| rect[2]);
+        assert_eq!(shown, Some(width));
+    }
+
+    #[test]
     fn each_project_keeps_its_own_panel() {
         let (dir, mut runtime) = open_runtime();
         runtime.state.workspace.select_project(1);
