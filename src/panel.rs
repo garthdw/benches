@@ -14,7 +14,7 @@ use benches_plugin::{
     Answer, Context, Effect, Enter, Method, PanelRow, PanelView, ProjectInfo, Request, Response,
     TextColor,
 };
-use rune::{Key, KeyEvent, Tx, Waker};
+use rune::{Key, KeyEvent, Mods, Tx, Waker};
 use serde_json::Value;
 
 use crate::app::State;
@@ -52,7 +52,8 @@ pub(crate) fn panel_actions(plugins: &[Plugin], here: Here) -> Vec<Action> {
 /// What the window's panels share. Each project keeps its own open panel.
 #[derive(Default)]
 pub(crate) struct Panels {
-    /// Whether keys go to the active project's panel rather than its terminal.
+    /// Whether the active project's panel has the keys, as its focus changes report, for the view,
+    /// which can't ask Rune.
     pub(crate) focused: bool,
     /// The terminal palette of the theme the panels' detail text was last drawn in.
     palette: Option<(Theme, [[u8; 3]; 256])>,
@@ -179,32 +180,34 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+/// The panel's element key, which Rune focuses to give it the keys.
+pub(crate) const PANEL_KEY: &str = "plugin-panel";
+
 /// Closes the active project's panel if `toggle` opened it, else opens `toggle`'s in its place,
 /// with the keys.
-pub(crate) fn toggle_panel(state: &mut State, toggle: &PanelToggle) {
+pub(crate) fn toggle_panel(state: &mut State, toggle: &PanelToggle, tx: &mut Tx) {
     let index = state.workspace.active;
     let Some(project) = state.workspace.projects.get_mut(index) else {
         return show_error(state, &anyhow!("No project to show {} for", toggle.title));
     };
     if (project.panel.take()).is_some_and(|open| open.toggle == *toggle) {
-        state.panels.focused = false;
         return;
     }
     match open_panel(state, toggle.clone(), index) {
         Ok(panel) => {
             state.workspace.projects[index].panel = Some(panel);
-            state.panels.focused = true;
+            tx.focus(PANEL_KEY, false);
         }
         Err(error) => show_error(state, &error),
     }
 }
 
 /// Opens the active project's panel again, as after its plugin ended.
-pub(crate) fn reopen_panel(state: &mut State) {
+pub(crate) fn reopen_panel(state: &mut State, tx: &mut Tx) {
     let active = state.workspace.active;
     let open = (state.workspace.projects.get_mut(active)).and_then(|project| project.panel.take());
     if let Some(open) = open {
-        toggle_panel(state, &open.toggle);
+        toggle_panel(state, &open.toggle, tx);
     }
 }
 
@@ -329,10 +332,6 @@ pub(crate) fn poll_panels(state: &mut State, tx: &mut Tx) -> bool {
             panel.error = error;
         }
     }
-    if state.panels.focused && Panels::active(state).is_none() {
-        state.panels.focused = false;
-        changed = true;
-    }
     changed
 }
 
@@ -432,26 +431,26 @@ fn enter(state: &mut State, tx: &mut Tx) {
     }
 }
 
-/// What clicking a row does: selects it and gives the panel the keys, and presses it when it
-/// has nothing to show on selection.
+/// What clicking a row does: selects it, and presses it when it has nothing to show on
+/// selection. The press gives the panel the keys.
 pub(crate) fn click_row(state: &mut State, section: usize, key: &str, tx: &mut Tx) {
-    state.panels.focused = true;
     if !select(state, section, key, tx) {
         enter(state, tx);
     }
 }
 
-/// The keys a focused panel takes: ↑ and ↓ select a row, ↵ presses it, and Esc gives
-/// the keys back to the terminal. It keeps the rest from the terminal, which isn't focused.
+/// The keys the focused panel takes: ↑ and ↓ select a row, ↵ presses it, and Esc gives the
+/// keys back to the terminal. The rest go on to the window's shortcuts, and no further, as the
+/// terminal doesn't have the keys.
 pub(crate) fn on_key(state: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
-    if !state.panels.focused {
+    if event.mods != Mods::default() {
         return false;
     }
     let Some(panel) = Panels::active(state) else {
         return false;
     };
     match event.key {
-        Key::Escape => state.panels.focused = false,
+        Key::Escape => tx.blur(),
         Key::Up | Key::Down => {
             let rows = panel.row_keys();
             let Some(last) = rows.len().checked_sub(1) else {
@@ -473,7 +472,7 @@ pub(crate) fn on_key(state: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
             }
         }
         Key::Enter => enter(state, tx),
-        _ => {}
+        _ => return false,
     }
     true
 }
@@ -488,6 +487,7 @@ mod tests {
 
     use super::*;
     use crate::test_support::*;
+    use crate::workspace::Status;
 
     const MANIFEST: &str = r#"
 name = "stub"
@@ -573,7 +573,7 @@ done"#;
         let (dir, plugins) = stub(script);
         let mut runtime = workspace_runtime();
         runtime.state.fleet.set_plugins(plugins);
-        toggle_panel(&mut runtime.state, &toggle());
+        runtime.update(|state, tx| toggle_panel(state, &toggle(), tx));
         frame_until(&mut runtime, "the panel's rows", |runtime| {
             runtime.find(&row_key(0, "b")).is_some()
         });
@@ -594,6 +594,21 @@ done"#;
         assert_eq!(invokes[0].panel, Some(opened));
         press(&mut runtime, Key::Escape, Mods::default());
         assert!(!runtime.state.panels.focused);
+    }
+
+    #[test]
+    fn enter_presses_the_focused_panels_row_though_the_tab_exited() {
+        let (dir, mut runtime) = open_runtime(SCRIPT);
+        let project = &mut runtime.state.workspace.projects[0];
+        project.tabs[project.active_tab].status = Status::Exited;
+        press(&mut runtime, Key::Down, Mods::default());
+        press(&mut runtime, Key::Enter, Mods::default());
+        assert_eq!(
+            wait_for_requests(&dir, "invokes", 1)[0].contribution,
+            "pick"
+        );
+        let tab = runtime.state.workspace.active_tab().unwrap();
+        assert_eq!(tab.status, Status::Exited, "the tab didn't respawn");
     }
 
     #[test]

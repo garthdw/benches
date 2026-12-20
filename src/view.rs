@@ -1438,8 +1438,11 @@ fn plugin_panel(state: &State, theme: &tok::Theme) -> Option<El> {
     let panel = Panels::active(state)?;
     let focused = state.panels.focused;
     let toggle = panel.toggle.clone();
-    let close = small_button(theme, "panel-close", "×", "Close panel")
-        .on_press(move |state: &mut State| panel::toggle_panel(state, &toggle));
+    let close = small_button(theme, "panel-close", "×", "Close panel").on_press(
+        move |state: &mut State, tx: &mut Tx| {
+            panel::toggle_panel(state, &toggle, tx);
+        },
+    );
     let header = row()
         .key("panel-header")
         .h(TAB_STRIP_HEIGHT)
@@ -1473,7 +1476,7 @@ fn plugin_panel(state: &State, theme: &tok::Theme) -> Option<El> {
             .child(
                 row().child(
                     small_button(theme, "panel-reopen", "Reopen", "Reopen panel")
-                        .on_press(|state: &mut State| panel::reopen_panel(state)),
+                        .on_press(panel::reopen_panel),
                 ),
             )
     });
@@ -1503,13 +1506,17 @@ fn plugin_panel(state: &State, theme: &tok::Theme) -> Option<El> {
     });
     Some(
         col()
-            .key("plugin-panel")
+            .key(panel::PANEL_KEY)
             .w(state.panel_width)
             .h_full()
             .min_h(0.0)
             .fill(theme.card)
             .border(1.0, theme.card_border)
-            .on_press(|state: &mut State| state.panels.focused = true)
+            .focusable(true)
+            .on_key(panel::on_key)
+            .on_focus_within_change(|state: &mut State, focused, _: &mut Tx| {
+                state.panels.focused = focused;
+            })
             .child(
                 resize_grip(
                     "panel-resize",

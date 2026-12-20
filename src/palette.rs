@@ -885,7 +885,7 @@ pub(crate) fn run_action(state: &mut State, action: &Action, tx: &mut Tx) {
         Action::Run(command) => open_tab(state, &history::flattened(command), Some(command), None),
         Action::Tray(command) => open_tray(state, command, None),
         Action::Plugin(call) => plugins::invoke(state, call, tx),
-        Action::Panel(toggle) => panel::toggle_panel(state, toggle),
+        Action::Panel(toggle) => panel::toggle_panel(state, toggle, tx),
         Action::Effects(_, effects) | Action::Prefix(_, effects) => {
             plugins::run_effects(state, effects, tx)
         }
