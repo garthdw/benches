@@ -6,8 +6,8 @@ use std::time::Duration;
 use rune::color::Color;
 use rune::tok;
 use rune::{
-    El, Key, KeyEvent, Mods, PointerPress, Span, TextEdit, Tx, WakeKey, Waker, col, el, row, text,
-    text_input,
+    El, Icon, Key, KeyEvent, Mods, PointerPress, Span, TextEdit, Tx, WakeKey, Waker, col, el, icon,
+    row, spacer, text, text_input,
 };
 
 use crate::app::{State, open_project, open_tab, open_tray, run_command, tray_action};
@@ -21,9 +21,10 @@ use benches_core::config::Config;
 use benches_core::history;
 use benches_core::plugins::Plugin;
 use benches_core::process::Cancel;
-use benches_plugin::{Effect, Filter, Subject};
+use benches_plugin::{Effect, Filter, RowIcon, Subject};
 
 const PALETTE_WIDTH: f32 = 520.0;
+const ROW_ICON_SIZE: f32 = 16.0;
 const PALETTE_TOP: f32 = 96.0;
 /// Waits for typing to pause, as a lookup starts a login shell.
 const LOOKUP_DEBOUNCE: Duration = Duration::from_millis(250);
@@ -444,10 +445,18 @@ pub(crate) enum Action {
     Run(String),
     Tray(String),
     Plugin(PluginCall),
-    /// Runs a plugin's effects, under this label.
-    Effects(String, Vec<Effect>),
-    /// Runs the effects of a plugin prefix's row without the plugin, under this label.
-    Prefix(String, Vec<Effect>),
+    /// Runs a plugin's effects.
+    Effects {
+        label: String,
+        icon: Option<RowIcon>,
+        effects: Vec<Effect>,
+    },
+    /// Runs the effects of a plugin prefix's row without the plugin.
+    Prefix {
+        label: String,
+        icon: Option<RowIcon>,
+        effects: Vec<Effect>,
+    },
     /// A row a dynamic prefix's plugin answered with, paired with the `{arg}` it matched.
     PrefixRow(Box<PageRow>, String),
 }
@@ -478,7 +487,7 @@ impl Action {
                 Action::Run(_)
                 | Action::Tray(_)
                 | Action::Plugin(PluginCall { arg: Some(_), .. })
-                | Action::Prefix(..),
+                | Action::Prefix { .. },
                 _,
             )
             | (_, Query::Shell(_)) => Vec::new(),
@@ -515,8 +524,23 @@ impl Action {
                 format!("Run “{}” in the tray", history::flattened(command))
             }
             Action::Plugin(call) => call.label.clone(),
-            Action::Effects(label, _) | Action::Prefix(label, _) => label.clone(),
+            Action::Effects { label, .. } | Action::Prefix { label, .. } => label.clone(),
             Action::PrefixRow(row, _) => row.shown(),
+        }
+    }
+
+    pub(crate) fn icon(&self) -> RowIcon {
+        match self {
+            Action::Command(_) => RowIcon::Command,
+            Action::Jump(_) => RowIcon::Folder,
+            Action::SwitchProject(..) => RowIcon::Project,
+            Action::SwitchTab(..) => RowIcon::Tab,
+            Action::RestartTray(..) | Action::StopTray(..) | Action::Tray(_) => RowIcon::Drawer,
+            Action::Run(_) => RowIcon::Terminal,
+            Action::Plugin(PluginCall { icon, .. })
+            | Action::Effects { icon, .. }
+            | Action::Prefix { icon, .. } => icon.unwrap_or(RowIcon::Plugin),
+            Action::PrefixRow(row, _) => row.action.icon(),
         }
     }
 }
@@ -880,7 +904,7 @@ pub(crate) fn run_action(state: &mut State, action: &Action, tx: &mut Tx) {
         Action::Run(command) => open_tab(state, &history::flattened(command), Some(command), None),
         Action::Tray(command) => open_tray(state, command, None),
         Action::Plugin(call) => plugins::invoke(state, call, tx),
-        Action::Effects(_, effects) | Action::Prefix(_, effects) => {
+        Action::Effects { effects, .. } | Action::Prefix { effects, .. } => {
             plugins::run_effects(state, effects, tx)
         }
         Action::PrefixRow(row, _) => run_action(state, &row.action, tx),
@@ -1164,7 +1188,7 @@ fn palette_row(
         } else {
             Color::TRANSPARENT
         })
-        .child(label.justify_between().w_full())
+        .child(label.w_full())
         .children(alternative.map(|alternative| {
             text(alternative)
                 .key("palette-alternative")
@@ -1176,21 +1200,86 @@ fn palette_row(
         .on_pointer_move(select_on_pointer_move(index))
 }
 
+/// A row's icon, drawn in lines of the text's colour, as the sidebar's are.
+macro_rules! row_icon {
+    ($name:literal, $paths:literal) => {
+        Icon {
+            name: $name,
+            view: 24.0,
+            body: concat!(
+                r#"<g fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">"#,
+                $paths,
+                "</g>"
+            ),
+        }
+    };
+}
+
+static COMMAND_ICON: Icon = row_icon!(
+    "command",
+    r#"<path d="M15 6v12a3 3 0 1 0 3-3H6a3 3 0 1 0 3 3V6a3 3 0 1 0-3 3h12a3 3 0 1 0-3-3"/>"#
+);
+static FOLDER_ICON: Icon = row_icon!(
+    "folder",
+    r#"<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>"#
+);
+static PROJECT_ICON: Icon = row_icon!(
+    "project",
+    r#"<path d="M12 3 3 8l9 5 9-5z"/><path d="m3 13 9 5 9-5"/>"#
+);
+static TAB_ICON: Icon = row_icon!(
+    "tab",
+    r#"<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 9.5h8V5"/>"#
+);
+static TERMINAL_ICON: Icon = row_icon!(
+    "terminal",
+    r#"<rect x="3" y="4" width="18" height="16" rx="2"/><path d="m7 9 3 3-3 3"/><path d="M12 15h5"/>"#
+);
+static DRAWER_ICON: Icon = row_icon!(
+    "drawer",
+    r#"<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 14h18"/>"#
+);
+static BRANCH_ICON: Icon = row_icon!(
+    "branch",
+    r#"<circle cx="6" cy="18" r="2.5"/><circle cx="18" cy="6" r="2.5"/><path d="M6 3v12.5"/><path d="M18 8.5a9 9 0 0 1-9 9H8.5"/>"#
+);
+static PLUGIN_ICON: Icon = row_icon!(
+    "plugin",
+    r#"<path d="M12 3 4 7v10l8 4 8-4V7z"/><path d="m4 7 8 4 8-4"/><path d="M12 11v10"/>"#
+);
+
+fn icon_of(row_icon: RowIcon) -> &'static Icon {
+    match row_icon {
+        RowIcon::Command => &COMMAND_ICON,
+        RowIcon::Folder => &FOLDER_ICON,
+        RowIcon::Project => &PROJECT_ICON,
+        RowIcon::Tab => &TAB_ICON,
+        RowIcon::Terminal => &TERMINAL_ICON,
+        RowIcon::Drawer => &DRAWER_ICON,
+        RowIcon::Branch => &BRANCH_ICON,
+        RowIcon::Plugin => &PLUGIN_ICON,
+    }
+}
+
 pub(crate) fn view(state: &State, theme: &tok::Theme, accent: Color) -> Option<El> {
-    let row_label = |key, label: &str, spans| pill_spans(theme, key, label, false, None, spans);
+    let row_label = |key, label: &str, row_icon: Option<RowIcon>, spans| {
+        let marker = row_icon
+            .map(|row_icon| icon(icon_of(row_icon), ROW_ICON_SIZE).color(theme.text_secondary));
+        // Keeps the label beside its icon, and whatever follows at the right edge.
+        pill_spans(theme, key, label, false, marker, spans).child(spacer())
+    };
     state.palette.open.then(|| {
         let rows = state.palette_rows(state.command_held);
         let plugins = state.fleet.plugins();
         let (return_key, command_return) = (chord_hint("enter"), chord_hint("mod+enter"));
         let elements: Vec<El> = if let Some(busy) = &state.palette.busy {
-            vec![row_label("palette-0".to_owned(), &busy.label, Vec::new()).w_full()]
+            vec![row_label("palette-0".to_owned(), &busy.label, None, Vec::new()).w_full()]
         } else if let Some(page) = &state.palette.page {
             let visible = state.visible_rows();
             let selected = state.palette.selected.min(visible.len().saturating_sub(1));
-            let placeholder = page
-                .pending
-                .is_some()
-                .then(|| row_label("palette-0".to_owned(), &page.loading, Vec::new()).w_full());
+            let placeholder = page.pending.is_some().then(|| {
+                row_label("palette-0".to_owned(), &page.loading, None, Vec::new()).w_full()
+            });
             let page_rows = visible.iter().enumerate().map(|(index, visible)| {
                 let is_selected = index == selected;
                 let label_len = visible.row.label.len();
@@ -1201,8 +1290,14 @@ pub(crate) fn view(state: &State, theme: &tok::Theme, accent: Color) -> Option<E
                 } else {
                     &return_key
                 };
-                let label = row_label(format!("palette-{index}-label"), &visible.shown, spans)
-                    .children(enter_hint(theme, is_selected.then_some(enter.as_str())));
+                let row_icon = Some(visible.row.action.icon());
+                let label = row_label(
+                    format!("palette-{index}-label"),
+                    &visible.shown,
+                    row_icon,
+                    spans,
+                )
+                .children(enter_hint(theme, is_selected.then_some(enter.as_str())));
                 let hint = alternative
                     .filter(|_| is_selected && !state.command_held)
                     .map(|row_action| format!("{command_return} {}", row_action.hint));
@@ -1251,8 +1346,13 @@ pub(crate) fn view(state: &State, theme: &tok::Theme, accent: Color) -> Option<E
                     let label_len = action.label_len(&label);
                     let positions = action.matched(&label, &state.palette.edit.text);
                     let spans = highlight(theme, accent, &label, label_len, &positions);
-                    let label =
-                        row_label(format!("palette-{index}-label"), &label, spans).child(shortcuts);
+                    let label = row_label(
+                        format!("palette-{index}-label"),
+                        &label,
+                        Some(action.icon()),
+                        spans,
+                    )
+                    .child(shortcuts);
                     palette_row(theme, index, is_selected, label, alternative).on_press(
                         move |state: &mut State, tx: &mut Tx| {
                             run_palette(state, index, tx.mods().cmd, tx)
@@ -1824,7 +1924,11 @@ mod tests {
             label: label.clone(),
             detail: None,
             keywords: Vec::new(),
-            action: Action::Effects(label, vec![Effect::OpenProject { path }]),
+            action: Action::Effects {
+                label,
+                icon: None,
+                effects: vec![Effect::OpenProject { path }],
+            },
             alternative: None,
         }
     }

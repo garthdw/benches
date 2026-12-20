@@ -26,6 +26,17 @@
             "null"
           ]
         },
+        "icon": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RowIcon"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Drawn before the label, and before the labels of the rows its invoke answers with."
+        },
         "id": {
           "type": "string"
         },
@@ -113,6 +124,17 @@
             "type": "string"
           },
           "type": "array"
+        },
+        "icon": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RowIcon"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Drawn before the label, and before the labels of the rows the plugin answers with."
         },
         "id": {
           "type": "string"
@@ -248,6 +270,28 @@
         "mod+enter"
       ],
       "type": "string"
+    },
+    "RowIcon": {
+      "description": "What a command centre row is, drawn before its label. The set is closed, as effects are, so\nevery row is drawn in the host's style.",
+      "oneOf": [
+        {
+          "enum": [
+            "command",
+            "folder",
+            "project",
+            "tab",
+            "terminal",
+            "drawer",
+            "branch"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "plugin",
+          "description": "A plugin's row that names no other.",
+          "type": "string"
+        }
+      ]
     },
     "SubjectKind": {
       "description": "The rows a row action applies to.",

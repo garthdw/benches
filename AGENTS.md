@@ -26,6 +26,7 @@ scripts/bundle                              # macOS: release build into a signed
 scripts/install                             # macOS: scripts/bundle, then into ~/Applications/Benches.app, relaunching a running copy; links ~/.local/bin/benches if absent
 scripts/icon                                # macOS: regenerate assets/benches.icns from scripts/icon.swift
 scripts/film EVENTS.json OUT.mp4            # film (or `OUT.png --at 5`) the app with a real shell and scripted input, for PRs; see the `pr` skill
+scripts/doc-images [NAME...]                # retake the command centre screenshots in docs/images from a made-up home folder
 scripts/install-linux [PREFIX]              # Linux: release build into PREFIX (default ~/.local): bin/, share/benches/{terminfo,plugins}
 scripts/docs                                # lint the docs, check links and diagrams, build the site; `scripts/docs serve` previews it
 ```

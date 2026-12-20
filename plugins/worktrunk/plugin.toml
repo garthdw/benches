@@ -9,6 +9,7 @@ mode = "persistent"
 [[command]]
 id = "open"
 label = "Open worktree…"
+icon = "branch"
 when = "project"
 invoke = "list"
 loading = "Loading worktrees…"
@@ -16,6 +17,7 @@ loading = "Loading worktrees…"
 [[command]]
 id = "create"
 label = "Create worktree…"
+icon = "branch"
 when = "project"
 fill = "wt "
 
@@ -25,6 +27,7 @@ id = "create"
 prefix = "wt "
 arg = '^[^-\s]\S*$'
 label = "Create worktree “{arg}”"
+icon = "branch"
 when = "project"
 busy = "Creating worktree…"
 # `wt switch --create` runs the project's `pre-start` hooks first.
@@ -36,6 +39,7 @@ prefix = "wts"
 arg = '^(| .*)$'
 label = "Open a worktree of {project.name}"
 label_with_arg = "Open a worktree of {project.name} matching “{arg}”"
+icon = "branch"
 dynamic = true
 when = "project"
 loading = "Loading worktrees…"

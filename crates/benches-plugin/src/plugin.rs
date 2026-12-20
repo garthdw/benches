@@ -60,6 +60,8 @@ pub struct ProviderContribution {
 pub struct CommandContribution {
     pub id: String,
     pub label: String,
+    /// Drawn before the label, and before the labels of the rows its invoke answers with.
+    pub icon: Option<RowIcon>,
     pub when: Option<When>,
     /// Offered only in a project whose root holds a file or folder with one of these names.
     #[serde(default)]
@@ -89,6 +91,8 @@ pub struct PrefixContribution {
     pub label: String,
     /// The label when `{arg}` isn't empty. Defaults to `label`.
     pub label_with_arg: Option<String>,
+    /// Drawn before the label, and before the labels of the rows the plugin answers with.
+    pub icon: Option<RowIcon>,
     /// Asks the plugin for rows matching `{arg}` once typing pauses, which replace this row
     /// once they come. The row stays meanwhile, and Enter on it invokes the plugin as usual.
     #[serde(default)]
@@ -144,6 +148,22 @@ pub enum When {
     NotTornOff,
     #[serde(rename = "projects>1")]
     SeveralProjects,
+}
+
+/// What a command centre row is, drawn before its label. The set is closed, as effects are, so
+/// every row is drawn in the host's style.
+#[derive(Clone, Copy, Debug, Deserialize, JsonSchema, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum RowIcon {
+    Command,
+    Folder,
+    Project,
+    Tab,
+    Terminal,
+    Drawer,
+    Branch,
+    /// A plugin's row that names no other.
+    Plugin,
 }
 
 /// The rows a row action applies to.
@@ -310,6 +330,9 @@ pub struct Row {
     /// Words that match typing without being shown.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub keywords: Vec<String>,
+    /// Drawn before the label. Defaults to the icon of the contribution that answered.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<RowIcon>,
     /// Echoed back in the request when `enter` invokes the plugin.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub data: Option<Value>,

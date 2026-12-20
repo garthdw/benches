@@ -16,7 +16,7 @@ use benches_core::grid::{Grid, GridBuilder, Presentation, new_terminal};
 use benches_core::protocol::{Progress, ProgressKind};
 use benches_core::search::Searcher;
 use benches_core::terminal_input::LinkPreview;
-use benches_plugin::Effect;
+use benches_plugin::{Effect, RowIcon};
 
 pub(crate) const SCENE_FIXTURE: &[u8] = b"\x1b[1;32mbenches\x1b[0m fixture\r\n\x1b[31mred\x1b[0m \x1b[42;30m on green \x1b[0m \x1b[7minverse\x1b[0m\r\na != b // c == d ... \x1b[1m!=\x1b[0m \x1b[3m!=\x1b[0m\r\n$ ";
 const SCENE_UNICODE: &str = concat!(
@@ -318,12 +318,17 @@ pub(crate) const SCENES: &[Scene] = &[
                 keywords: Vec::new(),
                 alternative: Some(RowAction {
                     hint: "move this project here".to_owned(),
-                    action: Action::Effects(
-                        label.clone(),
-                        vec![Effect::MoveProject { path: path.clone() }],
-                    ),
+                    action: Action::Effects {
+                        label: label.clone(),
+                        icon: Some(RowIcon::Branch),
+                        effects: vec![Effect::MoveProject { path: path.clone() }],
+                    },
                 }),
-                action: Action::Effects(label, vec![Effect::OpenProject { path }]),
+                action: Action::Effects {
+                    label,
+                    icon: Some(RowIcon::Branch),
+                    effects: vec![Effect::OpenProject { path }],
+                },
             }
         };
         state.palette.page = Some(Page::loaded(vec![
