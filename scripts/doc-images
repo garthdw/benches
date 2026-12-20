@@ -1,50 +1,55 @@
 #!/bin/bash
-# Retakes the command centre screenshots in docs/images with `scripts/film`, from a home folder
-# made up for them: projects aurora (with two worktrees), harbor, lighthouse and field-notes, and
+# Retakes the screenshots in docs/images with `scripts/film`, from a home folder made up for them:
+# projects aurora (with two worktrees and a dev server), harbor, lighthouse and field-notes, and
 # skylark for the jump command to find.
 #
-#   scripts/doc-images [NAME...]   # command-palette, jump, worktrees, worktree-create; default all
+#   scripts/doc-images [NAME...]   # default: every screenshot in SHOTS
 #
-# Needs zsh, vim, git, zoxide, Worktrunk's `wt`, ffmpeg and Ghostty's Catppuccin Mocha theme.
+# Needs zsh, vim, git, zoxide, Worktrunk's `wt`, lazygit, eza, node, curl, ffmpeg and Ghostty's
+# Catppuccin Mocha theme.
 set -euo pipefail
 
+SHOTS=(command-palette jump worktrees worktree-create find git projects windows)
+PORT=5199
+SIZE=960x640
+# The corner radius of a window, in pixels at scale 2.
+RADIUS=22
+
 repo=$(cd "$(dirname "$0")/.." && pwd)
-work=$(mktemp -d)
+# Its real path, so the prompt shortens folders in the home folder to `~`.
+work=$(cd "$(mktemp -d)" && pwd -P)
+lazygit_version=$(lazygit --version | sed -n 's/.*version=\([^,]*\),.*/\1/p')
 trap 'rm -rf "$work"' EXIT
 home=$work/home
 
-# The query typed into the command centre for each screenshot.
-query() {
-    case $1 in
-        command-palette) echo "" ;;
-        jump) echo "sky" ;;
-        worktrees) echo "wts" ;;
-        worktree-create) echo "wt moon-phase" ;;
-        *) echo "unknown screenshot: $1" >&2 && return 1 ;;
-    esac
+git_in() { git -C "$1" "${@:2}"; }
+
+# Writes `$home/dev/$1/$2` from stdin.
+put() {
+    mkdir -p "$(dirname "$home/dev/$1/$2")"
+    cat > "$home/dev/$1/$2"
 }
 
-git_in() { git -C "$1" -c user.name=Benches -c user.email=film@example.com "${@:2}"; }
+commit() {
+    git_in "$home/dev/$1" add -A
+    git_in "$home/dev/$1" commit -qm "$2"
+}
 
-make_home() {
-    local name
-    # The last film's shells may still be writing as they exit.
-    for _ in 1 2 3 4 5; do rm -rf "$home" 2>/dev/null && break; sleep 1; done
-    mkdir -p "$home/dev" "$home/.config/benches"
-    for name in aurora harbor lighthouse field-notes skylark; do
-        git init -q -b main "$home/dev/$name"
-        echo "# $name" > "$home/dev/$name/README.md"
-    done
-    mkdir -p "$home/dev/aurora/src"
-    cat > "$home/dev/aurora/src/forecast.js" <<'JS'
+aurora() {
+    put aurora README.md <<<"# Aurora"
+    put aurora package.json <<'JSON'
+{ "name": "aurora", "type": "module", "scripts": { "dev": "node server.js" } }
+JSON
+    put aurora src/forecast.js <<'JS'
 // Chance of seeing the aurora, from the planetary K-index and cloud cover.
 const VISIBLE_KP = { tromso: 2, reykjavik: 3, oslo: 5, edinburgh: 6 };
 
-export function chance(city, kp, cover) {
+export function chance(city, kp, cloudCover) {
   const needed = VISIBLE_KP[city];
-  if (needed === undefined) throw new Error(`Unknown city: ${city}`);
-  const strength = Math.min(1, Math.max(0, (kp - needed + 1) / 3));
-  return Number((strength * (1 - cover)).toFixed(2));
+  if (needed === undefined) throw new Error(`unknown city: ${city}`);
+  if (kp < needed) return 0;
+  const activity = Math.min(1, 0.5 + (kp - needed) * 0.2);
+  return Math.round(activity * (1 - cloudCover) * 100);
 }
 
 export function bestCity(kp, cloudCovers) {
@@ -52,22 +57,115 @@ export function bestCity(kp, cloudCovers) {
     .map(([city, cover]) => ({ city, chance: chance(city, kp, cover) }))
     .sort((a, b) => b.chance - a.chance)[0];
 }
-
-export const cities = Object.keys(VISIBLE_KP);
 JS
-    for name in aurora harbor lighthouse field-notes skylark; do
-        git_in "$home/dev/$name" add -A
-        git_in "$home/dev/$name" commit -qm "Start $name"
-    done
+    commit aurora "Forecast from K-index and cloud cover"
+    put aurora server.js <<JS
+import { createServer } from "node:http";
+import { chance } from "./src/forecast.js";
+
+createServer((request, response) => {
+  const city = new URL(request.url, "http://localhost").searchParams.get("city");
+  console.log(\`\x1b[2mGET\x1b[0m \${request.url} \x1b[32m200\x1b[0m\`);
+  response.end(JSON.stringify({ city, chance: chance(city, 6, 0.2) }) + "\n");
+}).listen($PORT, "127.0.0.1", () => {
+  console.log("\n  \x1b[1;35maurora\x1b[0m ready\n\n  \x1b[32m➜\x1b[0m  Local: \x1b[36mhttp://localhost:$PORT/\x1b[0m\n");
+});
+JS
+    commit aurora "Serve the forecast over HTTP"
+    put aurora test/forecast.test.js <<'JS'
+import assert from "node:assert";
+import { chance } from "../src/forecast.js";
+
+assert.equal(chance("tromso", 2, 0), 50);
+JS
+    commit aurora "Test the forecast"
     git_in "$home/dev/aurora" worktree add -q -b dark-mode ../aurora.dark-mode
     git_in "$home/dev/aurora" worktree add -q -b hourly-forecast ../aurora.hourly-forecast
+    # Changes for the git overlay to show.
+    echo "Where to look up tonight." >> "$home/dev/aurora/README.md"
+    printf '\nexport const cities = Object.keys(VISIBLE_KP);\n' >> "$home/dev/aurora/src/forecast.js"
+}
 
-    # The login shell must find `wt`, or the worktrunk plugin stays hidden.
+harbor() {
+    put harbor src/main.rs <<'RS'
+use std::collections::VecDeque;
+
+#[derive(Debug)]
+struct Ship {
+    name: &'static str,
+    length: u32,
+}
+
+/// Berths ships in order of arrival, for as long as the quay has room.
+fn berth(mut waiting: VecDeque<Ship>, mut quay: u32) -> Vec<Ship> {
+    let mut berthed = Vec::new();
+    while let Some(ship) = waiting.pop_front_if(|ship| ship.length <= quay) {
+        quay -= ship.length;
+        berthed.push(ship);
+    }
+    berthed
+}
+
+fn main() {
+    let waiting = VecDeque::from([
+        Ship { name: "Petrel", length: 40 },
+        Ship { name: "Kittiwake", length: 65 },
+        Ship { name: "Gannet", length: 90 },
+    ]);
+    for ship in berth(waiting, 120) {
+        println!("{} is in", ship.name);
+    }
+}
+RS
+    commit harbor "Berth ships in order"
+}
+
+# Builds the home folder, with aurora's tab `$1` active.
+make_home() {
+    local active_tab=$1 name dir
+    # The last film's shells may still be writing as they exit.
+    for _ in 1 2 3 4 5; do rm -rf "$home" 2>/dev/null && break; sleep 1; done
+    mkdir -p "$home/dev" "$home/.config/benches"
+    cat > "$home/.gitconfig" <<'GIT'
+[user]
+    name = Benches
+    email = film@example.com
+[core]
+    pager = cat
+[init]
+    defaultBranch = main
+[advice]
+    detachedHead = false
+GIT
+    for name in aurora harbor lighthouse field-notes skylark; do
+        HOME=$home git init -q "$home/dev/$name"
+    done
+    HOME=$home aurora
+    HOME=$home harbor
+    for name in lighthouse field-notes skylark; do
+        put "$name" README.md <<<"# $name"
+        HOME=$home commit "$name" "Start $name"
+    done
+
+    # The login shell must find `wt`, `eza` and the rest, or plugins stay hidden.
     echo "export PATH=$(dirname "$(command -v wt)"):\$PATH" > "$home/.zshenv"
-    echo "PROMPT='\$ '" > "$home/.zshrc"
+    cat > "$home/.zshrc" <<'SH'
+autoload -Uz vcs_info
+precmd() { vcs_info }
+zstyle ':vcs_info:git:*' formats '%b'
+setopt prompt_subst
+PROMPT='%F{blue}%~%f %F{magenta}${vcs_info_msg_0_}%f %F{green}❯%f '
+alias ls='eza --icons'
+SH
+    # Without its first-run popup, and with file icons.
+    for dir in "$home/.config/lazygit" "$home/Library/Application Support/lazygit"; do
+        mkdir -p "$dir"
+        printf 'startuppopupversion: 5\nlastversion: %s\n' "$lazygit_version" > "$dir/state.yml"
+        printf 'gui:\n  nerdFontsVersion: "3"\n' > "$dir/config.yml"
+    done
     cat > "$home/.vimrc" <<'VIM'
 syntax on
-set number ruler laststatus=2
+set number ruler laststatus=2 noswapfile
 hi LineNr ctermfg=8
 hi Comment ctermfg=8
 hi Statement ctermfg=5 cterm=NONE
@@ -95,40 +193,128 @@ TOML
     local shell='"command":null,"cwd":null'
     cat > "$home/.config/benches/state.json" <<JSON
 {"active":0,"sidebar_hidden":false,"full_disk_access_asked":true,"projects":[
-{"root":"$home/dev/aurora","active_tab":0,"tabs":[{"title":"editor","command":"vim src/forecast.js","cwd":null},{"title":"shell",$shell},{"title":"tests",$shell}],"tray":[{"title":"dev server","command":"while :; do sleep 60; done","cwd":null}]},
-{"root":"$home/dev/harbor","active_tab":0,"tabs":[{"title":"shell",$shell}],"tray":[]},
+{"root":"$home/dev/aurora","active_tab":$active_tab,"tabs":[{"title":"editor","command":"vim src/forecast.js","cwd":null},{"title":"shell",$shell},{"title":"tests",$shell}],"tray":[{"title":"dev server","command":"node server.js","cwd":null}]},
+{"root":"$home/dev/harbor","active_tab":0,"tabs":[{"title":"editor","command":"vim src/main.rs","cwd":null},{"title":"shell",$shell}],"tray":[]},
 {"root":"$home/dev/lighthouse","active_tab":0,"tabs":[{"title":"shell",$shell}],"tray":[]},
 {"root":"$home/dev/field-notes","active_tab":0,"tabs":[{"title":"shell",$shell}],"tray":[]}
 ]}
 JSON
 }
 
-# Restarts the drawer's dev server, which a restored layout leaves stopped, then opens the command
-# centre and types the query.
+# Script events, as `scripts/film` takes them, from `at TIME EVENT` lines on stdin.
 events() {
-    local typed=""
-    [[ -n $1 ]] && typed=$(printf ',{"t":5.6,"type":"type","text":"%s","every":0.03}' "$1")
-    printf '[{"t":0,"focus":true},{"t":3,"type":"key","name":"p","cmd":true},'
-    printf '{"t":3.3,"type":"type","text":"restart dev","every":0.02},'
-    printf '{"t":3.8,"type":"key","name":"ArrowDown"},{"t":4,"type":"key","name":"Enter"},'
-    printf '{"t":5,"type":"key","name":"p","cmd":true}%s]\n' "$typed"
+    local first=1 line
+    printf '['
+    while read -r line; do
+        [[ -z $line ]] && continue
+        ((first)) || printf ','
+        first=0
+        printf '%s' "$line"
+    done
+    printf ']\n'
+}
+key() { printf '{"t":%s,"type":"key","name":"%s"%s}\n' "$1" "$2" "${3:+,\"cmd\":true}"; }
+type_text() { printf '{"t":%s,"type":"type","text":"%s","every":0.03}\n' "$1" "$2"; }
+# Types `$2` into the command centre at `$1` and picks the row `$3` rows down.
+palette() {
+    local t=$1 row
+    key "$t" p cmd
+    type_text "$(echo "$t + 0.3" | bc)" "$2"
+    for ((row = 0; row < ${3:-0}; row++)); do key "$(echo "$t + 0.9 + $row * 0.1" | bc)" ArrowDown; done
+    key "$(echo "$t + 1.2" | bc)" Enter
+}
+# Runs `$2` in the shell at `$1`.
+run() {
+    type_text "$1" "$2"
+    key "$(echo "$1 + 0.1 + ${#2} * 0.03" | bc)" Enter
 }
 
-names=("$@")
-[[ ${#names[@]} -gt 0 ]] || names=(command-palette jump worktrees worktree-create)
-for name in "${names[@]}"; do
-    events "$(query "$name")" > "$work/$name.json"
-    # `--chrome` paints the traffic lights with a box around them, so only the lights are copied
-    # from that shot onto a plain one.
+# Each shot's events after the drawer's dev server restarts, which a restored layout leaves
+# stopped, and the time to take it at.
+shot_events() {
+    echo '{"t":0,"focus":true}'
+    [[ $1 == windows ]] || palette 3 "restart dev" 1
+    case $1 in
+        command-palette) key 5 p cmd ;;
+        jump) key 5 p cmd && type_text 5.6 sky ;;
+        worktrees) key 5 p cmd && type_text 5.6 wts ;;
+        worktree-create) key 5 p cmd && type_text 5.6 "wt moon-phase" ;;
+        find) run 5 "cat src/forecast.js" && key 6.5 f cmd && type_text 7 chance ;;
+        git) key 5 g cmd ;;
+        projects)
+            run 5 ls
+            run 6 "git log --oneline"
+            run 7.5 "curl 'localhost:$PORT/?city=oslo'"
+            run 9 "curl 'localhost:$PORT/?city=tromso'"
+            palette 10.5 "toggle drawer"
+            ;;
+        windows)
+            echo '{"t":4,"type":"key","name":"2","ctrl":true}'
+            palette 5 "move project to new window"
+            # The main window selects the next project in harbor's place.
+            echo '{"t":7.5,"type":"key","name":"1","ctrl":true,"window":"main"}'
+            ;;
+    esac
+}
+
+# Settings for each shot: aurora's active tab and when to take it.
+shot_settings() {
+    case $1 in
+        find | projects) echo "1 13" ;;
+        git) echo "0 10" ;;
+        *) echo "0 9" ;;
+    esac
+}
+
+# Films window `$3` (or the main one) of shot `$1` into `$2`, copying the traffic lights from a
+# `--chrome` run, which also paints a box around them, onto a plain one.
+film() {
+    local name=$1 out=$2 window=${3:-} settings chrome
+    read -r -a settings <<<"$(shot_settings "$name")"
     for chrome in plain chrome; do
-        flags=(--at 9 --size 960x640)
+        local flags=(--at "${settings[1]}" --size "$SIZE")
         [[ $chrome == chrome ]] && flags+=(--chrome)
-        make_home
+        [[ -n $window ]] && flags+=(--window "$window")
+        make_home "${settings[0]}"
         FILM_HOME=$home "$repo/scripts/film" "$work/$name.json" "$work/$name.$chrome.png" \
             "${flags[@]}" &>/dev/null
     done
     ffmpeg -loglevel error -y -i "$work/$name.plain.png" -i "$work/$name.chrome.png" \
-        -filter_complex "[1]crop=128:38:10:7[lights];[0][lights]overlay=10:7" \
-        "$repo/docs/images/$name.png"
+        -filter_complex "[1]crop=128:38:10:7[lights];[0][lights]overlay=10:7" "$out"
+}
+
+# Rounds the corners of window screenshot `$1` into `$2`.
+round() {
+    ffmpeg -loglevel error -y -i "$1" -vf "format=rgba,geq=r='r(X,Y)':g='g(X,Y)':b='b(X,Y)':a='if(lte(hypot(max(0,abs(X-W/2+0.5)-W/2+$RADIUS),max(0,abs(Y-H/2+0.5)-H/2+$RADIUS)),$RADIUS),alpha(X,Y),0)'" "$2"
+}
+
+# The main window behind, inactive, and harbor's window over it with a shadow.
+windows() {
+    film windows "$work/back.png"
+    film windows "$work/front.png" benches-1
+    # An inactive window's traffic lights are grey.
+    local light="lte(hypot(X-28,Y-26),15)+lte(hypot(X-74,Y-26),15)+lte(hypot(X-120,Y-26),15)"
+    ffmpeg -loglevel error -y -i "$work/back.png" -vf "format=rgba,geq=r='if($light,78,r(X,Y))':g='if($light,78,g(X,Y))':b='if($light,84,b(X,Y))':a='alpha(X,Y)'" "$work/back.grey.png"
+    round "$work/back.grey.png" "$work/back.round.png"
+    round "$work/front.png" "$work/front.round.png"
+    ffmpeg -loglevel error -y -i "$work/back.round.png" -i "$work/front.round.png" -filter_complex "
+        color=black@0:size=2600x1800,format=rgba[canvas];
+        [1]split[front][shadow];
+        [shadow]colorchannelmixer=rr=0:gg=0:bb=0:aa=0.55,pad=iw+160:ih+160:80:80:black@0,boxblur=40[shadow];
+        [canvas][0]overlay=40:40[with_back];
+        [with_back][shadow]overlay=540:420[with_shadow];
+        [with_shadow][front]overlay=620:480" -frames:v 1 "$repo/docs/images/windows.png"
+}
+
+names=("$@")
+[[ ${#names[@]} -gt 0 ]] || names=("${SHOTS[@]}")
+for name in "${names[@]}"; do
+    shot_events "$name" | events > "$work/$name.json"
+    if [[ $name == windows ]]; then
+        windows
+    else
+        film "$name" "$work/$name.png"
+        round "$work/$name.png" "$repo/docs/images/$name.png"
+    fi
     echo "docs/images/$name.png"
 done
