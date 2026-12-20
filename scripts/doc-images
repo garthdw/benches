@@ -1,0 +1,134 @@
+#!/bin/bash
+# Retakes the command centre screenshots in docs/images with `scripts/film`, from a home folder
+# made up for them: projects aurora (with two worktrees), harbor, lighthouse and field-notes, and
+# skylark for the jump command to find.
+#
+#   scripts/doc-images [NAME...]   # command-palette, jump, worktrees, worktree-create; default all
+#
+# Needs zsh, vim, git, zoxide, Worktrunk's `wt`, ffmpeg and Ghostty's Catppuccin Mocha theme.
+set -euo pipefail
+
+repo=$(cd "$(dirname "$0")/.." && pwd)
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+home=$work/home
+
+# The query typed into the command centre for each screenshot.
+query() {
+    case $1 in
+        command-palette) echo "" ;;
+        jump) echo "sky" ;;
+        worktrees) echo "wts" ;;
+        worktree-create) echo "wt moon-phase" ;;
+        *) echo "unknown screenshot: $1" >&2 && return 1 ;;
+    esac
+}
+
+git_in() { git -C "$1" -c user.name=Benches -c user.email=film@example.com "${@:2}"; }
+
+make_home() {
+    local name
+    # The last film's shells may still be writing as they exit.
+    for _ in 1 2 3 4 5; do rm -rf "$home" 2>/dev/null && break; sleep 1; done
+    mkdir -p "$home/dev" "$home/.config/benches"
+    for name in aurora harbor lighthouse field-notes skylark; do
+        git init -q -b main "$home/dev/$name"
+        echo "# $name" > "$home/dev/$name/README.md"
+    done
+    mkdir -p "$home/dev/aurora/src"
+    cat > "$home/dev/aurora/src/forecast.js" <<'JS'
+// Chance of seeing the aurora, from the planetary K-index and cloud cover.
+const VISIBLE_KP = { tromso: 2, reykjavik: 3, oslo: 5, edinburgh: 6 };
+
+export function chance(city, kp, cover) {
+  const needed = VISIBLE_KP[city];
+  if (needed === undefined) throw new Error(`Unknown city: ${city}`);
+  const strength = Math.min(1, Math.max(0, (kp - needed + 1) / 3));
+  return Number((strength * (1 - cover)).toFixed(2));
+}
+
+export function bestCity(kp, cloudCovers) {
+  return Object.entries(cloudCovers)
+    .map(([city, cover]) => ({ city, chance: chance(city, kp, cover) }))
+    .sort((a, b) => b.chance - a.chance)[0];
+}
+
+export const cities = Object.keys(VISIBLE_KP);
+JS
+    for name in aurora harbor lighthouse field-notes skylark; do
+        git_in "$home/dev/$name" add -A
+        git_in "$home/dev/$name" commit -qm "Start $name"
+    done
+    git_in "$home/dev/aurora" worktree add -q -b dark-mode ../aurora.dark-mode
+    git_in "$home/dev/aurora" worktree add -q -b hourly-forecast ../aurora.hourly-forecast
+
+    # The login shell must find `wt`, or the worktrunk plugin stays hidden.
+    echo "export PATH=$(dirname "$(command -v wt)"):\$PATH" > "$home/.zshenv"
+    echo "PROMPT='\$ '" > "$home/.zshrc"
+    cat > "$home/.vimrc" <<'VIM'
+syntax on
+set number ruler laststatus=2
+hi LineNr ctermfg=8
+hi Comment ctermfg=8
+hi Statement ctermfg=5 cterm=NONE
+hi Keyword ctermfg=5
+hi Type ctermfg=5 cterm=NONE
+hi PreProc ctermfg=5
+hi Identifier ctermfg=4 cterm=NONE
+hi Function ctermfg=4
+hi Constant ctermfg=3
+hi String ctermfg=2
+hi Special ctermfg=6
+hi StatusLine ctermfg=7 ctermbg=0 cterm=NONE
+VIM
+    cat > "$home/.config/benches/config.toml" <<TOML
+shell = "$(command -v zsh)"
+working-directory = "$home/dev"
+theme = "Catppuccin Mocha"
+jump-command = "zoxide query"
+
+[font]
+size = 14
+TOML
+    HOME=$home zoxide add "$home/dev/skylark"
+
+    local shell='"command":null,"cwd":null'
+    cat > "$home/.config/benches/state.json" <<JSON
+{"active":0,"sidebar_hidden":false,"full_disk_access_asked":true,"projects":[
+{"root":"$home/dev/aurora","active_tab":0,"tabs":[{"title":"editor","command":"vim src/forecast.js","cwd":null},{"title":"shell",$shell},{"title":"tests",$shell}],"tray":[{"title":"dev server","command":"while :; do sleep 60; done","cwd":null}]},
+{"root":"$home/dev/harbor","active_tab":0,"tabs":[{"title":"shell",$shell}],"tray":[]},
+{"root":"$home/dev/lighthouse","active_tab":0,"tabs":[{"title":"shell",$shell}],"tray":[]},
+{"root":"$home/dev/field-notes","active_tab":0,"tabs":[{"title":"shell",$shell}],"tray":[]}
+]}
+JSON
+}
+
+# Restarts the drawer's dev server, which a restored layout leaves stopped, then opens the command
+# centre and types the query.
+events() {
+    local typed=""
+    [[ -n $1 ]] && typed=$(printf ',{"t":5.6,"type":"type","text":"%s","every":0.03}' "$1")
+    printf '[{"t":0,"focus":true},{"t":3,"type":"key","name":"p","cmd":true},'
+    printf '{"t":3.3,"type":"type","text":"restart dev","every":0.02},'
+    printf '{"t":3.8,"type":"key","name":"ArrowDown"},{"t":4,"type":"key","name":"Enter"},'
+    printf '{"t":5,"type":"key","name":"p","cmd":true}%s]\n' "$typed"
+}
+
+names=("$@")
+[[ ${#names[@]} -gt 0 ]] || names=(command-palette jump worktrees worktree-create)
+for name in "${names[@]}"; do
+    events "$(query "$name")" > "$work/$name.json"
+    # `--chrome` paints the traffic lights with a box around them, so only the lights are copied
+    # from that shot onto a plain one.
+    for chrome in plain chrome; do
+        flags=(--at 9 --size 960x640)
+        [[ $chrome == chrome ]] && flags+=(--chrome)
+        make_home
+        FILM_HOME=$home "$repo/scripts/film" "$work/$name.json" "$work/$name.$chrome.png" \
+            "${flags[@]}" &>/dev/null
+    done
+    ffmpeg -loglevel error -y -i "$work/$name.plain.png" -i "$work/$name.chrome.png" \
+        -filter_complex "[1]crop=128:38:10:7[lights];[0][lights]overlay=10:7" \
+        "$repo/docs/images/$name.png"
+    echo "docs/images/$name.png"
+done
