@@ -254,7 +254,7 @@ pub(crate) struct Here<'a> {
 
 impl Here<'_> {
     /// Whether a contribution with these conditions is offered.
-    fn holds(&self, when: Option<When>, files: &[String]) -> bool {
+    pub(crate) fn holds(&self, when: Option<When>, files: &[String]) -> bool {
         let when = match when {
             None => true,
             Some(When::Project) => self.workspace.project().is_some(),
@@ -697,7 +697,7 @@ fn spawn_call<T: Send + 'static>(
     }))
 }
 
-fn context(state: &State) -> Context {
+pub(crate) fn context(state: &State) -> Context {
     let info = |project: &Project| ProjectInfo {
         root: project.root.clone(),
         name: project.name.clone(),

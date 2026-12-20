@@ -1,14 +1,16 @@
+use std::borrow::Cow;
 use std::path::PathBuf;
 use std::rc::Rc;
 
+use benches_plugin::{PanelButton, PanelRow, PanelSection, Tone};
 use libghostty_vt::color::Rgb;
 use libghostty_vt::mouse;
 use rune::color::srgb_decode;
 use rune::tok;
 use rune::{
-    Anim, Color, Cursor, Cx, Drag, El, Icon, ImePurpose, IntoTextStr, Phase, PointerButton,
-    PointerEvent, PopupItem, PopupMenu, PressActivation, Span, SystemMaterial, Transition, Tx,
-    WheelEvent, WindowBackdrop, col, effect, el, icon, row, text,
+    Anim, Color, Cursor, Cx, Drag, El, GrowthSpec, Icon, ImePurpose, IntoTextStr, Phase,
+    PointerButton, PointerEvent, PopupItem, PopupMenu, PressActivation, ScrollSpec, Span,
+    SystemMaterial, Transition, Tx, WheelEvent, WindowBackdrop, col, effect, el, icon, row, text,
 };
 
 use crate::app::{
@@ -20,6 +22,7 @@ use crate::find;
 use crate::input::{self, focus_on_press, pointer_phase, send_pointer};
 use crate::keymap::{Command, chord_hint};
 use crate::palette::{self, open_palette};
+use crate::panel::{self, Line};
 use crate::render;
 use crate::reorder::List;
 use crate::session::{Attention, Session};
@@ -1374,8 +1377,217 @@ pub(crate) fn view(state: &State, cx: &mut Cx<State>) -> El {
         })
         .child(sidebar(state, cx, &theme, accent, &areas))
         .child(terminal)
+        .children(plugin_panel(state, &theme))
         .children(palette);
     drag::drop_target(root, state, cx, &theme, areas)
+}
+
+const PANEL_WIDTH: f32 = 320.0;
+
+/// The active project's plugin panel, docked to the right of the terminals, drawn from the view
+/// its plugin pushed.
+fn plugin_panel(state: &State, theme: &tok::Theme) -> Option<El> {
+    let panel = state.panels.active(state)?;
+    let focused = state.panels.focused;
+    let toggle = panel.toggle.clone();
+    let close = small_button(theme, "panel-close", "×", "Close panel")
+        .on_press(move |state: &mut State| panel::toggle_panel(state, &toggle));
+    let header = row()
+        .key("panel-header")
+        .h(TAB_STRIP_HEIGHT)
+        .px(12.0)
+        .items_center()
+        .gap(8.0)
+        .child(
+            text(panel.toggle.title.clone())
+                .color(if focused {
+                    theme.text
+                } else {
+                    theme.text_secondary
+                })
+                .truncate(),
+        )
+        .child(el().grow(1.0))
+        .child(close);
+    let view = panel.view.as_ref();
+    let status = view
+        .and_then(|view| view.status.clone())
+        .or_else(|| (view.is_none() && panel.ended.is_none()).then(|| "Loading…".to_owned()));
+    let status = status.map(|status| {
+        el().key("panel-status")
+            .px(12.0)
+            .pb(8.0)
+            .child(text(status).color(theme.text_secondary).truncate())
+    });
+    let error = panel.error.clone().map(|error| {
+        el().key("panel-error")
+            .px(12.0)
+            .pb(8.0)
+            .child(text(error).color(danger()))
+    });
+    let ended = panel.ended.clone().map(|why| {
+        col()
+            .key("panel-ended")
+            .px(12.0)
+            .pb(8.0)
+            .gap(6.0)
+            .child(text(format!("Stopped: {why}")).color(danger()))
+            .child(
+                row().child(
+                    small_button(theme, "panel-reopen", "Reopen", "Reopen panel")
+                        .on_press(|state: &mut State| panel::reopen_panel(state)),
+                ),
+            )
+    });
+    let lines = panel.lines.len();
+    Some(
+        col()
+            .key("plugin-panel")
+            .w(PANEL_WIDTH)
+            .h_full()
+            .min_h(0.0)
+            .fill(theme.card)
+            .border(1.0, theme.card_border)
+            .on_press(|state: &mut State| state.panels.focused = true)
+            .child(header)
+            .children(status)
+            .children(error)
+            .children(ended)
+            .child(
+                col()
+                    .key("panel-body")
+                    .grow(1.0)
+                    .min_h(0.0)
+                    .scroll(ScrollSpec::default())
+                    .pb(12.0)
+                    .child(
+                        col()
+                            .key("panel-lines")
+                            .growth(GrowthSpec::default())
+                            .virtual_rows(
+                                lines,
+                                PANEL_LINE_HEIGHT,
+                                |state: &State, index| {
+                                    let panel = state.panels.active(state);
+                                    let line = panel.and_then(|panel| panel.lines.get(index));
+                                    line.map_or(Cow::Borrowed(""), |(_, key)| Cow::Borrowed(key))
+                                },
+                                panel_line,
+                            ),
+                    ),
+            ),
+    )
+}
+
+const PANEL_LINE_HEIGHT: f32 = 26.0;
+
+/// Line `index` of the active panel's list: a section's title or one of its rows.
+fn panel_line(state: &State, index: usize) -> El {
+    let theme = chrome_theme(state.theme().background);
+    let Some(panel) = state.panels.active(state) else {
+        return el();
+    };
+    let view = panel.view.as_ref();
+    match panel.lines.get(index).map(|(line, _)| *line) {
+        Some(Line::Title(section)) => {
+            let Some(section) = view.and_then(|view| view.sections.get(section)) else {
+                return el();
+            };
+            panel_title(&theme, index, section)
+        }
+        Some(Line::Row(section, at)) => {
+            let panel_row = view
+                .and_then(|view| view.sections.get(section))
+                .and_then(|found| found.rows.get(at));
+            let Some(panel_row) = panel_row else {
+                return el();
+            };
+            let selected = state.panels.focused
+                && panel.selected.as_ref() == Some(&(section, panel_row.key.clone()));
+            panel_row_line(&theme, section, panel_row, selected)
+        }
+        None => el(),
+    }
+}
+
+fn small_button(theme: &tok::Theme, key: &str, label: &str, description: &str) -> El {
+    reactive(theme, el())
+        .key(key.to_owned())
+        .role("button")
+        .label(description.to_owned())
+        .px(8.0)
+        .py(2.0)
+        .radius(4.0)
+        .child(text(label.to_owned()).color(theme.text_secondary))
+}
+
+fn panel_title(theme: &tok::Theme, index: usize, section: &PanelSection) -> El {
+    let action = section.action.clone().map(|button| {
+        let PanelButton { label, data, enter } = button;
+        small_button(theme, &format!("panel-{index}-action"), &label, &label).on_press(
+            move |state: &mut State, tx: &mut Tx| {
+                panel::activate(state, &enter, data.clone(), tx);
+            },
+        )
+    });
+    row()
+        .px(12.0)
+        .pt(10.0)
+        .pb(4.0)
+        .items_center()
+        .child(
+            text(section.title.clone())
+                .color(theme.text_secondary)
+                .truncate(),
+        )
+        .child(el().grow(1.0))
+        .children(action)
+}
+
+fn panel_row_line(theme: &tok::Theme, section: usize, panel_row: &PanelRow, selected: bool) -> El {
+    let badge = panel_row
+        .badge
+        .as_ref()
+        .map(|badge| text(badge.text.clone()).color(tone_color(theme, badge.tone)));
+    let detail = (panel_row.detail.clone())
+        .map(|detail| text(detail).color(theme.text_secondary).truncate());
+    let line = row()
+        .role("button")
+        .label(panel_row.label.clone())
+        .pl(12.0 + f32::from(panel_row.depth) * 12.0)
+        .pr(12.0)
+        .py(3.0)
+        .gap(8.0)
+        .items_center()
+        .fill(if selected {
+            theme.control_off
+        } else {
+            Color::TRANSPARENT
+        })
+        .children(badge)
+        .child(text(panel_row.label.clone()).color(theme.text).truncate())
+        .children(detail);
+    let (key, enter, data) = (
+        panel_row.key.clone(),
+        panel_row.enter.clone(),
+        panel_row.data.clone(),
+    );
+    reactive(theme, line).on_press(move |state: &mut State, tx: &mut Tx| {
+        panel::select(state, section, &key);
+        if let Some(enter) = &enter {
+            panel::activate(state, enter, data.clone(), tx);
+        }
+    })
+}
+
+fn tone_color(theme: &tok::Theme, tone: Tone) -> Color {
+    match tone {
+        Tone::Plain => theme.text_secondary,
+        Tone::Added => rune::color::oklch(0.72, 0.17, 145.0),
+        Tone::Changed => rune::color::oklch(0.78, 0.15, 80.0),
+        Tone::Removed => danger(),
+        Tone::Conflict => rune::color::oklch(0.68, 0.2, 330.0),
+    }
 }
 
 pub(crate) fn window_title(workspace: &Workspace) -> String {

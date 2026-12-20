@@ -19,6 +19,7 @@ use crate::palette::{
     Palette, open_palette, poll_busy, poll_folders, poll_history, poll_loading, poll_page,
     poll_page_query, poll_prefix, poll_selection,
 };
+use crate::panel::{self, Panels, poll_panels};
 use crate::plugins::poll_plugins;
 use crate::render::TerminalSource;
 use crate::reorder::List;
@@ -116,6 +117,8 @@ pub(crate) struct State {
     pub(crate) reload_toast: ReloadToast,
     /// The plugins' generation this window last showed.
     pub(crate) plugins_shown: u64,
+    /// The plugin panels docked beside the terminals.
+    pub(crate) panels: Panels,
     /// Where to grant Full Disk Access, while the notice asking for it shows.
     pub(crate) full_disk_access: Option<Link>,
     pub(crate) full_disk_access_asked: bool,
@@ -165,6 +168,7 @@ impl Default for State {
             config_error: Default::default(),
             reload_toast: Default::default(),
             plugins_shown: Default::default(),
+            panels: Panels::default(),
             full_disk_access: Default::default(),
             full_disk_access_asked: Default::default(),
             font_zoom: Default::default(),
@@ -838,6 +842,7 @@ pub(crate) fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     changed |= poll_page_query(state, now, tx);
     changed |= poll_find(state, active);
     changed |= poll_page(state, tx);
+    changed |= poll_panels(state, tx);
     changed |= poll_busy(state, tx);
     changed |= poll_loading(state, now, tx);
     changed |= poll_history(state);
@@ -1084,6 +1089,9 @@ pub(crate) fn on_key(state: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     // A focused field, such as the command centre's, keeps the keys its editor didn't take.
     if tx.focused().is_some() {
         return false;
+    }
+    if panel::on_key(state, event, tx) {
+        return true;
     }
     if pressed(COPY.here(), event, tx) {
         if let Some(session) = state.session() {

@@ -13,6 +13,7 @@ use rune::{
 use crate::app::{State, open_project, open_tab, open_tray, run_command, tray_action};
 use crate::jump;
 use crate::keymap::{COMMANDS, Command, chord_hint, field_shortcut};
+use crate::panel::{self, PanelToggle};
 use crate::plugins::{self, Here, PluginCall, ProjectFiles, QueryRows};
 use crate::view::{danger, keycap, pill_spans};
 use crate::workspace::{Status, Workspace};
@@ -444,6 +445,8 @@ pub(crate) enum Action {
     Run(String),
     Tray(String),
     Plugin(PluginCall),
+    /// Opens a plugin's panel, or closes it if it is open.
+    Panel(PanelToggle),
     /// Runs a plugin's effects, under this label.
     Effects(String, Vec<Effect>),
     /// Runs the effects of a plugin prefix's row without the plugin, under this label.
@@ -515,6 +518,7 @@ impl Action {
                 format!("Run “{}” in the tray", history::flattened(command))
             }
             Action::Plugin(call) => call.label.clone(),
+            Action::Panel(toggle) => format!("Toggle {}", toggle.title),
             Action::Effects(label, _) | Action::Prefix(label, _) => label.clone(),
             Action::PrefixRow(row, _) => row.shown(),
         }
@@ -661,6 +665,7 @@ pub(crate) fn palette_actions(
         .map(|spec| (spec.label.to_owned(), Action::Command(spec.command)));
     let from_plugins = plugins::command_actions(plugins, here)
         .into_iter()
+        .chain(panel::panel_actions(plugins, here))
         .map(|action| (action.label(&config.working_directory), action));
     let mut matched: Vec<(String, Action, Match)> = built_in
         .chain(from_plugins)
@@ -880,6 +885,7 @@ pub(crate) fn run_action(state: &mut State, action: &Action, tx: &mut Tx) {
         Action::Run(command) => open_tab(state, &history::flattened(command), Some(command), None),
         Action::Tray(command) => open_tray(state, command, None),
         Action::Plugin(call) => plugins::invoke(state, call, tx),
+        Action::Panel(toggle) => panel::toggle_panel(state, toggle),
         Action::Effects(_, effects) | Action::Prefix(_, effects) => {
             plugins::run_effects(state, effects, tx)
         }

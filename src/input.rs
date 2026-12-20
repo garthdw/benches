@@ -221,6 +221,9 @@ pub(crate) fn pointer_phase(phase: Phase) -> PointerPhase {
 
 /// Pressing a terminal that doesn't have the keys gives it them.
 pub(crate) fn focus_on_press(state: &mut State, pane: Pane, phase: PointerPhase, tx: &mut Tx) {
+    if phase == PointerPhase::Press {
+        state.panels.focused = false;
+    }
     let pressed = pane
         .session(&state.workspace)
         .map(Session::id)

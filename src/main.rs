@@ -5,6 +5,7 @@ mod input;
 mod jump;
 mod keymap;
 mod palette;
+mod panel;
 mod plugins;
 mod render;
 mod reorder;
