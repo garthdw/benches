@@ -15,7 +15,7 @@ use benches_core::process::Cancel;
 use benches_platform::Link;
 use benches_plugin::{
     Answer, Context, Effect, Enter, Filter, Manifest, Method, ProjectInfo, Request, Response, Row,
-    Subject, SubjectKind, When,
+    RowIcon, Subject, SubjectKind, When,
 };
 use rune::Tx;
 use serde_json::Value;
@@ -37,6 +37,8 @@ pub(crate) struct PluginCall {
     /// The contribution the plugin is invoked with.
     pub(crate) contribution: String,
     pub(crate) label: String,
+    /// The contribution's icon, which the rows it answers with take unless they set their own.
+    pub(crate) icon: Option<RowIcon>,
     pub(crate) arg: Option<String>,
     pub(crate) subject: Option<Subject>,
     /// A page row's `data`, echoed back.
@@ -67,6 +69,7 @@ impl PluginCall {
             plugin: plugin.name().to_owned(),
             contribution: contribution.to_owned(),
             label,
+            icon: None,
             arg: None,
             subject: None,
             data: None,
@@ -354,9 +357,14 @@ fn prefix_rows(query: &str, plugins: &[Plugin], here: Here) -> Vec<(bool, Action
             let action = match &prefix.tray {
                 Some(tray) => {
                     let command = fill_in(tray, &[("{arg}", arg)]);
-                    Action::Prefix(label, vec![Effect::OpenTray { command, cwd: None }])
+                    Action::Prefix {
+                        label,
+                        icon: prefix.icon,
+                        effects: vec![Effect::OpenTray { command, cwd: None }],
+                    }
                 }
                 None => Action::Plugin(PluginCall {
+                    icon: prefix.icon,
                     arg: Some(arg.to_owned()),
                     ..PluginCall::new(
                         plugin,
@@ -411,17 +419,24 @@ pub(crate) fn command_actions(plugins: &[Plugin], here: Here) -> Vec<Action> {
             let label = command.label.clone();
             // The manifest check leaves exactly one of `invoke` and `fill`.
             actions.push(match &command.invoke {
-                Some(invoke) => Action::Plugin(PluginCall::new(
-                    plugin,
-                    invoke,
-                    label,
-                    &command.busy,
-                    &command.loading,
-                    command.timeout.as_deref(),
-                )),
+                Some(invoke) => Action::Plugin(PluginCall {
+                    icon: command.icon,
+                    ..PluginCall::new(
+                        plugin,
+                        invoke,
+                        label,
+                        &command.busy,
+                        &command.loading,
+                        command.timeout.as_deref(),
+                    )
+                }),
                 None => {
                     let text = command.fill.clone().unwrap_or_default();
-                    Action::Effects(label, vec![Effect::Fill { text }])
+                    Action::Effects {
+                        label,
+                        icon: command.icon,
+                        effects: vec![Effect::Fill { text }],
+                    }
                 }
             });
         }
@@ -713,7 +728,11 @@ fn context(state: &State) -> Context {
 
 fn outcome(response: Response, call: &PluginCall) -> Result<Outcome> {
     match response.answer {
-        Answer::Effects(effects) => Ok(Outcome::Run(Action::Effects(call.label.clone(), effects))),
+        Answer::Effects(effects) => Ok(Outcome::Run(Action::Effects {
+            label: call.label.clone(),
+            icon: call.icon,
+            effects,
+        })),
         Answer::Rows(rows) => Ok(Outcome::Rows {
             rows: rows.into_iter().map(|row| page_row(row, call)).collect(),
             requery: (response.filter == Filter::Plugin).then(|| call.clone()),
@@ -728,11 +747,17 @@ fn outcome(response: Response, call: &PluginCall) -> Result<Outcome> {
 
 /// A row of a page `call` answered, whose own invoke goes to the same plugin.
 fn page_row(row: Row, call: &PluginCall) -> PageRow {
+    let icon = row.icon.or(call.icon);
     let action = |enter| match enter {
-        Enter::Effects(effects) => Action::Effects(row.label.clone(), effects),
+        Enter::Effects(effects) => Action::Effects {
+            label: row.label.clone(),
+            icon,
+            effects,
+        },
         Enter::Invoke { invoke } => Action::Plugin(PluginCall {
             contribution: invoke,
             label: row.label.clone(),
+            icon,
             arg: None,
             data: row.data.clone(),
             ..call.clone()
@@ -1125,6 +1150,36 @@ esac"#;
         assert_eq!(request.contribution, "open");
         assert_eq!(request.data, Some(serde_json::json!({"n": 1})));
         assert_eq!(request.context.project.unwrap().name, "benches");
+    }
+
+    #[test]
+    fn page_rows_take_their_contributions_icon_unless_they_name_their_own() {
+        let call = |icon| PluginCall {
+            plugin: "stub".to_owned(),
+            contribution: "list".to_owned(),
+            label: "Browse stub things".to_owned(),
+            icon,
+            arg: None,
+            subject: None,
+            data: None,
+            busy: None,
+            loading: None,
+            timeout: Duration::from_secs(5),
+        };
+        let icon = |row: serde_json::Value, icon| {
+            let row = serde_json::from_value(row).unwrap();
+            page_row(row, &call(icon)).action.icon()
+        };
+        let effects = serde_json::json!({"label": "main", "enter": []});
+        let invoke = serde_json::json!({"label": "main", "enter": {"invoke": "open"}});
+        let own = serde_json::json!({"label": "main", "icon": "folder", "enter": []});
+        assert_eq!(
+            icon(effects.clone(), Some(RowIcon::Branch)),
+            RowIcon::Branch
+        );
+        assert_eq!(icon(invoke, Some(RowIcon::Branch)), RowIcon::Branch);
+        assert_eq!(icon(own, Some(RowIcon::Branch)), RowIcon::Folder);
+        assert_eq!(icon(effects, None), RowIcon::Plugin);
     }
 
     #[test]
@@ -1592,6 +1647,7 @@ printf '{{"id":%s,"subjects":[{{"folder":{{"path":"/dev"}}}},{{"folder":{{"path"
             );
             assert_eq!(call.loading.as_deref(), Some("Loading worktrees…"));
             assert_eq!(call.busy, None);
+            assert_eq!(call.icon, Some(RowIcon::Branch));
         }
         for query in ["wtsx", "wtsx a"] {
             assert_eq!(worktrunk_call(query, &workspace), None, "{query:?}");

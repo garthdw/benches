@@ -49,6 +49,7 @@ A `[[command]]` is a row in the command centre, ranked with Benches' own command
 |---------|-------------|
 | `id` | The command's id. |
 | `label` | The row's text. |
+| `icon` | The [icon](#icons) before the label, and before the labels of the rows that its `invoke` answers with. Defaults to `plugin`. |
 | `when` | When to offer the command. See [Conditions](#conditions). |
 | `files` | Names of files or folders, such as `["justfile", "Justfile"]`. Benches offers the command only when the current project's root holds one of them. See [Conditions](#conditions). |
 | `invoke` | The `contribution` to send the plugin when you pick the row. |
@@ -68,6 +69,7 @@ A `[[prefix]]` offers a row once the query starts with `prefix`, and the rest of
 | `arg` | A regular expression that the rest of the query must match. Defaults to `^$`, so that the prefix matches only itself. |
 | `label` | The row's text. `{arg}` becomes the rest of the query, trimmed, and `{project.name}` the current project's name. |
 | `label_with_arg` | The row's text when `{arg}` isn't empty. Defaults to `label`. |
+| `icon` | As for a command. |
 | `dynamic` | With `true`, Benches sends a `query` request with `{arg}` once typing pauses, and the rows of the answer replace this row. With the default `"filter":"host"`, Benches keeps the rows while the command centre stays open and filters them by `{arg}`. With `"filter":"plugin"`, it asks again as `{arg}` changes and keeps the plugin's order. Defaults to `false`. |
 | `tray` | A command to run in the drawer instead, without running the plugin, such as `just {arg}`. See below. |
 | `when` | When to offer the row. |
@@ -127,6 +129,21 @@ files = ["justfile", "Justfile", ".justfile"]
 ```
 
 Benches looks for the files once each time the command centre opens. A file that you create while it's open counts the next time that you open it.
+
+### Icons
+
+Every row in the command centre starts with an icon that says what it is, so a plugin's rows stand apart from Benches' commands, folders and tabs. `icon` takes one of these:
+
+| Value | For |
+|-------|-----|
+| `branch` | A git branch or worktree. |
+| `command` | A command, as Benches' own commands show. |
+| `drawer` | Something that runs in the drawer. |
+| `folder` | A folder. |
+| `plugin` | Anything else. The default. |
+| `project` | An open project. |
+| `tab` | A tab. |
+| `terminal` | A command that runs in a new tab. |
 
 ## Protocol
 
@@ -191,6 +208,7 @@ With `"filter":"host"`, Benches ranks the rows against what you type, by their `
 |-------|-------------|
 | `label` | The row's text. |
 | `detail` | Text shown dimmed after the label. |
+| `icon` | The [icon](#icons) before the label. Defaults to the `icon` of the command or prefix that answered. |
 | `keywords` | Words that match what you type without showing, such as a full path. A match on a keyword ranks below a match on the label. |
 | `data` | Any JSON, sent back as the request's `data` when `enter` invokes the plugin. |
 | `enter` | What picking the row does: a list of effects, or `{"invoke":"CONTRIBUTION"}` to send the plugin another request. |

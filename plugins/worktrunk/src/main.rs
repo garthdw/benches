@@ -6,8 +6,8 @@ use std::process::{Command, Output};
 
 use anyhow::{Context, Result, anyhow, bail};
 use benches_plugin::{
-    Alternative, Answer, Cancel, Effect, Enter, Request, Row, Subject, abbreviate_home, command,
-    serve, strip_escapes,
+    Alternative, Answer, Cancel, Effect, Enter, Request, Row, RowIcon, Subject, abbreviate_home,
+    command, serve, strip_escapes,
 };
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
@@ -96,6 +96,7 @@ fn rows(wt: &Wt, root: &Path) -> Vec<Row> {
             ),
             detail: None,
             keywords: Vec::new(),
+            icon: Some(RowIcon::Branch),
             data: None,
             alt: Some(Alternative {
                 hint: "move this project here".to_owned(),
