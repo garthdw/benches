@@ -3,7 +3,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
-use libghostty_vt::color::Rgb;
+use libghostty_vt::color::{Palette, Rgb};
 use libghostty_vt::mode::Mode;
 use libghostty_vt::render::{CellIteration, CellIterator, Colors, Dirty, RowIterator};
 use libghostty_vt::screen::{CellContentTag, CellWide, Screen, cell};
@@ -819,11 +819,21 @@ pub fn new_terminal(cols: u16, rows: u16) -> Result<Terminal<'static>> {
     Ok(terminal)
 }
 
-pub(crate) fn apply_theme(terminal: &mut Terminal<'_>, theme: &Theme) -> Result<()> {
+/// The 256-colour palette terminals get with `theme`, for text drawn outside them in its colours.
+pub fn theme_palette(theme: &Theme) -> Result<[[u8; 3]; 256]> {
+    Ok(themed_palette(&new_terminal(1, 1)?, theme)?.0.map(rgb))
+}
+
+fn themed_palette(terminal: &Terminal<'_>, theme: &Theme) -> Result<Palette> {
     let mut palette = terminal.default_color_palette()?;
     for &(index, color) in &theme.palette {
         palette.0[usize::from(index)] = color;
     }
+    Ok(palette)
+}
+
+pub(crate) fn apply_theme(terminal: &mut Terminal<'_>, theme: &Theme) -> Result<()> {
+    let palette = themed_palette(terminal, theme)?;
     terminal
         .set_default_fg_color(Some(theme.foreground))?
         .set_default_bg_color(Some(theme.background))?

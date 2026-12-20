@@ -5,10 +5,14 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, mpsc};
 
 use anyhow::{Result, anyhow, bail};
+use benches_core::LogErr;
+use benches_core::config::Theme;
+use benches_core::grid::theme_palette;
 use benches_core::plugins::{self, PanelEvent, Plugin};
 use benches_core::process::Cancel;
 use benches_plugin::{
-    Answer, Context, Effect, Enter, Method, PanelView, ProjectInfo, Request, Response,
+    Answer, Context, Effect, Enter, Method, PanelRow, PanelView, ProjectInfo, Request, Response,
+    TextColor,
 };
 use rune::{Key, KeyEvent, Tx};
 use serde_json::Value;
@@ -49,6 +53,8 @@ pub(crate) struct Panels {
     open: Vec<OpenPanel>,
     /// Whether keys go to the active project's panel rather than its terminal.
     pub(crate) focused: bool,
+    /// The terminal palette of the theme the panels' detail text was last drawn in.
+    palette: Option<(Theme, [[u8; 3]; 256])>,
 }
 
 impl Panels {
@@ -56,6 +62,17 @@ impl Panels {
     pub(crate) fn active(&self, state: &State) -> Option<&OpenPanel> {
         let root = &state.workspace.project()?.root;
         self.open.iter().find(|panel| panel.root == *root)
+    }
+
+    /// The colour of `color` in the terminal theme.
+    pub(crate) fn color(&self, color: TextColor) -> Option<[u8; 3]> {
+        match color {
+            TextColor::Rgb(rgb) => Some(rgb),
+            TextColor::Palette(index) => {
+                let (_, palette) = self.palette.as_ref()?;
+                palette.get(usize::from(index)).copied()
+            }
+        }
     }
 
     fn active_index(state: &State) -> Option<usize> {
@@ -113,6 +130,11 @@ impl OpenPanel {
             })
             .collect();
         self.view = Some(view);
+    }
+
+    fn row(&self, (section, key): &(usize, String)) -> Option<&PanelRow> {
+        let rows = &self.view.as_ref()?.sections.get(*section)?.rows;
+        rows.iter().find(|row| row.key == *key)
     }
 }
 
@@ -205,6 +227,7 @@ fn open_panel(state: &State, toggle: PanelToggle, root: &Path) -> Result<OpenPan
     let id = plugins::next_request_id();
     let request = Request {
         method: Method::Open,
+        columns: Some(detail_columns(state)),
         context,
         ..Request::new(id, toggle.contribution.clone())
     };
@@ -262,6 +285,17 @@ pub(crate) fn poll_panels(state: &mut State, tx: &mut Tx) -> bool {
         .retain(|panel| roots.contains(&panel.root));
     let mut changed = state.panels.open.len() != before;
     changed |= reopen_reloaded(state);
+    let theme = state.theme();
+    if state
+        .panels
+        .palette
+        .as_ref()
+        .is_none_or(|(of, _)| of != theme)
+        && let Some(palette) = theme_palette(theme).log_err("resolve the panel palette")
+    {
+        state.panels.palette = Some((theme.clone(), palette));
+        changed = true;
+    }
     let mut answers = Vec::new();
     for panel in &mut state.panels.open {
         let heard = std::mem::take(&mut *lock(&panel.heard));
@@ -355,6 +389,7 @@ pub(crate) fn activate(state: &mut State, enter: &Enter, data: Option<Value>, tx
     let request = Request {
         data,
         panel: Some(panel.id),
+        columns: Some(detail_columns(state)),
         context: context(state),
         ..Request::new(plugins::next_request_id(), invoke)
     };
@@ -380,11 +415,48 @@ pub(crate) fn row_key(section: usize, key: &str) -> String {
     format!("panel-{section}-row-{key}")
 }
 
-/// Selects the row a click landed on, and gives the panel the keys.
-pub(crate) fn select(state: &mut State, section: usize, key: &str) {
+/// How many monospace cells wide the active panel's detail is.
+fn detail_columns(state: &State) -> u16 {
+    crate::view::detail_columns(state.panel_width)
+}
+
+/// Selects a row of the active panel, and does what selecting it does.
+pub(crate) fn select(state: &mut State, section: usize, key: &str, tx: &mut Tx) {
+    let Some(index) = Panels::active_index(state) else {
+        return;
+    };
+    let panel = &mut state.panels.open[index];
+    let selected = (section, key.to_owned());
+    let select =
+        (panel.row(&selected)).and_then(|row| Some((row.select.clone()?, row.data.clone())));
+    panel.selected = Some(selected);
+    if let Some((select, data)) = select {
+        activate(state, &select, data, tx);
+    }
+}
+
+/// Does what ↵ on the active panel's selected row does.
+fn enter(state: &mut State, tx: &mut Tx) {
+    let row = Panels::active_index(state).and_then(|index| {
+        let panel = &state.panels.open[index];
+        panel.row(panel.selected.as_ref()?)
+    });
+    if let Some((enter, data)) = row.and_then(|row| Some((row.enter.clone()?, row.data.clone()))) {
+        activate(state, &enter, data, tx);
+    }
+}
+
+/// What clicking a row does: selects it and gives the panel the keys, and presses it when it
+/// has nothing to show on selection.
+pub(crate) fn click_row(state: &mut State, section: usize, key: &str, tx: &mut Tx) {
     state.panels.focused = true;
-    if let Some(index) = Panels::active_index(state) {
-        state.panels.open[index].selected = Some((section, key.to_owned()));
+    select(state, section, key, tx);
+    let shows = state
+        .panels
+        .active(state)
+        .and_then(|panel| panel.row(&(section, key.to_owned())));
+    if shows.is_some_and(|row| row.select.is_none()) {
+        enter(state, tx);
     }
 }
 
@@ -417,21 +489,12 @@ pub(crate) fn on_key(state: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
             };
             let (section, key) = rows[next];
             tx.scroll_into_view(row_key(section, key));
-            panel.selected = Some((section, key.to_owned()));
-        }
-        Key::Enter => {
-            let row = (panel.view.as_ref()).zip(panel.selected.as_ref()).and_then(
-                |(view, (section, key))| {
-                    let rows = &view.sections.get(*section)?.rows;
-                    rows.iter().find(|row| row.key == *key)
-                },
-            );
-            if let Some((enter, data)) =
-                row.and_then(|row| Some((row.enter.clone()?, row.data.clone())))
-            {
-                activate(state, &enter, data, tx);
+            if Some(next) != at {
+                let key = key.to_owned();
+                select(state, section, &key, tx);
             }
         }
+        Key::Enter => enter(state, tx),
         _ => {}
     }
     true
@@ -474,8 +537,28 @@ title = "Changes"
     esac
 done"#;
 
-    fn stub() -> (tempfile::TempDir, Vec<Plugin>) {
-        let dir = stub_plugin(MANIFEST, SCRIPT);
+    /// As `SCRIPT`, with rows that show a diff when selected and stage when pressed.
+    const DETAIL_SCRIPT: &str = r#"while read -r line; do
+    id=$(printf '%s' "$line" | sed 's/.*"id":\([0-9]*\).*/\1/')
+    panel=$(printf '%s' "$line" | sed 's/.*"panel":\([0-9]*\).*/\1/')
+    rows='[{"key":"a","label":"a.rs","badge":{"text":"M"},"data":"a","enter":{"invoke":"stage"},"select":{"invoke":"show"}},{"key":"b","label":"b.rs","badge":{"text":"M"},"data":"b","enter":{"invoke":"stage"},"select":{"invoke":"show"}}]'
+    case "$line" in
+    *'"method":"open"'*)
+        printf '{"panel":%s,"view":{"sections":[{"title":"Files","rows":%s}]}}\n' "$id" "$rows"
+        printf '{"id":%s,"effects":[]}\n' "$id" ;;
+    *'"method":"close"'*) ;;
+    *'"contribution":"show"'*)
+        echo "$line" >> invokes
+        printf '{"panel":%s,"view":{"sections":[{"title":"Files","rows":%s}],"detail":{"title":"diff","lines":[{"text":"@@ -1 +1 @@"},{"text":"+added","styles":[{"start":0,"end":6,"fg":2,"bold":true}]}]}}}\n' "$panel" "$rows"
+        printf '{"id":%s,"effects":[]}\n' "$id" ;;
+    *)
+        echo "$line" >> invokes
+        printf '{"id":%s,"effects":[]}\n' "$id" ;;
+    esac
+done"#;
+
+    fn stub(script: &str) -> (tempfile::TempDir, Vec<Plugin>) {
+        let dir = stub_plugin(MANIFEST, script);
         let (plugins, errors) = plugins::discover(&[dir.path().to_owned()], &[]);
         assert!(errors.is_empty(), "{errors:?}");
         (dir, plugins)
@@ -499,7 +582,11 @@ done"#;
 
     /// The window with the stub plugin's panel open for the first project, showing its rows.
     fn open_runtime() -> (tempfile::TempDir, Runtime<State>) {
-        let (dir, plugins) = stub();
+        open_runtime_running(SCRIPT)
+    }
+
+    fn open_runtime_running(script: &str) -> (tempfile::TempDir, Runtime<State>) {
+        let (dir, plugins) = stub(script);
         let mut runtime = workspace_runtime();
         runtime.state.fleet.set_plugins(plugins);
         toggle_panel(&mut runtime.state, &toggle());
@@ -538,6 +625,50 @@ done"#;
         assert!(runtime.state.panels.focused);
         let panel = runtime.state.panels.active(&runtime.state).unwrap();
         assert_eq!(panel.selected, Some((0, "b".to_owned())));
+    }
+
+    fn invokes_of(dir: &tempfile::TempDir, count: usize) -> Vec<Request> {
+        wait_until(
+            Duration::from_secs(15),
+            || format!("{count} invokes"),
+            || Some(requests(dir, "invokes")).filter(|invokes| invokes.len() >= count),
+        )
+    }
+
+    #[test]
+    fn selecting_a_row_shows_its_detail_and_enter_presses_it() {
+        let (dir, mut runtime) = open_runtime_running(DETAIL_SCRIPT);
+        click(&mut runtime, &row_key(0, "a"));
+        let invokes = invokes_of(&dir, 1);
+        assert_eq!(invokes[0].contribution, "show", "a click only selects");
+        assert_eq!(invokes[0].data, Some(Value::from("a")));
+        let columns = crate::view::detail_columns(runtime.state.panel_width);
+        assert_eq!(invokes[0].columns, Some(columns));
+        frame_until(&mut runtime, "the detail", |runtime| {
+            runtime.find("panel-detail-1").is_some()
+        });
+        let panels = &runtime.state.panels;
+        assert!(panels.color(TextColor::Palette(2)).is_some());
+
+        press(&mut runtime, Key::Down, Mods::default());
+        let invokes = invokes_of(&dir, 2);
+        assert_eq!(invokes[1].contribution, "show");
+        assert_eq!(invokes[1].data, Some(Value::from("b")));
+        press(&mut runtime, Key::Down, Mods::default());
+        press(&mut runtime, Key::Enter, Mods::default());
+        let invokes = invokes_of(&dir, 3);
+        assert_eq!(invokes.len(), 3, "the last row stays selected");
+        assert_eq!(invokes[2].contribution, "stage");
+        assert_eq!(invokes[2].data, Some(Value::from("b")));
+    }
+
+    #[test]
+    fn a_selecting_rows_badge_presses_it() {
+        let (dir, mut runtime) = open_runtime_running(DETAIL_SCRIPT);
+        click(&mut runtime, &format!("{}-badge", row_key(0, "a")));
+        let invokes = invokes_of(&dir, 1);
+        assert_eq!(invokes[0].contribution, "stage");
+        assert_eq!(invokes[0].data, Some(Value::from("a")));
     }
 
     #[test]

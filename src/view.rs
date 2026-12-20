@@ -1469,6 +1469,39 @@ fn plugin_panel(state: &State, theme: &tok::Theme) -> Option<El> {
             )
     });
     let lines = panel.lines.len();
+    let detail = view.and_then(|view| view.detail.as_ref()).map(|detail| {
+        col()
+            .key("panel-detail")
+            .grow(2.0)
+            .min_h(0.0)
+            .child(el().h(1.0).fill(theme.card_border))
+            .child(
+                el().px(12.0).py(6.0).child(
+                    text(detail.title.clone())
+                        .color(theme.text_secondary)
+                        .truncate(),
+                ),
+            )
+            .child(
+                col()
+                    .key("panel-detail-body")
+                    .grow(1.0)
+                    .min_h(0.0)
+                    .scroll(ScrollSpec::default())
+                    .pb(12.0)
+                    .child(
+                        col()
+                            .key("panel-detail-lines")
+                            .growth(GrowthSpec::default())
+                            .virtual_rows(
+                                detail.lines.len(),
+                                DETAIL_LINE_HEIGHT,
+                                |_: &State, index| Cow::Owned(format!("panel-detail-{index}")),
+                                detail_line,
+                            ),
+                    ),
+            )
+    });
     Some(
         col()
             .key("plugin-panel")
@@ -1515,11 +1548,69 @@ fn plugin_panel(state: &State, theme: &tok::Theme) -> Option<El> {
                                 panel_line,
                             ),
                     ),
-            ),
+            )
+            .children(detail),
     )
 }
 
 const PANEL_LINE_HEIGHT: f32 = 26.0;
+const DETAIL_FONT: tok::TextStyle =
+    tok::TextStyle::new(12.0, 400.0).family(tok::Family::SystemMono);
+const DETAIL_LINE_HEIGHT: f32 = 16.0;
+/// The system monospace font's advance, which is 0.6 of its size.
+const DETAIL_CELL_WIDTH: f32 = 12.0 * 0.6;
+const DETAIL_PADDING_X: f32 = 12.0;
+
+/// How many monospace cells fit across a panel `width` wide.
+pub(crate) fn detail_columns(width: f32) -> u16 {
+    let columns = ((width - 2.0 * DETAIL_PADDING_X) / DETAIL_CELL_WIDTH).floor();
+    // A float to int cast saturates.
+    columns.max(1.0) as u16
+}
+
+/// Line `index` of the active panel's detail, in its styles.
+fn detail_line(state: &State, index: usize) -> El {
+    let theme = chrome_theme(state.theme().background);
+    let panels = &state.panels;
+    let line = (panels.active(state))
+        .and_then(|panel| panel.view.as_ref()?.detail.as_ref()?.lines.get(index));
+    let Some(line) = line else {
+        return el();
+    };
+    let color = |color| {
+        let [r, g, b] = panels.color(color)?;
+        Some(background_color(Rgb { r, g, b }))
+    };
+    let spans = (line.styles.iter())
+        .filter(|style| {
+            style.start < style.end
+                && line.text.is_char_boundary(style.start)
+                && line.text.is_char_boundary(style.end)
+        })
+        .map(|style| {
+            let mut span = Span::new(style.start, style.end);
+            if let Some(fg) = style.fg.and_then(color) {
+                span = span.color(fg);
+            }
+            if let Some(bg) = style.bg.and_then(color) {
+                span = span.bg(bg, 0.0);
+            }
+            if style.bold {
+                span = span.bold();
+            }
+            if style.italic {
+                span = span.italic();
+            }
+            span
+        });
+    el().px(DETAIL_PADDING_X).h(DETAIL_LINE_HEIGHT).child(
+        text(line.text.clone())
+            .font(DETAIL_FONT)
+            .color(theme.text)
+            .single_line()
+            .spans(spans.collect::<Vec<_>>()),
+    )
+}
 
 /// Line `index` of the active panel's list: a section's title or one of its rows.
 fn panel_line(state: &State, index: usize) -> El {
@@ -1585,10 +1676,22 @@ fn panel_title(theme: &tok::Theme, index: usize, section: &PanelSection) -> El {
 }
 
 fn panel_row_line(theme: &tok::Theme, section: usize, panel_row: &PanelRow, selected: bool) -> El {
-    let badge = panel_row
-        .badge
-        .as_ref()
-        .map(|badge| text(badge.text.clone()).color(tone_color(theme, badge.tone)));
+    let badge = panel_row.badge.as_ref().map(|badge| {
+        let badge = text(badge.text.clone()).color(tone_color(theme, badge.tone));
+        match (&panel_row.select, &panel_row.enter) {
+            // The row's click selects it, so its badge presses it.
+            (Some(_), Some(enter)) => {
+                let (enter, data) = (enter.clone(), panel_row.data.clone());
+                el().key(format!("{}-badge", panel::row_key(section, &panel_row.key)))
+                    .role("button")
+                    .child(badge)
+                    .on_press(move |state: &mut State, tx: &mut Tx| {
+                        panel::activate(state, &enter, data.clone(), tx);
+                    })
+            }
+            _ => el().child(badge),
+        }
+    });
     let detail = (panel_row.detail.clone())
         .map(|detail| text(detail).color(theme.text_secondary).truncate());
     let line = row()
@@ -1607,16 +1710,9 @@ fn panel_row_line(theme: &tok::Theme, section: usize, panel_row: &PanelRow, sele
         .children(badge)
         .child(text(panel_row.label.clone()).color(theme.text).truncate())
         .children(detail);
-    let (key, enter, data) = (
-        panel_row.key.clone(),
-        panel_row.enter.clone(),
-        panel_row.data.clone(),
-    );
+    let key = panel_row.key.clone();
     reactive(theme, line).on_press(move |state: &mut State, tx: &mut Tx| {
-        panel::select(state, section, &key);
-        if let Some(enter) = &enter {
-            panel::activate(state, enter, data.clone(), tx);
-        }
+        panel::click_row(state, section, &key, tx);
     })
 }
 

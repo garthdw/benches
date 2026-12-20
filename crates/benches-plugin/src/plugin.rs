@@ -195,6 +195,9 @@ pub struct Request {
     /// The `open` request's id of the panel this request comes from, or that `close` closes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub panel: Option<u64>,
+    /// How many monospace cells wide a panel's `detail` is, for a row's `select`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub columns: Option<u16>,
     pub context: Context,
 }
 
@@ -211,6 +214,7 @@ impl Request {
             data: None,
             query: None,
             panel: None,
+            columns: None,
             context: Context::default(),
         }
     }
@@ -416,6 +420,52 @@ pub struct PanelView {
     pub status: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sections: Vec<PanelSection>,
+    /// Text shown below the rows, such as the selected file's diff.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<PanelDetail>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
+pub struct PanelDetail {
+    pub title: String,
+    /// Drawn in a monospace font, unwrapped.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub lines: Vec<StyledLine>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
+pub struct StyledLine {
+    pub text: String,
+    /// Styles of byte ranges of `text`, in order and apart.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub styles: Vec<TextStyle>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
+pub struct TextStyle {
+    pub start: usize,
+    pub end: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fg: Option<TextColor>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bg: Option<TextColor>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub bold: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub italic: bool,
+}
+
+fn is_false(value: &bool) -> bool {
+    !value
+}
+
+/// A colour of the 256-colour terminal palette, which the host takes from its theme, or an
+/// RGB triple.
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(untagged)]
+pub enum TextColor {
+    Palette(u8),
+    Rgb([u8; 3]),
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
@@ -453,9 +503,13 @@ pub struct PanelRow {
     /// Echoed back in the request when `enter` invokes the plugin.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub data: Option<Value>,
-    /// What clicking the row does.
+    /// What ↵ on the row does, and clicking it unless it has `select`, or its badge.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub enter: Option<Enter>,
+    /// What selecting the row, by a click or ↑ and ↓, does, such as showing its diff as the
+    /// view's `detail`. An invoke is sent `columns`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub select: Option<Enter>,
 }
 
 fn is_zero(depth: &u16) -> bool {

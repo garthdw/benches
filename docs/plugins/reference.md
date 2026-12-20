@@ -112,11 +112,13 @@ A `[[panel]]` adds a command, `Toggle {title}`, that docks a panel to the right 
 
 - Benches sends the plugin an `open` request, whose `context.project` is the panel's project.
 - The plugin pushes the panel's whole view, unasked, on a line of its own, each time it changes: `{"panel":ID,"view":{…}}`, where `ID` is the `open` request's `id`. Push only when the view changes: Benches lays out only the rows in sight, but reads every view it gets.
-- Clicking a row, or pressing `↵` on the selected row, runs its `enter`. An invoke carries the panel's `ID` as the request's `panel`.
+- Pressing `↵` on the selected row runs its `enter`. An invoke carries the panel's `ID` as the request's `panel`.
+- A row with a `select` runs it when it becomes selected, by a click or by `↑` and `↓`. Clicking such a row only selects it, and clicking its badge runs its `enter`. Clicking a row without one runs its `enter`.
+- A view's `detail` is text shown below the rows, such as the selected file's diff: a `title` and `lines`, drawn in a monospace font without wrapping. Each line is `{"text":…,"styles":[…]}`, and each style covers the bytes from `start` to `end` with an optional `fg`, `bg`, `bold` and `italic`. A colour is an index of the terminal's 256-colour palette, which Benches takes from its theme, or an `[r,g,b]` triple.
 - Closing the panel sends `close`, with the `ID` in `panel`. Benches doesn't wait for an answer.
 - If the plugin's process ends, the panel says why and offers to reopen it. **Reload config** reopens it.
 
-An open panel has the keys until you press `Esc` or click a terminal: `↑` and `↓` select a row, and `↵` runs it.
+An open panel has the keys until you press `Esc` or click a terminal: `↑` and `↓` select a row, and `↵` runs its `enter`.
 Drag its left edge to resize it. Benches remembers the width for every panel in the window.
 
 | Setting | Description |
@@ -171,6 +173,8 @@ Benches and the plugin exchange JSON objects, one to a line: requests on the plu
 | `subject` | A row action's row, such as `{"folder":{"path":"/dev/site"}}`. |
 | `data` | The `data` of the row whose `enter` invoked the plugin. |
 | `query` | What you typed, for a `query`. |
+| `panel` | For a panel's request, the `id` of its `open`. |
+| `columns` | For a panel's request, how many monospace cells wide its `detail` is. |
 | `context` | The window that sent the request. See below. |
 
 `context` holds:
