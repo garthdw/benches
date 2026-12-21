@@ -1,60 +1,30 @@
 name: docs
 
-# The site describes the latest release, so it changes only when one is published.
-# To fix a page between releases, run the workflow by hand on a tag or branch.
 on:
+  # ci.yml checks pull requests through this workflow.
+  workflow_call:
+  # The site describes the latest release, so it changes only when one is published.
+  # To fix a page between releases, run the workflow by hand on a tag or branch.
   release:
     types: [published]
   workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish the site, not only check it.
+        type: boolean
+        default: true
 
 permissions:
   contents: read
 
-concurrency:
-  group: pages
-
 jobs:
-  build:
-    # GitHub Pages sites are public, even those of a private repository.
-    # A prerelease leaves the site on the latest release.
-    if: ${{ !github.event.repository.private && !github.event.release.prerelease }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
+  docs:
+    # Pin the same docs-kit version as docs-site/go.mod: the workflow checks that they agree.
+    uses: garthdw/docs-kit/.github/workflows/docs.yml@b71a048c0cf53143c46a6bd9255ff7848b99b945 # v0.1.1
+    with:
+      publish: ${{ github.event_name == 'release' || (github.event_name == 'workflow_dispatch' && inputs.publish) }}
     permissions:
       contents: read
-      pages: read
-    outputs:
-      # Scope the artifact name per attempt so re-running all jobs does not collide with an earlier upload.
-      artifact_name: github-pages-${{ github.run_attempt }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - uses: ./.github/actions/install-hugo
-
-      - id: pages
-        uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
-
-      - run: hugo build --source docs-site --destination ../target/docs-site --baseURL "$BASE_URL/"
-        env:
-          BASE_URL: ${{ steps.pages.outputs.base_url }}
-
-      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
-        with:
-          name: github-pages-${{ github.run_attempt }}
-          path: target/docs-site
-
-  deploy:
-    needs: build
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    permissions:
+      actions: read
       pages: write
       id-token: write
-    environment:
-      name: github-pages
-      url: ${{ steps.deploy.outputs.page_url }}
-    steps:
-      - id: deploy
-        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
-        with:
-          artifact_name: ${{ needs.build.outputs.artifact_name }}

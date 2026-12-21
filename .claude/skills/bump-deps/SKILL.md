@@ -97,7 +97,9 @@ Benches builds Rune with `default-features = false`, so a feature that leaves Ru
 - Code ported from Ghostty (`rg -l "Ghostty" src crates --glob '*.rs'` and check the header comments): note upstream changes to the ported originals in the report. Port them only if the user agrees.
 - `about.hbs`: check the hand-kept entries (Ghostty and the Zig and C libraries linked into libghostty-vt) against Ghostty's `build.zig.zon` dependencies.
 
-**GitHub Actions.** Update every `uses:` in `.github/workflows/` to its latest release, pinned by the full commit SHA with a `# vX.Y.Z` comment (`gh api repos/OWNER/REPO/releases/latest`, then `gh api repos/OWNER/REPO/commits/TAG --jq .sha`).
+**GitHub Actions.** Update every `uses:` in `.github/workflows/` to its latest release, pinned by the full commit SHA with a `# vX.Y.Z` comment (`gh api repos/OWNER/REPO/releases/latest`, then `gh api repos/OWNER/REPO/commits/TAG --jq .sha`). Leave the docs workflow's `garthdw/docs-kit` pin to the next step.
+
+**docs-kit.** It pins Hugo, Vale, Hextra and Mermaid for the docs site. Take its latest tag (`git ls-remote --tags https://github.com/garthdw/docs-kit`), run `hugo mod get github.com/garthdw/docs-kit@TAG` in `docs-site/`, and pin `uses:` in `.github/workflows/docs.yml` to that tag's commit. The docs workflow fails when the two differ.
 
 **Schemas.** If `schemars`, `serde` or `toml` moved, regenerate both committed schemas (`cargo run -- config schema > schema/config.schema.json`, `cargo run -- plugin schema > schema/plugin.schema.json`) and keep them if they changed.
 

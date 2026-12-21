@@ -1,6 +1,0 @@
-{{- /* Returns the page, then each page below it, in the sidebar's order: a section's own page comes before its pages. */ -}}
-{{- $pages := slice . -}}
-{{- range .Pages.ByWeight -}}
-  {{- $pages = $pages | append (partial "utils/reading-order" .) -}}
-{{- end -}}
-{{- return $pages -}}

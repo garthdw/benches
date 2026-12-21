@@ -1,4 +1,5 @@
 title = "Benches"
+baseURL = "https://docs.dewet.dev/benches/"
 contentDir = "../docs"
 
 # Hextra's docs layout is the one with the sidebar.
@@ -13,13 +14,19 @@ path = "favicon.svg"
 width = 24
 height = 24
 
-# Hextra fetches `mermaid@latest` by default, so a build could change the site's diagrams with no change here.
-[params.mermaid]
-base = "https://cdn.jsdelivr.net/npm/mermaid@12.4.1/dist"
-
 # Classes instead of inline colours, so Hextra's light and dark syntax styles apply.
 [markup.highlight]
 noClasses = false
+
+# The app icon's graphite.
+[params.accent]
+hue = 215
+saturation = 18
+lightness = 36
+
+[params.accent.dark]
+saturation = 14
+lightness = 72
 
 [[menu.main]]
 name = "Search"
@@ -36,4 +43,4 @@ icon = "github"
 
 [module]
 [[module.imports]]
-path = "github.com/imfing/hextra"
+path = "github.com/garthdw/docs-kit"
