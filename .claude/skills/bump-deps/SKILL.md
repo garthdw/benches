@@ -11,7 +11,7 @@ Run these phases in order. Keep the user posted after each one.
 
 - Require a clean tree. Branch from `origin/HEAD` as `deps/YYYY-MM-DD` (`git fetch origin` first).
 - Record the current pins:
-  - Rune: the `rev` on `rune` in the root `Cargo.toml`. The same rev appears on every `[patch.crates-io]` entry.
+  - Rune: the `rev` on `rune` in the root `Cargo.toml`, and on any `[patch.crates-io]` entries.
   - libghostty-rs: the `rev` on `libghostty-vt` in `[workspace.dependencies]`.
   - Ghostty: `GHOSTTY_COMMIT` in `~/.cargo/git/checkouts/libghostty-rs-*/<short rev>/crates/libghostty-vt-sys/build.rs`.
   - Toolchain: `rust-toolchain.toml`. Zig: `version:` under `mlugg/setup-zig` in `.github/workflows/*.yml`.
@@ -50,7 +50,8 @@ Show a report covering both deps. Delegate it to one `general-purpose` agent per
 **Rune** (`OLD..NEW` in the Rune clone):
 - `git diff OLD NEW -- CHANGELOG.md changelog/`. Rune's changelog lists changes that can move an app's output (goldens, layout, input), newest first, with the rev that introduced each. This is the primary source.
 - `git log --oneline OLD..NEW`, plus `git diff --stat OLD NEW -- crates/rune/src crates/rune-core crates/rune-gpu crates/rune-text`.
-- Root `Cargo.toml`: changes to `[patch.crates-io]` (vendored crates added or removed), the `wgpu`/`naga` version, the text stack (`parley`, `fontique`, `harfrust`, `skrifa`, `swash`), `zbus`, and `rust-toolchain.toml`.
+- Root `Cargo.toml`: changes to `[patch.crates-io]` (patched crates added or removed), any third-party crate that Benches also depends on, and `rust-toolchain.toml`.
+- `crates/rune/Cargo.toml`: the `default` feature list, for defaults Benches must now enable.
 
 **libghostty-rs** (`OLD..NEW` in its clone):
 - `git log --oneline OLD..NEW` and `git diff OLD NEW -- crates/libghostty-vt/src` for public API changes: new, renamed or removed types, methods, callbacks (`on_*`) and encoder options.
@@ -65,7 +66,7 @@ Structure the report as:
 1. **Breaking for us.** Each changed or removed API that Benches uses, found with `rg` or `sem find` in `src/` and `crates/`, with the call sites.
 2. **Behaviour changes.** Changelog items that can change Benches' output or input handling, even when it still compiles.
 3. **New capabilities.** New APIs, callbacks, scenes or flags, terminal features (new OSC/DCS/CSI sequences, protocols, Kitty extensions) and performance work.
-4. **Toolchain knock-ons.** Rust, Zig, wgpu and the text-stack versions that Benches must match.
+4. **Toolchain knock-ons.** Rust, Zig, Rune features and any shared crate versions that Benches must match.
 
 Publish the report as an Artifact only if the user asks; otherwise print it.
 
@@ -81,18 +82,13 @@ Each bullet below is a separate logical change. Commit them in the order of phas
 
 **Rust toolchain.** Set `rust-toolchain.toml` to the latest stable release, and never below Rune's. Fix new clippy lints in their own commit.
 
-**crates.io.** `cargo update`, then raise any requirement in `Cargo.toml`, `crates/*/Cargo.toml` or `plugins/*/Cargo.toml` that is behind its latest version (`cargo info <crate>`, or `cargo search`; `cargo-edit` isn't installed). Keep these in step with Rune rather than at their latest versions:
-- `wgpu`: `~` the same version Rune vendors (its patched `wgpu`, `wgpu-hal` and `naga` must match). A `[[patch.unused]]` entry in `Cargo.lock` means the lock holds a newer release than the patch: `cargo update -p wgpu@LOCKED --precise RUNES`.
-- `fontique`, `harfrust`, `skrifa` and `icu_properties`: Rune's versions, so that no second copy enters the lockfile (the comment on the swash backend says why). Rune doesn't use `swash`, so hold it at the newest release whose `skrifa` is Rune's (`cargo update -p swash --precise VERSION`; currently 0.2.10, as 0.2.11 needs `skrifa` 0.50).
-- `crates/benches-platform`'s `zbus`: Rune's version.
+**crates.io.** `cargo update`, then raise any requirement in `Cargo.toml`, `crates/*/Cargo.toml` or `plugins/*/Cargo.toml` that is behind its latest version (`cargo info <crate>`, or `cargo search`; `cargo-edit` isn't installed). Rune has no third-party GPU, text or D-Bus crates (it retired wgpu, parley and zbus for its own), so Benches' `fontique`, `harfrust`, `skrifa`, `swash` and `icu_properties` follow their latest releases, not Rune. They share `read-fonts` types, so move them together, and check `cargo tree -d -e normal --features swash` too: swash's loose `skrifa` requirement can keep an old copy (`cargo update -p skrifa@OLD --precise NEW`). Hold `zbus` at 5 until #146 moves it to 6. `cargo tree -d -e normal` must show no new duplicates.
 
-After the bump, `cargo tree -d -e normal` must show no new duplicates of these.
+Hold `blocking` at 1.6.2 (`cargo update -p blocking --precise 1.6.2`; `cargo update` and `rune pins sync` both undo it): 1.7.0 wakes idle zbus worker threads every 500 ms on Linux (found in Rune 2e4cf2cc). Drop the hold once a `blocking` release fixes that.
 
-`cargo update` also undoes versions Rune holds back only in its own `Cargo.lock`, which doesn't reach Benches. Match them with `cargo update -p CRATE --precise VERSION` and say why in the commit. Currently `blocking` 1.6.2 (Rune 2e4cf2cc: 1.7.0 wakes idle zbus worker threads every 500 ms on Linux); check `git -C <rune clone> show NEW:Cargo.lock` for others, and drop this line once Rune's lock moves on.
+**Rune.** Run `<scratchpad>/rune-cli/bin/rune pins sync --rev NEW` from the repo root. It moves the `rune` dependency to the new rev, makes the `[patch.crates-io]` list match the one Rune requires at that rev (none, as of 37278d5d) and refreshes `Cargo.lock`. Then run `rune pins check`, which reads the `.rune-pin.json` that the sync wrote, and delete that file: Benches doesn't commit it. `rg -l OLD_REV` should find nothing. If the sync adds patch entries, add a comment above `[patch.crates-io]` saying why each crate is patched. `src/render.rs` uses Rune's wgpu-shaped GPU API through `use rune::wgpu;`, never the crates.io `wgpu`.
 
-**Rune.** Run `<scratchpad>/rune-cli/bin/rune pins sync --rev NEW` from the repo root. It moves the `rune` dependency and every `[patch.crates-io]` entry to the new rev, makes the patch list match the one Rune requires at that rev (adding and removing entries) and refreshes `Cargo.lock`. Then run `rune pins check`, which reads the `.rune-pin.json` that the sync wrote, and delete that file: Benches doesn't commit it. `rg -l OLD_REV` should find nothing. Update the comment above `[patch.crates-io]`, which says why each crate is patched, for any entry the sync added or removed.
-
-Benches builds Rune with `default-features = false`, so a feature that leaves Rune's `default`, or a new one that something now requires, silently drops out. Diff `crates/rune/Cargo.toml`'s `[features]` between the revs and read the changelog for features made opt-in. Each `rune` feature Benches lists has a reason in the comment above it: `devtools` keeps the headless flags in debug builds, `metal-wgsl-compiler` compiles `cell.wgsl` on native Metal, and `png` decodes colour-emoji strikes and encodes snaps.
+Benches builds Rune with `default-features = false`, so a feature that leaves Rune's `default`, or a new one that something now requires, silently drops out: without `text-edit`, for example, every text input is an inert stub and the palette and find tests panic. Diff `crates/rune/Cargo.toml`'s `default` list between the revs and read the changelog for features made opt-in. Benches keeps Rune's defaults except those the comment above the `rune` dependency excludes; enable a new default unless it falls in an excluded group, and check with `rg 'feature = "NAME"'` in the checkout what it gates.
 
 **libghostty-rs.** Update the rev on `libghostty-vt`, then `cargo update -p libghostty-vt`. If `GHOSTTY_COMMIT` moved:
 - Zig: if `minimum_zig_version` changed, update `setup-zig`'s `version:` in `ci.yml` (both jobs) and `release.yml`, "Zig 0.17.x" in `AGENTS.md` and `README.md`, and the Zig note in the `libghostty-vt` skill's `references/terminal.md`.
@@ -113,14 +109,14 @@ Benches builds Rune with `default-features = false`, so a feature that leaves Ru
 - `cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test`. Also `cargo test --features swash`, and `cargo build --release --features tooling` to check that the release profile and LTO still build.
 - Snap every scene again into `<scratchpad>/after/` and compare with `before/` (`cmp`, then view the images that differ). Explain each difference from the report's behaviour changes. Treat any unexplained difference as a regression.
 - Launch the real app (`cargo run`) and check typing, scrolling, selection and a TUI. Say which behaviour changes from the report could not be checked headless (see the `rune-testing` skill).
-- Linux: don't build locally. The Ubuntu CI job checks the PR, so watch it after pushing when the bump touched Linux-only code, D-Bus, the swash backend or Rune's Wayland or Vulkan vendoring.
+- Linux: don't build locally. The Ubuntu CI job checks the PR, so watch it after pushing when the bump touched Linux-only code, D-Bus, the swash backend or Rune's Wayland or Vulkan code.
 
 ## 7. Update the dep skills
 
 The skills in `.claude/skills/` (`libghostty-vt`, `rune-app`, `rune-compositor`, `rune-input`, `rune-testing`) describe the pinned APIs so that agents don't read the source. They must describe the new pins.
 
 For each skill whose dep moved:
-- Update the "Verified against … rev" line, the checkout paths (`~/.cargo/git/checkouts/<repo>-<hash>/<short rev>/…`; `ls ~/.cargo/git/checkouts/` shows the new one), and any versions on that line (wgpu, winit).
+- Update the "Verified against … rev" line, the checkout paths (`~/.cargo/git/checkouts/<repo>-<hash>/<short rev>/…`; `ls ~/.cargo/git/checkouts/` shows the new one), and any versions on that line.
 - For each fact in `SKILL.md` and `references/*.md`, check the source at the new rev, guided by the phase 3 diff: the files the skill's file map names, and the ones in `git diff --stat OLD NEW` that the skill covers. Fix anything that changed, remove what was removed, and add new APIs that fall within the skill's scope, in its existing style: terse, with the Benches-specific consequences.
 - Record a scene-identity claim (such as "the `fixture`, `unicode` and `tray` scenes snap byte-identical on both" in `rune-testing`) only if you re-ran that check.
 - If a new area doesn't fit any skill, ask before creating another skill.

@@ -350,6 +350,20 @@ pub(crate) fn open_tab(state: &mut State, title: &str, command: Option<&str>, cw
     }
 }
 
+/// Previews a file clicked in `session` in Quick Look, where the platform has it, else opens it.
+fn open_clicked(
+    state: &mut State,
+    tx: &mut Tx,
+    session: u64,
+    path: PathBuf,
+    line: Option<u32>,
+    preview: bool,
+) {
+    if !(preview && tx.quick_look_path(&path).is_ok()) {
+        open_file(state, session, path, line);
+    }
+}
+
 /// Opens a text file clicked in `session` with `editor-command`, and an image or PDF in its default
 /// app. Anything else is only shown in the file manager, because opening it could launch a program
 /// the output named.
@@ -934,7 +948,11 @@ pub(crate) fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
                     changed |= std::mem::replace(&mut tab.command_failed, failed) != failed;
                 }
                 Event::Hover => changed = true,
-                Event::OpenFile { path, line } => opened.push((tab.session.id(), path, line)),
+                Event::OpenFile {
+                    path,
+                    line,
+                    preview,
+                } => opened.push((tab.session.id(), path, line, preview)),
                 Event::Progress(progress) => {
                     tab.progress = progress;
                     changed = true;
@@ -968,8 +986,8 @@ pub(crate) fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
             _ => {}
         }
     }
-    for (session, path, line) in opened {
-        open_file(state, session, path, line);
+    for (session, path, line, preview) in opened {
+        open_clicked(state, tx, session, path, line, preview);
         changed = true;
     }
     for session in restarts {
@@ -1138,12 +1156,17 @@ pub(crate) fn on_ime(state: &mut State, ime: &Ime, tx: &mut Tx) -> bool {
                 return true;
             }
             if let Some(session) = state.session() {
-                session.key(crate::input::map_text(
-                    committed,
-                    Mods::default(),
-                    None,
-                    None,
-                ));
+                // Dictation can commit line breaks, which typed would run a half-spoken command.
+                if committed.contains(['\n', '\r']) {
+                    session.paste(committed.clone(), false);
+                } else {
+                    session.key(crate::input::map_text(
+                        committed,
+                        Mods::default(),
+                        None,
+                        None,
+                    ));
+                }
                 tx.hold_frame(ECHO_WAIT);
             }
             true
@@ -1206,6 +1229,8 @@ pub(crate) fn window_app(
             ..Chrome::DEFAULT
         })
         .compositor(crate::render::TerminalCompositor::default())
+        // Long enough that a quick minimise and restore keeps the device and its glyph atlases.
+        .release_gpu_when_minimized(Duration::from_secs(30))
         // Keys and clicks reach the PTY on receipt rather than at the next vblank.
         .keyboard_dispatch(KeyboardDispatch::Immediate)
         .pointer_dispatch(PointerDispatch::Immediate)
@@ -1500,6 +1525,22 @@ mod tests {
     }
 
     #[test]
+    fn a_previewed_file_goes_to_quick_look_instead_of_an_editor() {
+        let root = tempfile::tempdir().unwrap();
+        let file = root.path().join("notes.rs");
+        std::fs::write(&file, "").unwrap();
+        let mut state = State::default();
+        state.config.editor_command = Some("true".to_owned());
+        let tab = fixture_tab("first", b"$ ");
+        let origin = tab.session.id();
+        (state.workspace).add_project(Project::new(root.path().into(), vec![tab]));
+        let mut runtime = runtime_with(state);
+        runtime.update(|state, tx| open_clicked(state, tx, origin, file.clone(), None, true));
+        assert_eq!(runtime.take_quick_look_requests(), [file]);
+        assert_eq!(runtime.state.workspace.project().unwrap().tabs.len(), 1);
+    }
+
+    #[test]
     fn a_mouse_tracking_terminal_shows_an_arrow() {
         let mut state = State::default();
         show_scene(&mut state, b"$ ");
@@ -1616,6 +1657,32 @@ mod tests {
                     .then_some(())
             },
         );
+    }
+
+    #[test]
+    fn dictated_line_breaks_are_pasted_not_typed() {
+        let mut state = State::default();
+        state
+            .workspace
+            .add_project(Project::new("/tmp".into(), vec![]));
+        open_tab(&mut state, "shell", Some("cat"), None);
+        state.workspace.set_window_focused(true);
+        let text = "first\nsecond";
+        on_ime(
+            &mut state,
+            &Ime::Commit(text.to_owned()),
+            &mut Tx::default(),
+        );
+        let session = state.session().unwrap();
+        let refused = wait_until(
+            Duration::from_secs(15),
+            || format!("{:#?}", session.grid().lines()),
+            || match session.next_event() {
+                Some(benches_core::protocol::Event::PasteRejected(text)) => Some(text),
+                _ => None,
+            },
+        );
+        assert_eq!(refused, text);
     }
 
     /// A tab running `program`, once it has printed `last`, with a clipboard to copy into.

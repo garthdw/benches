@@ -14,10 +14,12 @@ use std::time::Duration;
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use benches_platform::command::{kill_group, read_from_start, wait_for_exit};
 use benches_plugin::{
-    CancelRequest, Manifest, Mode, PrefixContribution, Request, Response, strip_escapes,
+    CancelRequest, Manifest, Method, Mode, PanelPatch, PanelView, PrefixContribution, Request,
+    Response, strip_escapes,
 };
 use regex_lite::Regex;
-use serde_json::Value;
+use serde::Deserialize;
+use serde_json::value::RawValue;
 
 use crate::LogErr;
 use crate::config::parse_duration;
@@ -40,6 +42,138 @@ pub struct Plugin {
     args: Vec<Regex>,
     /// A persistent plugin's process, once a request has started it.
     process: Persistent,
+    panels: Panels,
+}
+
+/// Where what a persistent plugin pushes goes, by the id of its panel's `open` request.
+#[derive(Clone, Default)]
+struct Panels(Arc<Mutex<HashMap<u64, Sink>>>);
+
+impl fmt::Debug for Panels {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let open: Vec<u64> = lock(&self.0).keys().copied().collect();
+        formatter.debug_tuple("Panels").field(&open).finish()
+    }
+}
+
+/// An open panel's queue, and what to call when something joins it.
+struct Sink {
+    queue: Arc<Mutex<Queue>>,
+    notify: Box<dyn Fn() + Send>,
+}
+
+impl Sink {
+    fn deliver(&self, push: impl FnOnce(&mut Queue)) {
+        push(&mut lock(&self.queue));
+        (self.notify)();
+    }
+}
+
+/// What a panel's plugin pushed that the panel hasn't taken. A whole view replaces everything
+/// before it, which then needn't be read.
+#[derive(Default)]
+struct Queue {
+    view: Option<Box<RawValue>>,
+    /// The patches pushed after `view`, or after what the panel last took.
+    patches: Vec<Result<Vec<PanelPatch>>>,
+    /// Why the plugin's process ended, which ended the panel too.
+    ended: Option<String>,
+}
+
+impl fmt::Debug for Queue {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("Queue")
+            .field("view", &self.view.is_some())
+            .field("patches", &self.patches.len())
+            .field("ended", &self.ended)
+            .finish()
+    }
+}
+
+impl Queue {
+    fn view(&mut self, view: &RawValue) {
+        self.view = Some(view.to_owned());
+        self.patches.clear();
+    }
+}
+
+/// What an open panel's plugin pushed, for the panel to take once a frame.
+#[derive(Debug)]
+pub struct PanelFeed {
+    queue: Arc<Mutex<Queue>>,
+    /// The whole view last taken, while no patch has changed what it shows, so that the same
+    /// view pushed again is skipped.
+    shown: Option<Box<RawValue>>,
+}
+
+/// What `PanelFeed::update` found.
+#[derive(Debug, Default, PartialEq)]
+pub struct PanelChange {
+    pub changed: bool,
+    /// Why the first update that couldn't be shown wasn't. Later patches still apply.
+    pub error: Option<String>,
+    /// Why the plugin's process ended, which ended the panel too.
+    pub ended: Option<String>,
+}
+
+impl PanelFeed {
+    fn new() -> Self {
+        Self {
+            queue: Arc::default(),
+            shown: None,
+        }
+    }
+
+    /// Brings `view` up to date with what the plugin pushed since the last call: the last whole
+    /// view, then each patch after it, in order. Patches after a view that can't be read are
+    /// dropped, as they change that view.
+    pub fn update(&mut self, view: &mut Option<PanelView>) -> PanelChange {
+        let Queue {
+            view: pushed,
+            patches,
+            ended,
+        } = std::mem::take(&mut *lock(&self.queue));
+        let mut change = PanelChange {
+            ended,
+            ..PanelChange::default()
+        };
+        if let Some(pushed) = pushed
+            && self.shown.as_ref().map(|shown| shown.get()) != Some(pushed.get())
+        {
+            let read = serde_json::from_str::<PanelView>(pushed.get())
+                .map_err(|error| error.to_string())
+                .and_then(|new| new.check().map(|()| new));
+            match read {
+                Ok(new) => {
+                    *view = Some(new);
+                    change.changed = true;
+                    self.shown = Some(pushed);
+                }
+                Err(error) => {
+                    change.error = Some(format!(
+                        "the plugin pushed a view Benches can't show: {error}"
+                    ));
+                    return change;
+                }
+            }
+        }
+        for patch in patches {
+            let Some(shown) = view else {
+                (change.error)
+                    .get_or_insert("the plugin pushed a patch before any view".to_owned());
+                continue;
+            };
+            self.shown = None;
+            change.changed = true;
+            let applied =
+                (patch.map_err(|error| format!("{error:#}"))).and_then(|patch| shown.apply(patch));
+            if let Err(error) = applied {
+                (change.error).get_or_insert(format!("a patch didn't apply: {error}"));
+            }
+        }
+        change
+    }
 }
 
 /// The callers waiting on a persistent plugin's answers, by request id. `None` tells a caller
@@ -87,9 +221,18 @@ impl Persistent {
         let mut slot = lock(&self.0);
         let Some(running) = &mut *slot else { return };
         lock(&running.pending).remove(&id);
-        let line = request_line(&CancelRequest::new(id));
-        if let Some(line) = line.log_err("encode a cancel") {
-            (running.stdin.write_all(&line)).log_err("cancel a persistent plugin's request");
+        running.send(
+            &CancelRequest::new(id),
+            "cancel a persistent plugin's request",
+        );
+    }
+}
+
+impl Running {
+    /// Writes `message` to the plugin without waiting for an answer, logging a failure to `what`.
+    fn send(&mut self, message: &impl serde::Serialize, what: &str) {
+        if let Some(line) = request_line(message).log_err(what) {
+            self.stdin.write_all(&line).log_err(what);
         }
     }
 }
@@ -156,22 +299,26 @@ impl Plugin {
         let stdout = child.stdout.take().context("no stdout")?;
         let pending = Pending::default();
         std::thread::spawn({
-            let (pending, name) = (pending.clone(), name.clone());
-            move || route_answers(stdout, &pending, &name)
+            let (pending, panels, name) = (pending.clone(), self.panels.clone(), name.clone());
+            move || route_output(stdout, &pending, &panels, &name)
         });
         std::thread::spawn({
-            let (slot, pending) = (self.process.0.clone(), pending.clone());
+            let (slot, pending, panels) =
+                (self.process.0.clone(), pending.clone(), self.panels.clone());
             move || {
                 // Not the end of its stdout, which a process another thread forks can hold open:
                 // macOS can't make a pipe close-on-exec as it opens it.
                 wait_for_exit(group).log_err("wait for a persistent plugin");
-                let status = {
+                let (status, ended) = {
                     let mut slot = lock(&slot);
                     if slot.as_ref().is_some_and(|running| running.group == group) {
                         *slot = None;
                     }
+                    // Taken under the slot's lock, before another request can start the plugin
+                    // again and open panels in the new process.
+                    let ended: Vec<Sink> = lock(&panels.0).drain().map(|(_, sink)| sink).collect();
                     kill_group(group).log_err("end a persistent plugin's processes");
-                    child.wait()
+                    (child.wait(), ended)
                 };
                 let error = match (status, read_from_start(&mut stderr)) {
                     (Ok(status), Ok(stderr)) => no_answer(&name, &stderr, status),
@@ -179,6 +326,9 @@ impl Plugin {
                 };
                 for (_, caller) in lock(&pending).drain() {
                     caller.send(Some(Err(anyhow!("{error:#}")))).ok();
+                }
+                for sink in ended {
+                    sink.deliver(|queue| queue.ended = Some(format!("{error:#}")));
                 }
             }
         });
@@ -190,8 +340,9 @@ impl Plugin {
     }
 }
 
-/// Hands each answer the plugin prints to the caller waiting on its id.
-fn route_answers(stdout: ChildStdout, pending: &Pending, name: &str) {
+/// Hands each answer the plugin prints to the caller waiting on its id, and what it pushes to
+/// its panel.
+fn route_output(stdout: ChildStdout, pending: &Pending, panels: &Panels, name: &str) {
     let mut stdout = BufReader::new(stdout);
     let mut line = Vec::new();
     loop {
@@ -204,11 +355,24 @@ fn route_answers(stdout: ChildStdout, pending: &Pending, name: &str) {
                 return;
             }
         }
-        let Some((id, answer)) = response_line(name, &String::from_utf8_lossy(&line)) else {
-            continue;
-        };
-        if let Some(caller) = lock(pending).remove(&id) {
-            caller.send(Some(answer)).ok();
+        let text = strip_escapes(&String::from_utf8_lossy(&line));
+        match output_line(name, &text) {
+            Some(Output::Answer(id, answer)) => {
+                if let Some(caller) = lock(pending).remove(&id) {
+                    caller.send(Some(answer)).ok();
+                }
+            }
+            Some(Output::View(panel, view)) => {
+                if let Some(sink) = lock(&panels.0).get(&panel) {
+                    sink.deliver(|queue| queue.view(view));
+                }
+            }
+            Some(Output::Patch(panel, patch)) => {
+                if let Some(sink) = lock(&panels.0).get(&panel) {
+                    sink.deliver(|queue| queue.patches.push(patch));
+                }
+            }
+            None => {}
         }
     }
 }
@@ -234,6 +398,7 @@ impl Plugin {
             dir: dir.to_owned(),
             args,
             process: Persistent::default(),
+            panels: Panels::default(),
         }))
     }
 
@@ -245,6 +410,53 @@ impl Plugin {
     /// request starts it again.
     pub fn shutdown(&self) {
         self.process.shutdown();
+    }
+
+    /// Opens a panel with `request`, an `open`, and returns what the plugin pushes for it until
+    /// `close_panel` or the plugin's process ends, calling `notify` as each push arrives, with
+    /// the plugin's answer to the `open`. The panel stays open whatever the answer says.
+    pub fn open_panel(
+        &self,
+        shell: &Path,
+        request: &Request,
+        timeout: Duration,
+        notify: impl Fn() + Send + 'static,
+    ) -> Result<(PanelFeed, Response)> {
+        ensure!(
+            self.manifest.mode == Mode::Persistent,
+            "{} isn't persistent, so it can't keep a panel",
+            self.name()
+        );
+        let feed = PanelFeed::new();
+        let sink = Sink {
+            queue: feed.queue.clone(),
+            notify: Box::new(notify),
+        };
+        lock(&self.panels.0).insert(request.id, sink);
+        let answer = self.call_persistent(shell, request, timeout, &Cancel::default());
+        match answer {
+            Ok(answer) => Ok((feed, answer)),
+            Err(error) => {
+                lock(&self.panels.0).remove(&request.id);
+                Err(error)
+            }
+        }
+    }
+
+    /// Stops taking what the plugin pushes for the panel `open_panel` opened with request
+    /// `panel` for `contribution`, and tells the plugin, without waiting for its answer.
+    pub fn close_panel(&self, panel: u64, contribution: &str) {
+        if lock(&self.panels.0).remove(&panel).is_none() {
+            return;
+        }
+        let close = Request {
+            method: Method::Close,
+            panel: Some(panel),
+            ..Request::new(next_request_id(), contribution)
+        };
+        if let Some(running) = &mut *lock(&self.process.0) {
+            running.send(&close, "close a persistent plugin's panel");
+        }
     }
 
     /// The prefix contributions `query` starts with whose rest matches `arg`, each with that rest
@@ -301,11 +513,13 @@ fn check(manifest: &Manifest) -> Result<Vec<Regex>> {
     let prefixes = manifest.prefixes.iter().map(|prefix| &prefix.id);
     let row_actions = manifest.row_actions.iter().map(|action| &action.id);
     let providers = manifest.providers.iter().map(|provider| &provider.id);
+    let panels = manifest.panels.iter().map(|panel| &panel.id);
     for (kind, ids) in [
         ("command", commands.collect::<Vec<_>>()),
         ("prefix", prefixes.collect()),
         ("row_action", row_actions.collect()),
         ("provider", providers.collect()),
+        ("panel", panels.collect()),
     ] {
         let mut seen = HashSet::new();
         if let Some(id) = ids.into_iter().find(|id| !seen.insert(*id)) {
@@ -319,8 +533,13 @@ fn check(manifest: &Manifest) -> Result<Vec<Regex>> {
             command.id
         );
     }
+    ensure!(
+        manifest.panels.is_empty() || manifest.mode == Mode::Persistent,
+        "only a persistent plugin can keep a panel up to date"
+    );
     let files = (manifest.commands.iter().map(|command| &command.files))
-        .chain(manifest.prefixes.iter().map(|prefix| &prefix.files));
+        .chain(manifest.prefixes.iter().map(|prefix| &prefix.files))
+        .chain(manifest.panels.iter().map(|panel| &panel.files));
     for file in files.flatten() {
         let mut components = Path::new(file).components();
         ensure!(
@@ -472,10 +691,13 @@ fn invoke_once(
         plugin.name(),
         cancel,
     )?;
-    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stdout = strip_escapes(&String::from_utf8_lossy(&output.stdout));
     let answers: Vec<_> = stdout
         .lines()
-        .filter_map(|line| response_line(plugin.name(), line))
+        .filter_map(|line| match output_line(plugin.name(), line)? {
+            Output::Answer(id, answer) => Some((id, answer)),
+            Output::View(..) | Output::Patch(..) => None,
+        })
         .collect();
     let other = answers.first().map(|(id, _)| *id);
     if let Some((_, answer)) = answers.into_iter().find(|(id, _)| *id == request.id) {
@@ -497,16 +719,53 @@ fn request_line(request: &impl serde::Serialize) -> Result<Vec<u8>> {
     Ok(line)
 }
 
-/// The id a line of plugin `name`'s output answers and its answer, unless the line answers
-/// nothing. A login shell's rc may print escapes or a greeting ahead of the answer, even on its
-/// line.
-fn response_line(name: &str, line: &str) -> Option<(u64, Result<Response>)> {
-    let line = strip_escapes(line);
-    let value = serde_json::from_str::<Value>(&line[line.find('{')?..]).ok()?;
-    let id = value.get("id").and_then(Value::as_u64)?;
-    let response = serde_json::from_value::<Response>(value)
-        .with_context(|| format!("{name} answered in a form Benches can't read"));
-    Some((id, response))
+/// What a line of a plugin's output says.
+enum Output<'a> {
+    /// The answer to the request with this id.
+    Answer(u64, Result<Response>),
+    /// A whole view pushed for the panel with this id, unread, as a later one may replace it.
+    View(u64, &'a RawValue),
+    Patch(u64, Result<Vec<PanelPatch>>),
+}
+
+/// The fields that say what a line is, leaving the rest unread.
+#[derive(Deserialize)]
+struct Envelope<'a> {
+    id: Option<u64>,
+    panel: Option<u64>,
+    #[serde(borrow)]
+    view: Option<&'a RawValue>,
+    #[serde(borrow)]
+    patch: Option<&'a RawValue>,
+}
+
+/// What a line of plugin `name`'s output, with its escapes stripped, says, unless it says
+/// nothing. A login shell's rc may print a greeting ahead of it, even on its line.
+fn output_line<'a>(name: &str, line: &'a str) -> Option<Output<'a>> {
+    let json = &line[line.find('{')?..];
+    let envelope = serde_json::from_str::<Envelope>(json).ok()?;
+    match envelope {
+        Envelope { id: Some(id), .. } => {
+            let response = serde_json::from_str::<Response>(json)
+                .with_context(|| format!("{name} answered in a form Benches can't read"));
+            Some(Output::Answer(id, response))
+        }
+        Envelope {
+            panel: Some(panel),
+            view: Some(view),
+            ..
+        } => Some(Output::View(panel, view)),
+        Envelope {
+            panel: Some(panel),
+            patch: Some(patch),
+            ..
+        } => {
+            let patch = serde_json::from_str(patch.get())
+                .with_context(|| format!("{name} pushed a patch Benches can't read"));
+            Some(Output::Patch(panel, patch))
+        }
+        Envelope { .. } => None,
+    }
 }
 
 /// Why the plugin ended without answering: its last line on stderr, else how it exited.
@@ -854,13 +1113,19 @@ printf '{before}{{"id":%s,{answer}}}\n' "$id""#
 
     /// Answers each request until stdin closes: `fill` with its own pid, after a second for
     /// `slow`, never for `hang`, and exiting for `crash`. Keeps its pid in `pids` once per start
-    /// and the ids of cancelled requests in `cancels`.
+    /// and the ids of cancelled requests in `cancels`. An `open` pushes a view and a patch before
+    /// answering, and a `close` keeps the panel it closes in `closes`.
     const PERSISTENT: &str = r#"echo $$ >> pids
 while read -r line; do
     id=$(printf '%s' "$line" | sed 's/.*"id":\([0-9]*\).*/\1/')
     case "$line" in
     *'"method":"cancel"'*) echo "$id" >> cancels ;;
     *'"contribution":"slow"'*) (sleep 1; printf '{"id":%s,"effects":["close"]}\n' "$id") & ;;
+    *'"method":"open"'*)
+        printf '{"panel":%s,"view":{"status":"main","sections":[{"id":"changes","title":"Changes","rows":[{"key":"a","label":"a.rs"}]}]}}\n' "$id"
+        printf '{"panel":%s,"patch":[{"op":"upsert","section":"changes","rows":[{"key":"b","label":"b.rs"}]}]}\n' "$id"
+        printf '{"id":%s,"effects":[]}\n' "$id" ;;
+    *'"method":"close"'*) printf '%s\n' "$line" | sed 's/.*"panel":\([0-9]*\).*/\1/' >> closes ;;
     *'"contribution":"hang"'*) ;;
     *'"contribution":"crash"'*) echo '✗ crashed' >&2; exit 3 ;;
     *) printf '{"id":%s,"effects":[{"fill":{"text":"%s"}}]}\n' "$id" "$$" ;;
@@ -974,6 +1239,139 @@ done"#;
         plugin.shutdown();
         wait_for_pid_exit(pid, Duration::from_secs(15), "the plugin");
         assert_ne!(answering_pid(&plugin), pid.to_string());
+    }
+
+    fn open(plugin: &Plugin) -> (Request, PanelFeed, mpsc::Receiver<()>) {
+        let request = Request {
+            method: Method::Open,
+            ..request("changes")
+        };
+        let (sender, notified) = mpsc::channel();
+        let notify = move || {
+            sender.send(()).ok();
+        };
+        let (feed, answer) = plugin
+            .open_panel(Path::new(SHELL), &request, Duration::from_secs(15), notify)
+            .unwrap();
+        assert_eq!(answer.answer, Answer::Effects(Vec::new()));
+        (request, feed, notified)
+    }
+
+    fn row_keys(view: &Option<PanelView>) -> Vec<&str> {
+        let sections = view.iter().flat_map(|view| &view.sections);
+        let rows = sections.flat_map(|section| &section.rows);
+        rows.map(|row| row.key.as_str()).collect()
+    }
+
+    #[test]
+    fn a_panel_takes_what_its_plugin_pushes_in_order_until_it_closes() {
+        let (dir, plugin) = persistent();
+        let (request, mut feed, notified) = open(&plugin);
+        assert_eq!(notified.try_iter().count(), 2);
+        let mut view = None;
+        let change = feed.update(&mut view);
+        assert_eq!((change.changed, change.error), (true, None));
+        assert_eq!(row_keys(&view), ["a", "b"]);
+        assert_eq!(feed.update(&mut view), PanelChange::default());
+        plugin.close_panel(request.id, "changes");
+        let closes = dir.path().join("stub/closes");
+        assert_eq!(wait_for_lines(&closes, 1), [request.id.to_string()]);
+    }
+
+    #[test]
+    fn a_panel_hears_when_its_plugin_ends() {
+        let (_dir, plugin) = persistent();
+        let (_, mut feed, notified) = open(&plugin);
+        call(&plugin, &request("crash")).unwrap_err();
+        notified.recv_timeout(Duration::from_secs(15)).unwrap();
+        let ended = wait_until(
+            Duration::from_secs(15),
+            || "the panel never heard its plugin end".to_owned(),
+            || feed.update(&mut None).ended,
+        );
+        assert_eq!(ended, "stub: ✗ crashed");
+    }
+
+    fn queue_view(feed: &PanelFeed, json: &str) {
+        let view = RawValue::from_string(json.to_owned()).unwrap();
+        lock(&feed.queue).view(&view);
+    }
+
+    fn queue_patch(feed: &PanelFeed, json: &str) {
+        lock(&feed.queue)
+            .patches
+            .push(Ok(serde_json::from_str(json).unwrap()));
+    }
+
+    const VIEW: &str = r#"{"sections":[{"id":"s","title":"S","rows":[{"key":"a","label":"a"}]}]}"#;
+    const ADD_B: &str = r#"[{"op":"upsert","section":"s","rows":[{"key":"b","label":"b"}]}]"#;
+
+    #[test]
+    fn a_whole_view_replaces_what_was_pushed_before_it_unread() {
+        let mut feed = PanelFeed::new();
+        queue_view(&feed, r#"{"sections":"not a list"}"#);
+        queue_patch(&feed, r#"[{"op":"remove","section":"gone","keys":[]}]"#);
+        queue_view(&feed, VIEW);
+        queue_patch(&feed, ADD_B);
+        let mut view = None;
+        let change = feed.update(&mut view);
+        assert_eq!((change.changed, change.error), (true, None));
+        assert_eq!(row_keys(&view), ["a", "b"]);
+    }
+
+    #[test]
+    fn the_same_view_pushed_again_is_skipped_unless_a_patch_came_between() {
+        let mut feed = PanelFeed::new();
+        let mut view = None;
+        queue_view(&feed, VIEW);
+        assert!(feed.update(&mut view).changed);
+        queue_view(&feed, VIEW);
+        assert!(!feed.update(&mut view).changed);
+        queue_patch(&feed, ADD_B);
+        assert!(feed.update(&mut view).changed);
+        queue_view(&feed, VIEW);
+        assert!(feed.update(&mut view).changed);
+        assert_eq!(row_keys(&view), ["a"]);
+    }
+
+    #[test]
+    fn a_patch_with_no_view_to_change_is_an_error() {
+        let mut feed = PanelFeed::new();
+        queue_patch(&feed, ADD_B);
+        let change = feed.update(&mut None);
+        let error = "the plugin pushed a patch before any view";
+        assert_eq!(change.error.as_deref(), Some(error));
+    }
+
+    #[test]
+    fn a_view_that_cant_be_shown_keeps_the_last_and_drops_its_patches() {
+        let mut feed = PanelFeed::new();
+        let mut view = None;
+        queue_view(&feed, VIEW);
+        feed.update(&mut view);
+        let twins = r#"{"sections":[{"id":"s","title":"S"},{"id":"s","title":"T"}]}"#;
+        queue_view(&feed, twins);
+        queue_patch(&feed, ADD_B);
+        let change = feed.update(&mut view);
+        let error = "the plugin pushed a view Benches can't show: two sections have the id `s`";
+        assert_eq!(change.error.as_deref(), Some(error));
+        assert_eq!(row_keys(&view), ["a"]);
+    }
+
+    #[test]
+    fn only_a_persistent_plugin_may_have_a_panel() {
+        let panel = "[[panel]]\nid = \"changes\"\ntitle = \"Changes\"";
+        let dir = plugins_dir(&[
+            ("oneshot", &manifest("oneshot", panel)),
+            (
+                "persistent",
+                &manifest("persistent", &format!("mode = \"persistent\"\n{panel}")),
+            ),
+        ]);
+        let (plugins, errors) = discover(&[dir.path().to_owned()], &[]);
+        assert_eq!(names(&plugins), ["persistent"]);
+        let error = format!("{:#}", errors[0]);
+        assert!(error.contains("only a persistent plugin"), "{error}");
     }
 
     #[test]

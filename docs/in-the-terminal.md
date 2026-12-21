@@ -39,6 +39,8 @@ Hold `⌘` over text to see where it goes. Text that links somewhere has a dotte
 
 Other files, and text files when `editor-command` is unset, only show in the file manager. Opening them could launch a program that the output merely named.
 
+On macOS, `⇧⌘`-click previews any file name in Quick Look instead, which shows the file without opening it in an app.
+
 ## Notifications
 
 A tab that you aren't looking at shows a dot when it wants your attention, and so does its project in the sidebar. The dot clears when you show the tab. A tab whose last command failed turns red.

@@ -1,7 +1,7 @@
 //! Command palette plugins: the `plugin.toml` manifest and protocol v1, which the host and
 //! plugins written in Rust share, with helpers for both. See `docs/plugins/reference.md`.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::{self, BufRead, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
@@ -40,6 +40,22 @@ pub struct Manifest {
     pub row_actions: Vec<RowActionContribution>,
     #[serde(default, rename = "provider")]
     pub providers: Vec<ProviderContribution>,
+    #[serde(default, rename = "panel")]
+    pub panels: Vec<PanelContribution>,
+}
+
+/// A panel docked beside the terminals, which the plugin draws by pushing views while it is
+/// open. Only a persistent plugin can keep one up to date.
+#[derive(Clone, Debug, Deserialize, JsonSchema, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct PanelContribution {
+    pub id: String,
+    /// The panel's heading, and its command's label: `Toggle {title}`.
+    pub title: String,
+    pub when: Option<When>,
+    /// Offered only in a project whose root holds a file or folder with one of these names.
+    #[serde(default)]
+    pub files: Vec<String>,
 }
 
 /// A search source asked, once typing pauses, for the subjects matching what the command centre
@@ -196,6 +212,9 @@ pub struct Request {
     /// What is typed, for a `query`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub query: Option<String>,
+    /// The `open` request's id of the panel this request comes from, or that `close` closes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub panel: Option<u64>,
     pub context: Context,
 }
 
@@ -211,6 +230,7 @@ impl Request {
             subject: None,
             data: None,
             query: None,
+            panel: None,
             context: Context::default(),
         }
     }
@@ -224,6 +244,11 @@ pub enum Method {
     /// subjects for a provider.
     Query,
     Cancel,
+    /// Opens the panel `contribution` names. The request's `id` names the open panel from then
+    /// on, in what the plugin pushes and in the requests its rows make.
+    Open,
+    /// Closes the panel whose `open` had the id in `panel`.
+    Close,
 }
 
 /// Tells a persistent plugin the host no longer waits for the request with this `id`, which
@@ -396,6 +421,277 @@ pub enum Effect {
         message: String,
     },
     Close,
+}
+
+/// What a persistent plugin pushes for an open panel, unasked, on a line of its own: the whole
+/// view, or a patch to the one the panel shows.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+pub struct PanelPush {
+    /// The id of the panel's `open` request.
+    pub panel: u64,
+    #[serde(flatten)]
+    pub update: PanelUpdate,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(rename_all = "snake_case")]
+pub enum PanelUpdate {
+    View(PanelView),
+    /// Operations applied in order to the view the panel shows.
+    Patch(Vec<PanelPatch>),
+}
+
+/// What an open panel shows. The host draws it, so the vocabulary is closed, as effects are.
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
+pub struct PanelView {
+    /// A line under the panel's title, such as the branch.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sections: Vec<PanelSection>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+pub struct PanelSection {
+    /// Unique in the view, so that patches can name the section.
+    pub id: String,
+    pub title: String,
+    /// A button beside the title.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub action: Option<PanelButton>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub rows: Vec<PanelRow>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+pub struct PanelButton {
+    pub label: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub data: Option<Value>,
+    pub enter: Enter,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+pub struct PanelRow {
+    /// Unique in its section, so that the host keeps the row's place across views and patches
+    /// can name it.
+    pub key: String,
+    pub label: String,
+    /// Shown dimmed after the label.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+    /// A short marker before the label, such as a file's status.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub badge: Option<Badge>,
+    /// How far the row is indented, for trees.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub depth: u16,
+    /// Echoed back in the request when `enter` or `select` invokes the plugin.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub data: Option<Value>,
+    /// What pressing the row does.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub enter: Option<Enter>,
+    /// What selecting the row does, such as showing its diff.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub select: Option<Enter>,
+}
+
+fn is_zero(depth: &u16) -> bool {
+    *depth == 0
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+pub struct Badge {
+    pub text: String,
+    #[serde(default)]
+    pub tone: Tone,
+}
+
+/// A badge's colour, which the host picks from its theme.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum Tone {
+    #[default]
+    Plain,
+    Added,
+    Changed,
+    Removed,
+    Conflict,
+}
+
+/// One operation of a patch. Rows are named by their section's `id` and their `key`; anything
+/// else changes whole.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(tag = "op", rename_all = "snake_case")]
+pub enum PanelPatch {
+    /// Replaces the line under the panel's title.
+    Status {
+        #[serde(default)]
+        status: Option<String>,
+    },
+    /// Sets the title and button of section `id`, adding it without rows after the others if
+    /// the view has none.
+    Section {
+        id: String,
+        title: String,
+        #[serde(default)]
+        action: Option<PanelButton>,
+    },
+    RemoveSection {
+        id: String,
+    },
+    /// Replaces the rows of `section` that have these rows' keys, where they are, and adds the
+    /// others after its rows.
+    Upsert {
+        section: String,
+        rows: Vec<PanelRow>,
+    },
+    /// Removes the rows of `section` with these keys.
+    Remove {
+        section: String,
+        keys: Vec<String>,
+    },
+    /// Puts the rows of `section` in this order, which names each of them once.
+    Order {
+        section: String,
+        keys: Vec<String>,
+    },
+}
+
+impl PanelView {
+    /// Why the view can't be shown: sections that share an id, or rows of a section that share a
+    /// key, which patches couldn't tell apart.
+    pub fn check(&self) -> Result<(), String> {
+        let mut ids = HashSet::new();
+        for section in &self.sections {
+            if !ids.insert(section.id.as_str()) {
+                return Err(format!("two sections have the id `{}`", section.id));
+            }
+            let mut keys = HashSet::new();
+            if let Some(row) = section
+                .rows
+                .iter()
+                .find(|row| !keys.insert(row.key.as_str()))
+            {
+                return Err(format!(
+                    "two rows of section `{}` have the key `{}`",
+                    section.id, row.key
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    /// Applies `patch`'s operations in order, stopping at the first that fails, which says why.
+    /// Those before it stay applied.
+    pub fn apply(&mut self, patch: Vec<PanelPatch>) -> Result<(), String> {
+        patch
+            .into_iter()
+            .try_for_each(|operation| self.apply_operation(operation))
+    }
+
+    fn apply_operation(&mut self, operation: PanelPatch) -> Result<(), String> {
+        match operation {
+            PanelPatch::Status { status } => self.status = status,
+            PanelPatch::Section { id, title, action } => {
+                match self.sections.iter_mut().find(|section| section.id == id) {
+                    Some(section) => {
+                        section.title = title;
+                        section.action = action;
+                    }
+                    None => self.sections.push(PanelSection {
+                        id,
+                        title,
+                        action,
+                        rows: Vec::new(),
+                    }),
+                }
+            }
+            PanelPatch::RemoveSection { id } => {
+                let index = (self.sections.iter())
+                    .position(|section| section.id == id)
+                    .ok_or_else(|| no_section(&id))?;
+                self.sections.remove(index);
+            }
+            PanelPatch::Upsert { section, rows } => {
+                let section = self.section(&section)?;
+                let mut places: HashMap<String, usize> = (section.rows.iter().enumerate())
+                    .map(|(index, row)| (row.key.clone(), index))
+                    .collect();
+                for row in rows {
+                    match places.get(&row.key) {
+                        Some(&index) => section.rows[index] = row,
+                        None => {
+                            places.insert(row.key.clone(), section.rows.len());
+                            section.rows.push(row);
+                        }
+                    }
+                }
+            }
+            PanelPatch::Remove { section, keys } => {
+                let section = self.section(&section)?;
+                let present: HashSet<&str> =
+                    section.rows.iter().map(|row| row.key.as_str()).collect();
+                if let Some(key) = keys.iter().find(|key| !present.contains(key.as_str())) {
+                    return Err(no_row(&section.id, key));
+                }
+                let keys: HashSet<String> = keys.into_iter().collect();
+                section.rows.retain(|row| !keys.contains(&row.key));
+            }
+            PanelPatch::Order { section, keys } => {
+                let section = self.section(&section)?;
+                let present: HashSet<&str> =
+                    section.rows.iter().map(|row| row.key.as_str()).collect();
+                let mut named = HashSet::new();
+                for key in &keys {
+                    if !present.contains(key.as_str()) {
+                        return Err(no_row(&section.id, key));
+                    }
+                    if !named.insert(key.as_str()) {
+                        return Err(format!(
+                            "the order of section `{}` names `{key}` twice",
+                            section.id
+                        ));
+                    }
+                }
+                if named.len() != present.len() {
+                    return Err(format!(
+                        "the order of section `{}` leaves out rows",
+                        section.id
+                    ));
+                }
+                let mut rows: HashMap<String, PanelRow> = (section.rows.drain(..))
+                    .map(|row| (row.key.clone(), row))
+                    .collect();
+                section.rows = keys.iter().filter_map(|key| rows.remove(key)).collect();
+            }
+        }
+        Ok(())
+    }
+
+    fn section(&mut self, id: &str) -> Result<&mut PanelSection, String> {
+        (self.sections.iter_mut())
+            .find(|section| section.id == id)
+            .ok_or_else(|| no_section(id))
+    }
+}
+
+fn no_section(id: &str) -> String {
+    format!("no section has the id `{id}`")
+}
+
+fn no_row(section: &str, key: &str) -> String {
+    format!("section `{section}` has no row with the key `{key}`")
+}
+
+/// Pushes `update` on stdout, a line of its own between `serve`'s answers.
+pub fn push(update: &PanelPush) -> io::Result<()> {
+    let line = serde_json::to_string(update)?;
+    // `Stdout::write_fmt` holds its lock for the whole line, as `serve`'s answers do.
+    let mut stdout = io::stdout();
+    writeln!(stdout, "{line}")?;
+    stdout.flush()
 }
 
 /// The JSON schema of `plugin.toml`.
@@ -841,6 +1137,134 @@ tray = "just {arg}"
         assert!(
             missing.is_empty(),
             "docs/plugins/reference.md has no table row for {missing:?}"
+        );
+    }
+
+    fn panel_view(json: &str) -> PanelView {
+        serde_json::from_str(json).unwrap()
+    }
+
+    fn keys(view: &PanelView, section: usize) -> Vec<&str> {
+        (view.sections[section].rows.iter())
+            .map(|row| row.key.as_str())
+            .collect()
+    }
+
+    fn patch(json: &str) -> Vec<PanelPatch> {
+        serde_json::from_str(json).unwrap()
+    }
+
+    const CHANGES: &str = r#"{"status":"main","sections":[
+        {"id":"staged","title":"Staged","rows":[{"key":"a","label":"a.rs"}]},
+        {"id":"changes","title":"Changes","rows":[
+            {"key":"b","label":"b.rs"},{"key":"c","label":"c.rs"},{"key":"d","label":"d.rs"}]}]}"#;
+
+    #[test]
+    fn a_push_carries_a_whole_view_or_a_patch() {
+        let view: PanelPush =
+            serde_json::from_str(r#"{"panel":7,"view":{"status":"main"}}"#).unwrap();
+        let status = PanelView {
+            status: Some("main".into()),
+            ..PanelView::default()
+        };
+        assert_eq!(view.update, PanelUpdate::View(status));
+        let push: PanelPush = serde_json::from_str(
+            r#"{"panel":7,"patch":[{"op":"remove","section":"changes","keys":["b"]}]}"#,
+        )
+        .unwrap();
+        let remove = PanelPatch::Remove {
+            section: "changes".into(),
+            keys: vec!["b".into()],
+        };
+        assert_eq!(
+            (push.panel, push.update),
+            (7, PanelUpdate::Patch(vec![remove]))
+        );
+    }
+
+    #[test]
+    fn a_patch_upserts_removes_and_orders_rows_by_key() {
+        let mut view = panel_view(CHANGES);
+        view.apply(patch(
+            r#"[{"op":"upsert","section":"changes","rows":[
+                {"key":"c","label":"c.rs","detail":"src"},{"key":"e","label":"e.rs"}]},
+               {"op":"remove","section":"changes","keys":["b"]},
+               {"op":"order","section":"changes","keys":["e","d","c"]},
+               {"op":"status","status":"feature"}]"#,
+        ))
+        .unwrap();
+        assert_eq!(keys(&view, 1), ["e", "d", "c"]);
+        assert_eq!(view.sections[1].rows[2].detail.as_deref(), Some("src"));
+        assert_eq!(view.status.as_deref(), Some("feature"));
+    }
+
+    #[test]
+    fn a_patch_sets_adds_and_removes_sections() {
+        let mut view = panel_view(CHANGES);
+        view.apply(patch(
+            r#"[{"op":"section","id":"staged","title":"Staged (1)"},
+               {"op":"section","id":"stashes","title":"Stashes"},
+               {"op":"remove_section","id":"changes"}]"#,
+        ))
+        .unwrap();
+        let sections: Vec<_> = (view.sections.iter())
+            .map(|section| {
+                (
+                    section.id.as_str(),
+                    section.title.as_str(),
+                    section.rows.len(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            sections,
+            [("staged", "Staged (1)", 1), ("stashes", "Stashes", 0)]
+        );
+    }
+
+    #[test]
+    fn a_patch_stops_at_an_operation_that_names_what_isnt_there() {
+        for (operation, error) in [
+            (
+                r#"{"op":"upsert","section":"stashes","rows":[]}"#,
+                "no section has the id `stashes`",
+            ),
+            (
+                r#"{"op":"remove","section":"changes","keys":["z"]}"#,
+                "section `changes` has no row with the key `z`",
+            ),
+            (
+                r#"{"op":"order","section":"changes","keys":["d","c"]}"#,
+                "the order of section `changes` leaves out rows",
+            ),
+            (
+                r#"{"op":"order","section":"changes","keys":["d","d","c"]}"#,
+                "the order of section `changes` names `d` twice",
+            ),
+        ] {
+            let mut view = panel_view(CHANGES);
+            let before = r#"{"op":"status","status":"applied"}"#;
+            let after = r#"{"op":"status","status":"skipped"}"#;
+            let applied = view.apply(patch(&format!("[{before},{operation},{after}]")));
+            assert_eq!(applied, Err(error.to_owned()), "{operation}");
+            assert_eq!(view.status.as_deref(), Some("applied"), "{operation}");
+            assert_eq!(keys(&view, 1), ["b", "c", "d"], "{operation}");
+        }
+    }
+
+    #[test]
+    fn a_view_whose_sections_or_rows_share_a_name_is_refused() {
+        assert_eq!(panel_view(CHANGES).check(), Ok(()));
+        let sections = r#"{"sections":[{"id":"a","title":"A"},{"id":"a","title":"B"}]}"#;
+        assert_eq!(
+            panel_view(sections).check(),
+            Err("two sections have the id `a`".to_owned())
+        );
+        let rows = r#"{"sections":[{"id":"a","title":"A","rows":[
+            {"key":"x","label":"x"},{"key":"x","label":"y"}]}]}"#;
+        assert_eq!(
+            panel_view(rows).check(),
+            Err("two rows of section `a` have the key `x`".to_owned())
         );
     }
 }
