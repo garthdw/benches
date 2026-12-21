@@ -1,0 +1,99 @@
+#!/usr/bin/env python3
+"""CPU by thread, component and function, from a profile `scripts/bench --profile` recorded.
+
+    scripts/profile-report RUN_DIR [TOP]
+
+RUN_DIR holds samply's profile.json.gz and profile.json.syms.json. Each sample is weighted by
+its thread's CPU time since the last one, so waiting threads count for nothing. Functions are
+the leaf frames: self time, not time including callees.
+"""
+
+import bisect
+import collections
+import gzip
+import json
+import sys
+
+directory = sys.argv[1]
+top = int(sys.argv[2]) if len(sys.argv) > 2 else 10
+profile = json.load(gzip.open(f"{directory}/profile.json.gz"))
+symbols = json.load(open(f"{directory}/profile.json.syms.json"))
+strings = symbols["string_table"]
+tables = {}
+for library in symbols["data"]:
+    table = sorted((entry["rva"], entry["size"], strings[entry["symbol"]]) for entry in library["symbol_table"])
+    tables[library["debug_name"]] = ([start for start, _, _ in table], table)
+libraries = profile["libs"]
+# The app's own binary, which links libghostty-vt and Rune statically.
+app = profile["meta"]["product"]
+
+
+def symbolicate(library_index, address):
+    library = libraries[library_index]["debugName"]
+    starts, table = tables.get(library, ([], []))
+    index = bisect.bisect_right(starts, address) - 1
+    if index >= 0 and address < table[index][0] + max(table[index][1], 1):
+        return library, table[index][2]
+    return library, f"{library}+{address:#x}"
+
+
+def component(library, function):
+    if library != app:
+        return f"system: {library}"
+    lowered = function.lower()
+    if lowered.startswith(("terminal.", "simd.", "unicode.", "ghostty", "simdutf", "hwy")):
+        return "libghostty-vt"
+    if any(name in lowered for name in ("rune", "wgpu", "naga")):
+        return "rune"
+    if "benches" in lowered:
+        return "benches"
+    return "other code in the binary"
+
+
+total = 0
+threads = []
+for thread in profile["threads"]:
+    frames, functions, resources = thread["frameTable"], thread["funcTable"], thread["resourceTable"]
+    stacks, samples = thread["stackTable"], thread["samples"]
+    deltas = samples.get("threadCPUDelta") or [0] * samples["length"]
+    leaves = {}
+
+    def leaf(stack):
+        if stack not in leaves:
+            frame = stacks["frame"][stack]
+            function = frames["func"][frame]
+            resource = functions["resource"][function]
+            if resource is None or resource < 0:
+                leaves[stack] = ("?", thread["stringArray"][functions["name"][function]])
+            else:
+                leaves[stack] = symbolicate(resources["lib"][resource], frames["address"][frame])
+        return leaves[stack]
+
+    by_function, by_component, cpu = collections.Counter(), collections.Counter(), 0
+    for stack, delta in zip(samples["stack"], deltas):
+        if stack is None or not delta:
+            continue
+        library, function = leaf(stack)
+        by_function[(library, function)] += delta
+        by_component[component(library, function)] += delta
+        cpu += delta
+    total += cpu
+    threads.append((cpu, thread.get("name", "?"), by_component, by_function))
+
+times = profile["threads"][0]["samples"]["time"]
+seconds = (times[-1] - times[0]) / 1000
+print(f"{seconds:.1f} s profiled, {total / 1e6:.1f} s CPU ({total / 1e4 / seconds:.0f}% of a core)\n")
+overall = collections.Counter()
+for cpu, name, by_component, by_function in sorted(threads, key=lambda thread: -thread[0]):
+    overall.update(by_component)
+    if cpu < 0.02 * total:
+        continue
+    print(f"{name}: {cpu / 1e6:.2f} s CPU ({cpu / 1e4 / seconds:.0f}% of a core)")
+    print("   " + ", ".join(f"{name} {value / cpu:.0%}" for name, value in by_component.most_common(4)))
+    for (library, function), value in by_function.most_common(top):
+        print(f"   {value / cpu:5.1%}  {function[:100]}  [{library}]")
+    print()
+print("All threads, by component:")
+for name, value in overall.most_common():
+    if value >= 0.005 * total:
+        print(f"   {value / total:5.1%}  {name}")

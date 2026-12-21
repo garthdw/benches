@@ -29,6 +29,7 @@ scripts/film EVENTS.json OUT.mp4            # film (or `OUT.png --at 5`) the app
 scripts/doc-images [NAME...]                # retake the command centre screenshots in docs/images from a made-up home folder
 scripts/install-linux [PREFIX]              # Linux: release build into PREFIX (default ~/.local): bin/, share/benches/{terminfo,plugins}
 scripts/docs                                # lint the docs, check links and diagrams, build the site; `scripts/docs serve` previews it
+scripts/bench [-s SUITE] [--profile] [BIN...]   # vtebench in isolated, unfocused windows; A/B of binaries; samply report
 ```
 
 The `justfile` wraps the common ones (`just` lists them; `just check` runs fmt, clippy and the tests).
