@@ -1130,12 +1130,17 @@ pub(crate) fn on_ime(state: &mut State, ime: &Ime, tx: &mut Tx) -> bool {
                 return true;
             }
             if let Some(session) = state.session() {
-                session.key(crate::input::map_text(
-                    committed,
-                    Mods::default(),
-                    None,
-                    None,
-                ));
+                // Dictation can commit line breaks, which typed would run a half-spoken command.
+                if committed.contains(['\n', '\r']) {
+                    session.paste(committed.clone(), false);
+                } else {
+                    session.key(crate::input::map_text(
+                        committed,
+                        Mods::default(),
+                        None,
+                        None,
+                    ));
+                }
                 tx.hold_frame(ECHO_WAIT);
             }
             true
@@ -1608,6 +1613,32 @@ mod tests {
                     .then_some(())
             },
         );
+    }
+
+    #[test]
+    fn dictated_line_breaks_are_pasted_not_typed() {
+        let mut state = State::default();
+        state
+            .workspace
+            .add_project(Project::new("/tmp".into(), vec![]));
+        open_tab(&mut state, "shell", Some("cat"), None);
+        state.workspace.set_window_focused(true);
+        let text = "first\nsecond";
+        on_ime(
+            &mut state,
+            &Ime::Commit(text.to_owned()),
+            &mut Tx::default(),
+        );
+        let session = state.session().unwrap();
+        let refused = wait_until(
+            Duration::from_secs(15),
+            || format!("{:#?}", session.grid().lines()),
+            || match session.next_event() {
+                Some(benches_core::protocol::Event::PasteRejected(text)) => Some(text),
+                _ => None,
+            },
+        );
+        assert_eq!(refused, text);
     }
 
     /// A tab running `program`, once it has printed `last`, with a clipboard to copy into.
