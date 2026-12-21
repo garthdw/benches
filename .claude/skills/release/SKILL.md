@@ -5,7 +5,7 @@ description: Cut a Benches release - pick the version, draft notes from the PRs 
 
 # Release
 
-A published GitHub release for a `vX.Y.Z` tag runs `.github/workflows/release.yml`. That workflow bundles an ad hoc signed Apple Silicon `Benches.app`, versioned from the tag, and uploads `benches-vX.Y.Z-aarch64-apple-darwin.zip`. It also appends an Install section to the notes, below an `<!-- install -->` marker, so leave that section out of the notes you write.
+A published GitHub release for a `vX.Y.Z` tag runs `.github/workflows/release.yml`. That workflow bundles an Apple Silicon `Benches.app` signed with the Apple Development certificate in the `release` environment, versioned from the tag, and uploads `benches-vX.Y.Z-aarch64-apple-darwin.zip`. It commits `Casks/benches.rb` for that zip to `garthdw/homebrew-tap`, and appends an Install section to the notes, below an `<!-- install -->` marker, so leave that section out of the notes you write.
 
 Publishing is public, so get the user's answers in phase 2 before anything is pushed. Keep the user posted after each phase.
 
@@ -45,7 +45,7 @@ Make the crates and `--version` match the tag:
 
 - Find the run for this tag: `gh run list --workflow release.yml --limit 3 --json databaseId,headBranch,status`. The new run can take a few seconds to show up, and until it does the top row is the previous release's run. Pick the run whose `headBranch` is `vX.Y.Z`, and look again if there isn't one yet.
 - In the background: `gh run watch RUN --exit-status --interval 30`. A build takes about 8 to 10 minutes.
-- Afterwards, check that `gh release view vX.Y.Z --json assets` lists the zip and that the body contains `<!-- install -->`. If the run failed, show the failing step's log (`gh run view RUN --log-failed`) and ask before rerunning (`gh run rerun RUN`).
+- Afterwards, check that `gh release view vX.Y.Z --json assets` lists the zip, that the body contains `<!-- install -->`, and that `gh api repos/garthdw/homebrew-tap/contents/Casks/benches.rb --jq .content | base64 --decode` names the new version. If the run failed, show the failing step's log (`gh run view RUN --log-failed`) and ask before rerunning (`gh run rerun RUN`).
 
 ## 6. Clean up
 

@@ -1,6 +1,6 @@
 ---
 title: Installation
-description: Install the macOS release, or build Benches from source on macOS or Linux.
+description: Install Benches with Homebrew or from the macOS release, or build it from source on macOS or Linux.
 page_type: guide
 weight: 10
 ---
@@ -8,6 +8,14 @@ weight: 10
 # Installation
 
 Release builds are for macOS 13 or later on Apple silicon. On Linux, and on Intel Macs, build Benches from source.
+
+## Install with Homebrew
+
+```sh
+brew install garthdw/tap/benches
+```
+
+This also links the `benches` command for the [command line](command-line.md). `brew upgrade` installs new releases, and leaves a running Benches open: quit and reopen it to use the new one. Each release has the same signature, so macOS keeps the Full Disk Access permission.
 
 ## Install on macOS
 
