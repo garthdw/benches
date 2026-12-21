@@ -40,10 +40,13 @@ const BATCH_LIMIT: Duration = Duration::from_millis(1);
 /// flooding the PTY refills it within microseconds, and sleeping through each refill would drain
 /// it in step with the program, about 1 KB per wakeup.
 const BATCH_SPINS: usize = 16;
+/// The most that one read of a macOS PTY returns, which only a writer filling the PTY produces.
+const FULL_READ: usize = 1024;
 
 /// Reads from the non-blocking `reader`, waiting for the first output. macOS hands PTY output over
-/// about 1 KB at a time, so waiting up to `gap` for the next piece, for at most `limit`, keeps the
-/// actor from waking for every kilobyte of a flood.
+/// about 1 KB at a time, so after a full read, waiting up to `gap` for the next piece, for at most
+/// `limit`, keeps the actor from waking for every kilobyte of a flood. A shorter first read, such
+/// as an echoed key, goes straight to the actor.
 fn read_batch(
     reader: &mut File,
     buffer: &mut [u8],
@@ -60,7 +63,7 @@ fn read_batch(
     };
     let deadline = Instant::now() + limit;
     let mut spins = 0;
-    while length > 0 && length < buffer.len() && Instant::now() < deadline {
+    while length >= FULL_READ && length < buffer.len() && Instant::now() < deadline {
         match reader.read(&mut buffer[length..]) {
             Ok(read @ 1..) => {
                 length += read;
@@ -681,11 +684,13 @@ mod tests {
     }
 
     #[test]
-    fn output_written_in_pieces_arrives_in_one_batch() {
+    fn a_flood_arrives_in_one_batch() {
         let (mut primary, mut replica) = nonblocking_pty();
+        // Fills the PTY, as a flood does, so the first read is a full one.
+        replica.write_all(&[b'x'; FULL_READ]).unwrap();
         let writer = thread::spawn(move || {
-            for _ in 0..4 {
-                replica.write_all(&[b'x'; 1000]).unwrap();
+            for _ in 0..3 {
+                replica.write_all(&[b'x'; FULL_READ]).unwrap();
             }
             replica
         });
@@ -697,7 +702,30 @@ mod tests {
             Duration::from_secs(5),
         )
         .unwrap();
-        assert_eq!(length, 4000);
+        assert_eq!(length, 4 * FULL_READ);
+        writer.join().unwrap();
+    }
+
+    #[test]
+    fn a_short_output_arrives_without_waiting_for_more() {
+        let (mut primary, mut replica) = nonblocking_pty();
+        replica.write_all(b"x").unwrap();
+        let writer = thread::spawn(move || {
+            thread::sleep(Duration::from_millis(30));
+            replica.write_all(b"y").unwrap();
+            replica
+        });
+        let mut buffer = [0; 64 * 1024];
+        let started = Instant::now();
+        let length = read_batch(
+            &mut primary,
+            &mut buffer,
+            Duration::from_millis(500),
+            Duration::from_secs(5),
+        )
+        .unwrap();
+        assert_eq!(&buffer[..length], b"x");
+        assert!(started.elapsed() < Duration::from_millis(30));
         writer.join().unwrap();
     }
 
