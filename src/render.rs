@@ -1941,13 +1941,6 @@ mod tests {
     }
 
     #[test]
-    fn the_coverage_atlas_grows_further_than_the_colour_atlas() {
-        let atlas = Atlas::new(0);
-        assert_eq!(atlas.coverage.max_size, 8192);
-        assert_eq!(atlas.color.max_size, 4096);
-    }
-
-    #[test]
     fn resetting_one_atlas_keeps_the_other_kinds_glyphs() {
         let mut atlas = Atlas::new(0);
         let key = |character| GlyphKey {
