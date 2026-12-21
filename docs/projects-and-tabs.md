@@ -15,7 +15,7 @@ To open a folder as a project, press `⌘N`, or find it in the [command centre](
 
 To move a project and its tabs to another folder, choose **Change project folder…** in the command centre.
 
-Press `⌘B` to hide or show the sidebar. To select a project by its place in the sidebar, hold `⌃` to number the projects, then press a digit.
+Press `⌘B` to hide or show the sidebar, and drag its edge to make it wider or narrower. To select a project by its place in the sidebar, hold `⌃` to number the projects, then press a digit.
 
 Benches saves your projects when it quits, with each tab's command, and each shell's folder. On the next launch, a project's tabs start when you first select it. Benches leaves out a project whose folder no longer exists.
 

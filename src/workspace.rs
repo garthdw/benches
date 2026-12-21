@@ -809,6 +809,9 @@ pub struct SavedWorkspace {
     /// Set once the Full Disk Access notice is answered, as it shows only once.
     #[serde(default)]
     pub full_disk_access_asked: bool,
+    /// The width the sidebar was dragged to, if it was.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sidebar_width: Option<f32>,
     pub projects: Vec<SavedProject>,
 }
 
@@ -874,6 +877,7 @@ impl Workspace {
             active: self.active,
             sidebar_hidden,
             full_disk_access_asked: false,
+            sidebar_width: None,
             projects: self
                 .projects
                 .iter()
@@ -1117,6 +1121,7 @@ mod tests {
             active: 0,
             sidebar_hidden: false,
             full_disk_access_asked: false,
+            sidebar_width: None,
             projects: vec![saved_project("/", 0)],
         });
         assert!(workspace.projects[0].running_names().is_empty());
@@ -1474,6 +1479,7 @@ mod tests {
             active: 1,
             sidebar_hidden: false,
             full_disk_access_asked: false,
+            sidebar_width: None,
             projects: vec![saved_project("/", 1), saved_project("/tmp", 0)],
         };
         let workspace = Workspace::restore(saved);
@@ -1493,6 +1499,7 @@ mod tests {
             active: 7,
             sidebar_hidden: false,
             full_disk_access_asked: false,
+            sidebar_width: None,
             projects: vec![
                 saved_project("/no/such/folder", 0),
                 empty,
