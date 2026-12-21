@@ -272,6 +272,9 @@ pub struct Workspace {
     pub projects: Vec<Project>,
     pub active: usize,
     pub window_focused: bool,
+    /// Whether an element of the window, such as the command centre's field, has the keys
+    /// rather than a terminal.
+    keys_elsewhere: bool,
 }
 
 impl Workspace {
@@ -729,11 +732,19 @@ impl Workspace {
         self.sync_focus();
     }
 
-    /// Only the session keys go to has focus, and only while the window has it.
+    pub fn set_keys_elsewhere(&mut self, elsewhere: bool) {
+        if self.keys_elsewhere != elsewhere {
+            self.keys_elsewhere = elsewhere;
+            self.sync_focus();
+        }
+    }
+
+    /// Only the session keys go to has focus, and only while the window has it and no element
+    /// of the window takes the keys instead.
     fn sync_focus(&self) {
         let focused = self
             .focused_session()
-            .filter(|_| self.window_focused)
+            .filter(|_| self.window_focused && !self.keys_elsewhere)
             .map(Session::id);
         for session in self.sessions() {
             session.focus(Some(session.id()) == focused);
