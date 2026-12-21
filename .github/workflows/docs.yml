@@ -20,7 +20,7 @@ permissions:
 jobs:
   docs:
     # Pin the same docs-kit version as docs-site/go.mod: the workflow checks that they agree.
-    uses: garthdw/docs-kit/.github/workflows/docs.yml@b71a048c0cf53143c46a6bd9255ff7848b99b945 # v0.1.1
+    uses: garthdw/docs-kit/.github/workflows/docs.yml@1fe1b5e6a0123e590e07087d13bae790f397d920 # v0.1.3
     with:
       publish: ${{ github.event_name == 'release' || (github.event_name == 'workflow_dispatch' && inputs.publish) }}
     permissions:
