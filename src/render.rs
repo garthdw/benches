@@ -32,10 +32,14 @@ const SCROLLBAR_POINTS: f32 = 3.0;
 const WIDE_SCROLLBAR_POINTS: f32 = 5.0;
 /// Where the coverage atlas texture starts; it doubles when full, up to `MAX_ATLAS_SIZE`.
 const ATLAS_SIZE: u32 = 1024;
+/// A flood of randomly styled text fills 4096 pixels square within a second, and each reset
+/// then leaves thousands of glyphs to rasterize again. At one byte a pixel, 8192 is 64 MiB.
+const MAX_ATLAS_SIZE: u32 = 8192;
 /// The colour atlas holds only emoji and bitmap glyphs, which most sessions never draw. A
 /// quarter of a megabyte costs little, and growing it is one texture copy.
 const COLOR_ATLAS_SIZE: u32 = 256;
-const MAX_ATLAS_SIZE: u32 = 4096;
+/// At four bytes a pixel, 4096 square is already 64 MiB.
+const MAX_COLOR_ATLAS_SIZE: u32 = 4096;
 const MODE_SOLID: u32 = 0;
 const MODE_COVERAGE: u32 = 1;
 const MODE_COLOR: u32 = 2;
@@ -388,11 +392,11 @@ struct Plane {
 }
 
 impl Plane {
-    fn new(size: u32) -> Self {
+    fn new(size: u32, max_size: u32) -> Self {
         Self {
             next: [1, 1],
             size,
-            max_size: MAX_ATLAS_SIZE,
+            max_size,
         }
     }
 
@@ -434,8 +438,8 @@ impl Atlas {
             slots: FnvMap::default(),
             requested: HashMap::new(),
             frame: 0,
-            coverage: Plane::new(ATLAS_SIZE),
-            color: Plane::new(COLOR_ATLAS_SIZE),
+            coverage: Plane::new(ATLAS_SIZE, MAX_ATLAS_SIZE),
+            color: Plane::new(COLOR_ATLAS_SIZE, MAX_COLOR_ATLAS_SIZE),
             epoch,
             missing: false,
             ascii: [None; 128],
@@ -1264,8 +1268,8 @@ impl Gpu {
             atlas: {
                 let mut atlas = Atlas::new(0);
                 let limit = device.limits().max_texture_dimension_2d;
-                atlas.coverage.max_size = MAX_ATLAS_SIZE.min(limit);
-                atlas.color.max_size = MAX_ATLAS_SIZE.min(limit);
+                atlas.coverage.max_size = atlas.coverage.max_size.min(limit);
+                atlas.color.max_size = atlas.color.max_size.min(limit);
                 atlas
             },
             pipelines: Vec::new(),
@@ -1934,6 +1938,13 @@ mod tests {
         assert!(atlas.epoch > epoch);
         assert_eq!(atlas.coverage.size, ATLAS_SIZE);
         assert_eq!(atlas.coverage.next, coverage_next);
+    }
+
+    #[test]
+    fn the_coverage_atlas_grows_further_than_the_colour_atlas() {
+        let atlas = Atlas::new(0);
+        assert_eq!(atlas.coverage.max_size, 8192);
+        assert_eq!(atlas.color.max_size, 4096);
     }
 
     #[test]
