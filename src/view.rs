@@ -67,6 +67,12 @@ static SIDEBAR_ICON: Icon = Icon {
     view: 24.0,
     body: r#"<rect x="3" y="4.5" width="18" height="15" rx="3" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M9.5 4.5v15" stroke="currentColor" stroke-width="1.6"/>"#,
 };
+/// The sidebar icon with its panel filled in, while the sidebar shows.
+static SIDEBAR_SHOWN_ICON: Icon = Icon {
+    name: "sidebar-shown",
+    view: 24.0,
+    body: r#"<rect x="3" y="4.5" width="18" height="15" rx="3" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M9.5 4.5H6a3 3 0 0 0-3 3v9a3 3 0 0 0 3 3h3.5z" fill="currentColor" stroke="currentColor" stroke-width="1.6"/>"#,
+};
 
 static LOCK_ICON: Icon = Icon {
     name: "lock",
@@ -646,7 +652,17 @@ fn tab_strip(
         .help_keys(Command::ToggleSidebar.hint())
         .padding(6.0)
         .radius(6.0)
-        .child(icon(&SIDEBAR_ICON, 16.0).color(theme.text_secondary))
+        .child(
+            icon(
+                if state.sidebar_hidden {
+                    &SIDEBAR_ICON
+                } else {
+                    &SIDEBAR_SHOWN_ICON
+                },
+                16.0,
+            )
+            .color(theme.text_secondary),
+        )
         .on_press(|state: &mut State| state.sidebar_hidden = !state.sidebar_hidden);
     let new_tab = state.workspace.project().map(|_| {
         let new_tab = pill(theme, "new-tab".to_owned(), "+", false, None);
