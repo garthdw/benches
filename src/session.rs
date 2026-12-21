@@ -63,7 +63,10 @@ fn readable(reader: &File, wait: Duration) -> bool {
     let mut fds = FdSet::new();
     fds.insert(reader.as_fd());
     let mut timeout = TimeVal::microseconds(i64::try_from(wait.as_micros()).unwrap_or(i64::MAX));
-    select(None, &mut fds, None, None, &mut timeout).is_ok_and(|ready| ready > 0)
+    // Without `nfds`, nix finds the highest descriptor by testing all of `FD_SETSIZE`, a bit at a
+    // time, for each read of a batch.
+    let nfds = reader.as_raw_fd() + 1;
+    select(nfds, &mut fds, None, None, &mut timeout).is_ok_and(|ready| ready > 0)
 }
 
 /// A waker whose target can change, so a session keeps waking the window that shows it after a move.
