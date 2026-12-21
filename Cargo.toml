@@ -76,7 +76,7 @@ benches-core = { path = "crates/benches-core" }
 benches-font = { path = "crates/benches-font" }
 benches-plugin = { path = "crates/benches-plugin" }
 benches-platform = { path = "crates/benches-platform" }
-libghostty-vt = { git = "https://github.com/Uzaaft/libghostty-rs", rev = "675952476a348431c333f1c9013e18cfe5e0c640", features = [
+libghostty-vt = { git = "https://github.com/Uzaaft/libghostty-rs", rev = "2ebb50de3415da4fe3c473f3a10951347a268c87", features = [
   "png",
   # Builds Ghostty's pinned source with Zig, rather than link an installed libghostty-vt.
   "vendored",

@@ -7,7 +7,8 @@ A `selection::gesture::Gesture` per terminal interprets pointer streams. Reusabl
 - Press: `set_position(x, y)?`, `set_time(dur)?`, `set_repeat_interval(dur)?`, `set_repeat_distance(px)?`, then `apply(&mut gesture, &terminal, grid_ref)? -> Option<Selection>`. **Without `set_time` only single-click works.** Default behaviours: cell, word, line. A line selection (press or drag) spans the whole row, leading and trailing blanks included; the Plain formatter still trims the trailing ones when copying.
 - Drag: `set_position`, `set_rectangle`, then `apply(gesture, terminal, grid_ref, Geometry { columns, cell_width, padding_left, screen_height })`.
 - Release: `apply(gesture, terminal, Option<GridRef>)`, returns nothing.
-- Autoscroll: poll `gesture.autoscroll(&terminal)? -> Autoscroll::{None, Up, Down}` and drive `AutoscrollTickEvent::apply(gesture, terminal, viewport: point::Coordinate, geometry)` on a timer.
+- Gesture state goes through `gesture.query(&terminal)`: `click_count()`, `dragged()`, `behavior()`, `anchor()`, `autoscroll()`.
+- Autoscroll: poll `gesture.query(&terminal).autoscroll()? -> Autoscroll::{None, Up, Down}` and drive `AutoscrollTickEvent::apply(gesture, terminal, viewport: point::Coordinate, geometry)` on a timer.
 - Install results with `terminal.set_selection(selection.as_ref())?`, which takes `&self`.
 - Selections and `GridRef`s are only valid until the next mutating terminal call. Use `track_grid_ref` to outlive that; its `TrackedGridRef<'alloc>` carries the terminal's allocator lifetime (`'static` for Benches' terminals).
 - Dropping a `Gesture` leaks tracked refs until the terminal drops; `gesture.reset(&terminal)` reclaims them.

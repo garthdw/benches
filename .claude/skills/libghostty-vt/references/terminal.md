@@ -1,7 +1,7 @@
 # Terminal essentials
 
 - `Terminal::new(cols, rows)`, `vt_write(&[u8])`, `resize(cols, rows, cell_w_px, cell_h_px)` (reflows), `reset()`.
-- Setup chain: `set_scrollback_max_lines(Some(n))`, `set_terminfo_name`, `set_default_fg_color`, `set_default_bg_color`, `set_default_cursor_color`, `set_default_cursor_style`, `set_default_cursor_blink`, `set_default_color_palette`.
+- Setup chain: `set_scrollback_max_lines(Some(n))`, `set_terminfo_name`, `set_default_fg_color`, `set_default_bg_color`, `set_default_cursor_color`, `set_default_cursor_style`, `enable_default_cursor_blink`, `set_default_color_palette`. Boolean options are named `enable_*` or `allow_*` (`enable_title_report`, `allow_kitty_image_from_file`).
 - State: `mode(Mode::X)`, `active_screen() -> Screen::{Primary, Alternate}`, `is_mouse_tracking()`, `viewport_active()`, `mouse_shape()`, `title()`, `pwd()`, `total_rows()`, `scrollback_rows()`.
 - Modes: `mode::Mode::{BRACKETED_PASTE, ALT_SCROLL, FOCUS_EVENT, NORMAL_MOUSE, BUTTON_MOUSE, ANY_MOUSE, SGR_MOUSE, ALT_SCREEN_SAVE, ...}`.
 
