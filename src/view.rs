@@ -30,6 +30,7 @@ use crate::windows::{
 use crate::workspace::{Project, Slot, Status, Tab, Workspace};
 use benches_core::protocol::{Progress, ProgressKind};
 use benches_core::terminal_input::{Hover, PointerPhase, WheelInput};
+use benches_plugin::abbreviate_home;
 
 pub(crate) const TERMINAL_MARK: u32 = 1;
 pub(crate) const DRAWER_MARK: u32 = 2;
@@ -65,6 +66,12 @@ static SIDEBAR_ICON: Icon = Icon {
     name: "sidebar",
     view: 24.0,
     body: r#"<rect x="3" y="4.5" width="18" height="15" rx="3" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M9.5 4.5v15" stroke="currentColor" stroke-width="1.6"/>"#,
+};
+/// The sidebar icon with its panel filled in, while the sidebar shows.
+static SIDEBAR_SHOWN_ICON: Icon = Icon {
+    name: "sidebar-shown",
+    view: 24.0,
+    body: r#"<rect x="3" y="4.5" width="18" height="15" rx="3" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M9.5 4.5H6a3 3 0 0 0-3 3v9a3 3 0 0 0 3 3h3.5z" fill="currentColor" stroke="currentColor" stroke-width="1.6"/>"#,
 };
 
 static LOCK_ICON: Icon = Icon {
@@ -352,6 +359,11 @@ pub(crate) fn pill_spans(
         )
 }
 
+/// A tooltip naming `command`, with its shortcut.
+fn command_help(button: El, command: Command) -> El {
+    button.help(command.label()).help_keys(command.hint())
+}
+
 fn attention_dot(accent: Color, attention: Attention) -> Option<El> {
     match attention {
         Attention::None => None,
@@ -480,7 +492,10 @@ fn sidebar(
                         .on_press(move |state: &mut State| request_close_project(state, index))
                 }))
             };
-            let project_tab = project_tab.children(digit_hint(state, theme, List::Projects, index));
+            let project_tab = project_tab
+                .help(&project.name)
+                .help_row(abbreviate_home(&project.root))
+                .children(digit_hint(state, theme, List::Projects, index));
             let project_tab =
                 List::Projects.place(project_tab, state, theme, index, &areas.projects);
             let item = Item::Project(project.root.clone());
@@ -624,16 +639,34 @@ fn tab_strip(
             })
             .collect()
     });
+    let toggle_action = if state.sidebar_hidden {
+        "Show sidebar"
+    } else {
+        "Hide sidebar"
+    };
     let sidebar_toggle = reactive(theme, el())
         .key("sidebar-toggle")
         .role("button")
-        .label("Toggle sidebar")
+        .label(toggle_action)
+        .help(toggle_action)
+        .help_keys(Command::ToggleSidebar.hint())
         .padding(6.0)
         .radius(6.0)
-        .child(icon(&SIDEBAR_ICON, 16.0).color(theme.text_secondary))
+        .child(
+            icon(
+                if state.sidebar_hidden {
+                    &SIDEBAR_ICON
+                } else {
+                    &SIDEBAR_SHOWN_ICON
+                },
+                16.0,
+            )
+            .color(theme.text_secondary),
+        )
         .on_press(|state: &mut State| state.sidebar_hidden = !state.sidebar_hidden);
     let new_tab = state.workspace.project().map(|_| {
-        pill(theme, "new-tab".to_owned(), "+", false, None)
+        let new_tab = pill(theme, "new-tab".to_owned(), "+", false, None);
+        command_help(new_tab, Command::NewShell)
             .on_press(|state: &mut State, tx: &mut Tx| run_command(state, Command::NewShell, tx))
     });
     row()
@@ -963,8 +996,11 @@ fn tray_bar(project: &Project, theme: &tok::Theme, accent: Color, opacity: f32) 
             .fill(theme.card.alpha(opacity))
             .children(chips)
             .child(
-                pill(theme, "tray-new".to_owned(), "+", false, None)
-                    .on_press(|state: &mut State, tx: &mut Tx| open_palette(state, tx)),
+                command_help(
+                    pill(theme, "tray-new".to_owned(), "+", false, None),
+                    Command::Palette,
+                )
+                .on_press(|state: &mut State, tx: &mut Tx| open_palette(state, tx)),
             )
     })
 }
@@ -1408,7 +1444,11 @@ pub(crate) fn window_title(workspace: &Workspace) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support::workspace_state;
+    use crate::scenes::add_scene_tray;
+    use crate::test_support::{
+        press_command, runtime_with, settle, workspace_runtime, workspace_state,
+    };
+    use rune::{ElementInfo, Runtime};
 
     fn gray(value: u8) -> tok::Theme {
         chrome_theme(Rgb {
@@ -1430,6 +1470,77 @@ mod tests {
         let theme = gray(0);
         assert_eq!(theme.bg, Color::BLACK);
         assert!(theme.card.to_oklab()[0] > 0.19);
+    }
+
+    fn help_of(runtime: &Runtime<State>, found: impl Fn(&ElementInfo) -> bool) -> Option<String> {
+        runtime
+            .elements()
+            .into_iter()
+            .find(found)
+            .and_then(|element| element.help)
+    }
+
+    fn help_by_key(runtime: &Runtime<State>, key: &str) -> Option<String> {
+        help_of(runtime, |element| element.key.as_deref() == Some(key))
+    }
+
+    fn help_by_text(runtime: &Runtime<State>, text: &str) -> Option<String> {
+        help_of(runtime, |element| element.text.as_deref() == Some(text))
+    }
+
+    #[test]
+    fn the_strip_buttons_name_their_command_and_shortcut() {
+        let mut state = workspace_state();
+        add_scene_tray(&mut state);
+        let runtime = runtime_with(state);
+        for (key, label, command) in [
+            ("new-tab", "New shell tab", Command::NewShell),
+            ("tray-new", "Command centre", Command::Palette),
+        ] {
+            assert_help(&runtime, key, label, command);
+        }
+    }
+
+    fn assert_help(runtime: &Runtime<State>, key: &str, label: &str, command: Command) {
+        let help = help_by_key(runtime, key).unwrap_or_default();
+        assert!(help.starts_with(label), "{key}: {help:?}");
+        assert!(help.ends_with(&command.hint().unwrap()), "{key}: {help:?}");
+    }
+
+    #[test]
+    fn the_sidebar_toggle_says_what_a_press_does() {
+        let mut runtime = workspace_runtime();
+        let toggle = Command::ToggleSidebar;
+        assert_help(&runtime, "sidebar-toggle", "Hide sidebar", toggle);
+        press_command(&mut runtime, toggle);
+        settle(&mut runtime);
+        assert_help(&runtime, "sidebar-toggle", "Show sidebar", toggle);
+    }
+
+    fn assert_names_projects(runtime: &Runtime<State>) {
+        for (index, project) in runtime.state.workspace.projects.iter().enumerate() {
+            let help = help_by_key(runtime, &List::Projects.key(index)).unwrap_or_default();
+            assert!(help.starts_with(&project.name), "{help:?}");
+            assert!(help.ends_with(&abbreviate_home(&project.root)), "{help:?}");
+        }
+    }
+
+    #[test]
+    fn a_project_tab_names_the_project_and_its_folder() {
+        let mut runtime = workspace_runtime();
+        assert_names_projects(&runtime);
+        press_command(&mut runtime, Command::ToggleSidebar);
+        settle(&mut runtime);
+        assert_names_projects(&runtime);
+    }
+
+    #[test]
+    fn a_project_name_has_no_tooltip_of_its_own() {
+        let long = "a project with a name far too long for the sidebar";
+        let mut state = workspace_state();
+        state.workspace.projects[1].name = long.to_owned();
+        let runtime = runtime_with(state);
+        assert_eq!(help_by_text(&runtime, long), None);
     }
 
     #[test]
