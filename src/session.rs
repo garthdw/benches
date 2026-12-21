@@ -56,14 +56,16 @@ fn read_batch(
 }
 
 fn readable(reader: &File, wait: Duration) -> bool {
+    let fd = reader.as_raw_fd();
     // `FdSet::insert` panics past `FD_SETSIZE`; such a descriptor just reads unbatched.
-    if usize::try_from(reader.as_raw_fd()).is_ok_and(|fd| fd >= libc::FD_SETSIZE) {
+    if usize::try_from(fd).is_ok_and(|fd| fd >= libc::FD_SETSIZE) {
         return false;
     }
     let mut fds = FdSet::new();
     fds.insert(reader.as_fd());
     let mut timeout = TimeVal::microseconds(i64::try_from(wait.as_micros()).unwrap_or(i64::MAX));
-    select(None, &mut fds, None, None, &mut timeout).is_ok_and(|ready| ready > 0)
+    // Given no `nfds`, nix tests every bit of `FD_SETSIZE` for the highest descriptor.
+    select(fd + 1, &mut fds, None, None, &mut timeout).is_ok_and(|ready| ready > 0)
 }
 
 /// A waker whose target can change, so a session keeps waking the window that shows it after a move.
