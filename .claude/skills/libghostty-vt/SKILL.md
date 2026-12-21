@@ -5,8 +5,16 @@ description: libghostty-vt Rust bindings as used by Benches - threading, render 
 
 # libghostty-vt
 
-Verified against libghostty-rs rev `6759524` (the pin in `Cargo.toml`; libghostty-vt 1.1.0). The API is marked unstable upstream, so if the pin has moved, check anything you rely on.
-Source: `~/.cargo/git/checkouts/libghostty-rs-28fee7453bdb2b25/6759524/crates/libghostty-vt/src`.
+Verified against libghostty-rs rev `2ebb50d` (the pin in `Cargo.toml`; it builds Ghostty's libghostty-vt 1.1.0). The API is marked unstable upstream, so if the pin has moved, check anything you rely on.
+Source: `~/.cargo/git/checkouts/libghostty-rs-28fee7453bdb2b25/2ebb50d/crates/libghostty-vt/src`.
+
+## Values
+
+Getters and setters are generated from typed keys (`value::{Getter, Setter, Source, MultiSource}`; keys in `terminal::keys`, `screen::keys`, `render::keys`, `selection::gesture::keys`), with a named method for each, such as `cell.wide()?` or `terminal.set_title(...)`.
+
+- Optional setters take `impl Into<Option<T>>`: `x`, `Some(x)`, or `None` to restore the default. `.into()` arguments no longer infer, so convert explicitly (`f64::from(width)`). String setters take bytes (`set_terminfo_name(name.as_bytes())`), path setters `&Path` (`temp_dir().as_path()`, not `Some(&PathBuf)`).
+- Setters take `&mut self`, except `Terminal::set_selection`, `Snapshot::set_dirty` and `RowIteration::set_dirty`.
+- `get_multi::<(K1, K2)>(Default::default())` (import `value::MultiSource`) costs the same as separate getters in-process and fails if any key has no value, so Benches uses the named getters.
 
 ## Threading
 
@@ -27,7 +35,8 @@ Read the one that matches the task:
 
 | Topic | Path |
 |---|---|
-| Terminal, scrollback | `libghostty-vt/src/terminal.rs` |
+| Terminal, scrollback | `libghostty-vt/src/terminal.rs`; its getters and setters in `terminal/keys.rs` |
+| Key-generated values, `MultiSource` | `libghostty-vt/src/value.rs` |
 | Modes | `libghostty-vt/src/mode.rs` |
 | Effect traits (`On*`), `register_effects`, `Replied`, `ClipboardMime` | `libghostty-vt/src/effect.rs`; the effects guide in `../book-src` |
 | `Point`, `Coordinate` | `libghostty-vt/src/point.rs` |

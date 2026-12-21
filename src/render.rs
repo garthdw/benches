@@ -14,8 +14,9 @@ use libghostty_vt::style::Underline;
 use libghostty_vt::terminal::CursorStyle;
 use rune::Waker;
 use rune::color::srgb_decode;
-use rune::compose::{Compositor, DeviceKey, Frame};
+use rune::compose::{CacheTrim, Compositor, DeviceKey, Frame};
 use rune::render::EffectSite;
+use rune::wgpu;
 
 use crate::session::Session;
 use benches_core::LogErr;
@@ -1649,6 +1650,21 @@ impl<S: TerminalSource> Compositor<S> for TerminalCompositor {
         true
     }
 
+    /// Keeps the atlases through idle rest, as the next keystroke would raster every glyph again,
+    /// and drops all of it for a hidden window or under memory pressure.
+    fn trim_caches(&mut self, trim: CacheTrim) -> bool {
+        match trim {
+            CacheTrim::Rest { all: true } | CacheTrim::MemoryWarning { .. } => {
+                self.gpu.take().is_some()
+            }
+            _ => false,
+        }
+    }
+
+    fn release_gpu(&mut self) {
+        self.gpu = None;
+    }
+
     fn render(&mut self, frame: &mut Frame<'_, S>) {
         let key = frame.device_key();
         if self.gpu.as_ref().is_none_or(|gpu| gpu.key != key) {
@@ -1697,6 +1713,8 @@ mod tests {
     #[test]
     fn a_slot_is_unchanged_until_its_session_or_size_is() {
         let format = wgpu::TextureFormat::Bgra8Unorm;
+        // `App::compositor` registers it in the app; a bare headless device has none.
+        wgpu::register_wgsl_compiler();
         let gpu = rune::render::Gpu::headless();
         let (device, queue) = (&gpu.device, &gpu.queue);
         let key = rune::render::Renderer::new(device, format).device_key();
@@ -1741,6 +1759,45 @@ mod tests {
         assert!(prepare(&state, 700.0), "another size");
         show_scene(&mut state, b"one one");
         assert!(prepare(&state, 700.0), "another session");
+    }
+
+    #[test]
+    fn hidden_windows_and_memory_warnings_drop_the_gpu_caches() {
+        wgpu::register_wgsl_compiler();
+        let gpu = rune::render::Gpu::headless();
+        let key =
+            rune::render::Renderer::new(&gpu.device, wgpu::TextureFormat::Bgra8Unorm).device_key();
+        let mut compositor = TerminalCompositor {
+            gpu: None,
+            font: None,
+        };
+        let mut trim = |trim| {
+            assert!(compositor.gpu.replace(Gpu::new(&gpu.device, key)).is_none());
+            let dropped =
+                <TerminalCompositor as Compositor<State>>::trim_caches(&mut compositor, trim);
+            assert_eq!(dropped, compositor.gpu.take().is_none(), "{trim:?}");
+            dropped
+        };
+        assert!(!trim(CacheTrim::Active));
+        assert!(!trim(CacheTrim::Rest { all: false }));
+        assert!(trim(CacheTrim::Rest { all: true }));
+        assert!(trim(CacheTrim::MemoryWarning { all: false }));
+        assert!(trim(CacheTrim::MemoryWarning { all: true }));
+    }
+
+    /// Rune can free a device only once nothing made on it is left, as when a window is minimised.
+    #[test]
+    fn releasing_the_gpu_drops_what_was_made_on_it() {
+        wgpu::register_wgsl_compiler();
+        let gpu = rune::render::Gpu::headless();
+        let key =
+            rune::render::Renderer::new(&gpu.device, wgpu::TextureFormat::Bgra8Unorm).device_key();
+        let mut compositor = TerminalCompositor {
+            gpu: Some(Gpu::new(&gpu.device, key)),
+            font: None,
+        };
+        <TerminalCompositor as Compositor<State>>::release_gpu(&mut compositor);
+        assert!(compositor.gpu.is_none());
     }
 
     #[test]

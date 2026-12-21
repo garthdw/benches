@@ -480,7 +480,7 @@ impl TerminalInput {
     }
 
     fn schedule_autoscroll(&mut self, terminal: &Terminal<'_>, now: Instant) -> Result<()> {
-        self.next_autoscroll = match self.gesture.autoscroll(terminal)? {
+        self.next_autoscroll = match self.gesture.query(terminal).autoscroll()? {
             Autoscroll::None => None,
             _ => Some(now + AUTOSCROLL),
         };
@@ -748,7 +748,7 @@ impl TerminalInput {
                         && self
                             .last_press
                             .is_some_and(|last| last.elapsed() > MULTI_CLICK)
-                        && self.gesture.click_count(terminal)? > 0
+                        && self.gesture.query(terminal).click_count()? > 0
                         && terminal.selection()?.is_some();
                     if extends {
                         self.drag_selection(terminal, surface, grid_ref_point, input.mods)?;
@@ -768,12 +768,12 @@ impl TerminalInput {
                     let grid_ref = terminal.grid_ref(Point::Viewport(viewport))?;
                     let mut selection = self
                         .press
-                        .set_repeat_distance(surface.metrics.cell_width.into())?
+                        .set_repeat_distance(f64::from(surface.metrics.cell_width))?
                         .set_time(self.started.elapsed())?
                         .set_position(self.position.0.into(), self.position.1.into())?
                         .set_behaviors(&behaviors)?
                         .apply(&mut self.gesture, terminal, grid_ref)?;
-                    if self.gesture.click_count(terminal)? == 2
+                    if self.gesture.query(terminal).click_count()? == 2
                         && let Some(link) = Self::link_selection(terminal, surface, viewport)?
                     {
                         selection = Some(link);
@@ -859,7 +859,7 @@ impl TerminalInput {
         if !self.next_autoscroll.is_some_and(|due| now >= due) {
             return Ok(());
         }
-        if matches!(self.gesture.autoscroll(terminal)?, Autoscroll::None) {
+        if matches!(self.gesture.query(terminal).autoscroll()?, Autoscroll::None) {
             self.next_autoscroll = None;
             return Ok(());
         }

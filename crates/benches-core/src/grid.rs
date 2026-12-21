@@ -6,7 +6,7 @@ use anyhow::{Context, Result};
 use libghostty_vt::color::Rgb;
 use libghostty_vt::mode::Mode;
 use libghostty_vt::render::{CellIteration, CellIterator, Colors, Dirty, RowIterator};
-use libghostty_vt::screen::{CellContentTag, CellWide, Screen, cell};
+use libghostty_vt::screen::{CellContentTag, CellWide, Screen};
 use libghostty_vt::style::{StyleColor, Underline};
 use libghostty_vt::terminal::CursorStyle;
 use libghostty_vt::{RenderState, Terminal};
@@ -665,13 +665,13 @@ impl GridBuilder {
                         let (tag, codepoint, width, styled, linked) = match decoded {
                             Some((previous, values)) if previous == raw => values,
                             _ => {
-                                let values = raw.get_multi((
-                                    cell::ContentTag,
-                                    cell::Codepoint,
-                                    cell::Wide,
-                                    cell::HasStyling,
-                                    cell::HasHyperlink,
-                                ))?;
+                                let values = (
+                                    raw.content_tag()?,
+                                    raw.codepoint()?,
+                                    raw.wide()?,
+                                    raw.has_styling()?,
+                                    raw.has_hyperlink()?,
+                                );
                                 decoded = Some((raw, values));
                                 values
                             }
@@ -801,12 +801,15 @@ pub fn new_terminal(cols: u16, rows: u16) -> Result<Terminal<'static>> {
     let mut terminal = Terminal::new(cols, rows)?;
     terminal
         .set_scrollback_max_lines(Some(10_000))?
-        .set_terminfo_name(terminfo_name(
-            std::env::current_exe()
-                .ok()
-                .and_then(|exe| bundled_terminfo(&exe))
-                .as_deref(),
-        ))?
+        .set_terminfo_name(
+            terminfo_name(
+                std::env::current_exe()
+                    .ok()
+                    .and_then(|exe| bundled_terminfo(&exe))
+                    .as_deref(),
+            )
+            .as_bytes(),
+        )?
         .set_default_fg_color(Some(DEFAULT_FG))?
         .set_default_bg_color(Some(DEFAULT_BG))?;
     terminal.set_mode(Mode::GRAPHEME_CLUSTER, true)?;
@@ -815,7 +818,7 @@ pub fn new_terminal(cols: u16, rows: u16) -> Result<Terminal<'static>> {
     // path or segment to be read and displayed.
     terminal
         .set_kitty_image_storage_limit(Some(IMAGE_STORAGE_LIMIT))?
-        .set_kitty_image_temp_file_dir(Some(&std::env::temp_dir()))?;
+        .set_kitty_image_temp_file_dir(std::env::temp_dir().as_path())?;
     Ok(terminal)
 }
 

@@ -10,7 +10,7 @@ use fontique::{
     Blob, Collection, CollectionOptions, FallbackKey, FamilyId, FamilyInfo, FontInfo,
     FontStyle as Slant, FontWeight, FontWidth, GenericFamily, Script, SourceCache, Synthesis,
 };
-use harfrust::{Feature, ShapeOptions, ShaperData, ShaperInstance, Tag, UnicodeBuffer, Variation};
+use harfrust::{Buffer, Feature, ShapeOptions, ShaperFont, Tag};
 use icu_properties::props::{EmojiPresentation, Script as UnicodeScript};
 use icu_properties::{CodePointMapData, CodePointSetData, PropertyNamesShort};
 use swash::CacheKey;
@@ -45,7 +45,7 @@ struct Shared {
     /// The family each cluster falls back to, per style index; `None` when no family has it.
     clusters: [FnvMap<String, Option<FamilyId>>; 4],
     /// Kept between shapes for its allocation.
-    buffer: UnicodeBuffer,
+    buffer: Buffer,
     last_color_bitmap: LastColorBitmap,
 }
 
@@ -126,8 +126,8 @@ struct FaceData {
     embolden: f32,
     skew: bool,
     coords: Vec<i16>,
-    instance: ShaperInstance,
-    shaper: ShaperData,
+    /// The font at its variation instance, for shaping.
+    font: harfrust::Font,
 }
 
 /// One font in a font file or collection.
@@ -281,20 +281,20 @@ impl Shared {
     /// The glyphs of `text` in `face` alone, and their total advance.
     fn shape(&mut self, face: &Face, text: &str) -> Option<(Vec<Glyph>, f64)> {
         let data = &face.data;
-        let font = harfrust::FontRef::from_index(data.file.blob.data(), data.file.index).ok()?;
-        let shaper = data
-            .shaper
-            .shaper(&font)
-            .instance(Some(&data.instance))
-            .build();
-        let mut buffer = std::mem::take(&mut self.buffer);
+        let buffer = &mut self.buffer;
+        buffer.clear();
         buffer.push_str(text);
         buffer.guess_segment_properties();
-        let shaped = shaper.shape(buffer, ShapeOptions::new().features(&face.features));
-        let scale = f64::from(data.pixels) / f64::from(shaper.units_per_em());
+        harfrust::shape(
+            &ShaperFont::new(&data.font),
+            buffer,
+            ShapeOptions::new().features(&face.features),
+        )
+        .ok()?;
+        let scale = f64::from(data.pixels) / f64::from(data.font.units_per_em());
         let mut pen = 0.0;
-        let mut glyphs = Vec::with_capacity(shaped.len());
-        for (info, position) in shaped.glyph_infos().iter().zip(shaped.glyph_positions()) {
+        let mut glyphs = Vec::with_capacity(buffer.len());
+        for (info, position) in buffer.glyph_infos().iter().zip(buffer.glyph_positions()) {
             glyphs.push(Glyph {
                 id: u16::try_from(info.glyph_id).ok()?,
                 x: pen + f64::from(position.x_offset) * scale,
@@ -302,7 +302,6 @@ impl Shared {
             });
             pen += f64::from(position.x_advance) * scale;
         }
-        self.buffer = shaped.clear();
         Some((glyphs, pen))
     }
 }
@@ -314,22 +313,17 @@ impl FaceData {
         family: Option<FamilyId>,
         style: FontStyle,
     ) -> Option<Self> {
-        let font = harfrust::FontRef::from_index(file.blob.data(), file.index).ok()?;
-        // fontique 0.12 asks for `slnt=14` where the axis leans right at negative angles.
-        let variations = synthesis
-            .variation_settings()
-            .iter()
-            .map(|&(tag, value)| Variation {
-                tag,
-                value: if tag == Tag::new(b"slnt") {
-                    -value
-                } else {
-                    value
-                },
-            });
-        let instance = ShaperInstance::from_variations(&font, variations);
-        let coords: Vec<i16> = instance
-            .coords()
+        let source: Arc<dyn AsRef<[u8]> + Send + Sync> = Arc::new(file.blob.clone());
+        let font = harfrust::Font::new(source, file.index)?
+            .instance_builder()
+            .variations(
+                synthesis
+                    .variation_settings()
+                    .map(|(tag, value)| (Tag::new(&tag.to_bytes()), value)),
+            )
+            .build();
+        let coords: Vec<i16> = font
+            .normalized_coords()
             .iter()
             .map(|coord| coord.to_bits())
             .collect();
@@ -342,7 +336,6 @@ impl FaceData {
             0.0
         };
         Some(Self {
-            shaper: ShaperData::new(&font),
             file,
             pixels,
             family,
@@ -350,7 +343,7 @@ impl FaceData {
             embolden,
             skew: synthesis.skew().is_some(),
             coords,
-            instance,
+            font,
         })
     }
 
@@ -803,7 +796,7 @@ impl Backend for Swash {
                 files: FnvMap::default(),
                 fonts: FnvMap::default(),
                 clusters: Default::default(),
-                buffer: UnicodeBuffer::new(),
+                buffer: Buffer::new(),
                 last_color_bitmap: LastColorBitmap::default(),
             }),
             rescanned: Cell::new(false),

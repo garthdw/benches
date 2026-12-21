@@ -12,25 +12,32 @@ benches-core.workspace = true
 benches-font.workspace = true
 benches-platform.workspace = true
 benches-plugin.workspace = true
-# Rune's defaults without `hunspell`, as nothing spell-checks, without media playback, which would
-# link AVFoundation, and without the wgpu Metal, GLES and CPU fallbacks. `devtools` keeps the
-# headless flags (`--snap`, `--scene`) in debug builds; release builds need `tooling` for them.
-# `metal-wgsl-compiler` compiles `cell.wgsl` on the native Metal backend, and `png` draws colour
-# emoji strikes in Rune's text and encodes snaps.
-rune = { git = "https://github.com/anomalyco/rune", rev = "3b71da00885acd84768d15678e0b613edb5ddf0a", default-features = false, features = [
+# Rune's defaults without `hunspell` and `spellcheck`, as nothing spell-checks, without media
+# playback, which would link AVFoundation, and without image formats and web features Benches
+# doesn't show. `devtools` keeps the headless flags (`--snap`, `--scene`) in debug builds; release
+# builds need `tooling` for them. `metal-wgsl-compiler` compiles `cell.wgsl` on the native Metal
+# backend, `png` draws colour emoji strikes in Rune's text and encodes snaps, and `text-edit`
+# registers the hook that the command centre's and find bar's text inputs need.
+rune = { git = "https://github.com/anomalyco/rune", rev = "37278d5d507e3bf3a5e5a7ea30ae3025b56423d9", default-features = false, features = [
+  "aat",
   "accessibility",
+  "autohint",
   "dbus",
   "devtools",
   "embedded-fonts",
+  "layer-effects",
   "metal-backend",
   "metal-wgsl-compiler",
   "native-file-dialog",
+  "partial-damage",
   "png",
+  "retained-paint",
   "svg",
+  "text-edit",
+  "tt-hinting",
   "x11",
 ] }
 libghostty-vt.workspace = true
-wgpu = { version = "~30.0.1", default-features = false }
 bytemuck = { version = "1", features = ["derive"] }
 crossbeam-channel.workspace = true
 libc.workspace = true
@@ -69,7 +76,7 @@ benches-core = { path = "crates/benches-core" }
 benches-font = { path = "crates/benches-font" }
 benches-plugin = { path = "crates/benches-plugin" }
 benches-platform = { path = "crates/benches-platform" }
-libghostty-vt = { git = "https://github.com/Uzaaft/libghostty-rs", rev = "675952476a348431c333f1c9013e18cfe5e0c640", features = [
+libghostty-vt = { git = "https://github.com/Uzaaft/libghostty-rs", rev = "2ebb50de3415da4fe3c473f3a10951347a268c87", features = [
   "png",
   # Builds Ghostty's pinned source with Zig, rather than link an installed libghostty-vt.
   "vendored",
@@ -79,34 +86,22 @@ crossbeam-channel = "0.5"
 libc = "0.2"
 nix = { version = "0.32", features = ["term", "fs", "signal", "poll", "hostname", "user"] }
 objc2-core-foundation = "0.3"
-# The swash font backend. All but `swash` match Rune's text stack, so no second copies enter the
-# lockfile.
-fontique = { version = "0.12", default-features = false, features = [
+# The swash font backend.
+fontique = { version = "0.14", default-features = false, features = [
   "std",
   "system",
   "fontconfig-dlopen",
 ] }
-harfrust = "0.12"
-skrifa = "0.44"
-swash = "0.2.10"
-icu_properties = { version = "2.3", default-features = false, features = ["compiled_data"] }
+harfrust = "0.16"
+skrifa = "0.50"
+swash = "0.2.11"
+icu_properties = { version = "2.4", default-features = false, features = ["compiled_data"] }
 unicode-segmentation = "1.14"
 schemars = "1.2.3"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 toml = "1.2.3"
 tempfile = "3.27.0"
-
-# Rune's vendored copies, as a dependency's `[patch]` doesn't reach the app's workspace: its wgpu
-# leaves wgpu-core and wgpu-hal out of native Metal builds, its shaders need its naga, its wgpu-hal
-# loads only the compositor's Vulkan driver on Linux, and its winit (Windows only) and
-# parley_engine match the rest of its graph.
-[patch.crates-io]
-wgpu = { git = "https://github.com/anomalyco/rune", rev = "3b71da00885acd84768d15678e0b613edb5ddf0a" }
-winit = { git = "https://github.com/anomalyco/rune", rev = "3b71da00885acd84768d15678e0b613edb5ddf0a" }
-parley_engine = { git = "https://github.com/anomalyco/rune", rev = "3b71da00885acd84768d15678e0b613edb5ddf0a" }
-wgpu-hal = { git = "https://github.com/anomalyco/rune", rev = "3b71da00885acd84768d15678e0b613edb5ddf0a" }
-naga = { git = "https://github.com/anomalyco/rune", rev = "3b71da00885acd84768d15678e0b613edb5ddf0a" }
 
 [profile.release]
 lto = "thin"

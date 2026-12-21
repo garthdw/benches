@@ -34,8 +34,7 @@ objc2-user-notifications = { version = "0.3", default-features = false, features
   "UNUserNotificationCenter",
 ] }
 
-# Rune's D-Bus stack, zbus 5 over async-io, so Linux builds compile one zbus. Each D-Bus user
-# blocks on its futures on its own thread.
+# zbus over async-io, without tokio. Each D-Bus user blocks on its futures on its own thread.
 [target.'cfg(target_os = "linux")'.dependencies]
 zbus = { version = "5.19", default-features = false, features = ["async-io"] }
 async-io = "2"

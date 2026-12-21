@@ -104,10 +104,11 @@ pub enum Event {
     /// What the pointer over the terminal would do changed; read `Session::hover` and
     /// `Session::link_preview`.
     Hover,
-    /// A click on a link to a file or folder.
+    /// A click on a link to a file or folder; `preview` when Shift was held too.
     OpenFile {
         path: PathBuf,
         line: Option<u32>,
+        preview: bool,
     },
 }
 
