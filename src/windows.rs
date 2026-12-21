@@ -7,7 +7,8 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError, mpsc};
 use rune::{CloseResponse, ColorScheme, QuitReason, QuitResponse, Tx, WakeKey, Waker, WindowSpec};
 
 use crate::app::{
-    Confirm, State, default_config, dismiss_confirms, push_confirm, save_layout, window_app,
+    Confirm, State, WINDOW_SIZE, default_config, dismiss_confirms, push_confirm, save_layout,
+    window_app,
 };
 use crate::drag::Arriving;
 use crate::plugins::{find_plugins, load_plugins};
@@ -405,11 +406,17 @@ fn open_in_new_window(state: &State, project: Project, position: Option<(i32, i3
     state.fleet.send(window, project);
     let (config, paths) = (state.config.clone(), state.paths.clone());
     let transparent = config.background_opacity < 1.0;
-    let app = window_app(&state.fleet, window, transparent, move |state| {
-        state.config = config;
-        state.paths = paths;
-        state.started = true;
-    });
+    let app = window_app(
+        &state.fleet,
+        window,
+        WINDOW_SIZE,
+        transparent,
+        move |state| {
+            state.config = config;
+            state.paths = paths;
+            state.started = true;
+        },
+    );
     let mut spec = WindowSpec::from_app(format!("benches-{window}"), app);
     spec.options.position = position;
     rune::open_window(spec);
