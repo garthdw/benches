@@ -49,7 +49,7 @@ Benches marks a tab, and posts a system notification, when a program in it:
 - Posts a notification with OSC 9 or OSC 777.
 - Reports that it's waiting for your input, permission or answer.
 
-Click the notification to show the tab.
+Click the notification to show the tab. The tab you're typing in posts none, unless the command centre or find has the keys.
 
 To also mark a tab when a long command finishes in it, set [`notify-on-command-finish`](configuration.md#terminal) to `unfocused`. [`notify-on-command-finish-after`](configuration.md#terminal) sets how long counts as long.
 

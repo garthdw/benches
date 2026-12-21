@@ -831,6 +831,7 @@ pub(crate) fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
         tx.close_window();
     }
     launch_active(state);
+    state.workspace.set_keys_elsewhere(tx.focused().is_some());
     let active = state.session().map(Session::id);
     changed |= poll_selection(state);
     changed |= poll_folders(state, now, tx);
@@ -1807,6 +1808,23 @@ mod tests {
             1,
             "the terminal took Minimize's ⌘M"
         );
+    }
+
+    #[test]
+    fn the_terminal_shows_unfocused_while_a_field_has_the_keys() {
+        let focused = |runtime: &Runtime<State>| runtime.state.session().unwrap().focused();
+        for command in [Command::Palette, Command::Find] {
+            let mut runtime = workspace_runtime();
+            runtime.state.workspace.set_window_focused(true);
+            runtime.frame(1.0 / 60.0);
+            assert!(focused(&runtime), "{command:?}");
+            press_command(&mut runtime, command);
+            settle(&mut runtime);
+            assert!(!focused(&runtime), "{command:?}");
+            press(&mut runtime, Key::Escape, Mods::default());
+            settle(&mut runtime);
+            assert!(focused(&runtime), "{command:?}");
+        }
     }
 
     /// A tab running `cat`, so the tty echoes what reaches it, with a clipboard to paste from.
