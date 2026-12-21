@@ -50,6 +50,9 @@ const OVERLAY_PADDING: f32 = 6.0;
 const DOT: f32 = 7.0;
 /// Wider than the traffic lights, which sit over the sidebar.
 pub(crate) const SIDEBAR_WIDTH: f32 = 200.0;
+const SIDEBAR_WIDTHS: (f32, f32) = (140.0, 480.0);
+/// How wide the strip along the sidebar's edge is that resizes it.
+const RESIZE_GRIP: f32 = 6.0;
 /// The sidebar's top padding too, so the traffic lights clear the first project.
 const TAB_STRIP_HEIGHT: f32 = 36.0;
 const TAB_MAX_WIDTH: f32 = 220.0;
@@ -415,7 +418,7 @@ fn status_dot(theme: &tok::Theme, tab: &Tab) -> El {
 fn sidebar_metrics(state: &State) -> (bool, f32, f32) {
     let rail = state.sidebar_hidden && state.workspace.projects.len() > 1;
     match (state.sidebar_hidden, rail) {
-        (false, _) => (rail, SIDEBAR_WIDTH, 8.0),
+        (false, _) => (rail, state.sidebar_width, 8.0),
         (true, true) => (rail, RAIL_WIDTH, 6.0),
         (true, false) => (rail, 0.0, 0.0),
     }
@@ -535,6 +538,23 @@ fn sidebar(
         )
         .children(projects)
         .children(drag::drop_highlight(state, cx, Place::Sidebar))
+        .children((!state.sidebar_hidden).then(|| {
+            el().key("sidebar-resize")
+                .w(RESIZE_GRIP)
+                .pin(None, Some(0.0), Some(0.0), Some(0.0))
+                .cursor(Cursor::ResizeColumn)
+                .on_drag(|state: &mut State, drag: &mut Drag, tx: &mut Tx| {
+                    if drag.phase == Phase::Down {
+                        drag.data = state.sidebar_width;
+                    }
+                    state.sidebar_width = clamp_sidebar(drag.data + drag.dx);
+                    tx.instant();
+                })
+        }))
+}
+
+pub(crate) fn clamp_sidebar(width: f32) -> f32 {
+    width.clamp(SIDEBAR_WIDTHS.0, SIDEBAR_WIDTHS.1)
 }
 
 fn tab_menu(state: &State, index: usize) -> Option<PopupMenu> {
