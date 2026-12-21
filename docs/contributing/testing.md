@@ -38,6 +38,8 @@ The scenes are `fixture`, `unicode`, `emoji`, `images`, `scrollback`, `scrollbac
 
 Release builds need the `tooling` feature for these flags: `cargo run --release --features tooling -- --snap …`.
 
+With `tooling`, `--size` also sets a real window's size, as `--window-size` does in every build. See [Command line](../command-line.md).
+
 A snapshot can't prove how the physical keyboard, the input method, the clipboard or live resizing behave. For those, run the app, and say which parts you couldn't check.
 
 ## Film the app
