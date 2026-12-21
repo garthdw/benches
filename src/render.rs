@@ -1661,6 +1661,10 @@ impl<S: TerminalSource> Compositor<S> for TerminalCompositor {
         }
     }
 
+    fn release_gpu(&mut self) {
+        self.gpu = None;
+    }
+
     fn render(&mut self, frame: &mut Frame<'_, S>) {
         let key = frame.device_key();
         if self.gpu.as_ref().is_none_or(|gpu| gpu.key != key) {
@@ -1768,8 +1772,7 @@ mod tests {
             font: None,
         };
         let mut trim = |trim| {
-            let had = compositor.gpu.replace(Gpu::new(&gpu.device, key)).is_none();
-            assert!(had);
+            assert!(compositor.gpu.replace(Gpu::new(&gpu.device, key)).is_none());
             let dropped =
                 <TerminalCompositor as Compositor<State>>::trim_caches(&mut compositor, trim);
             assert_eq!(dropped, compositor.gpu.take().is_none(), "{trim:?}");
@@ -1780,6 +1783,21 @@ mod tests {
         assert!(trim(CacheTrim::Rest { all: true }));
         assert!(trim(CacheTrim::MemoryWarning { all: false }));
         assert!(trim(CacheTrim::MemoryWarning { all: true }));
+    }
+
+    /// Rune can free a device only once nothing made on it is left, as when a window is minimised.
+    #[test]
+    fn releasing_the_gpu_drops_what_was_made_on_it() {
+        wgpu::register_wgsl_compiler();
+        let gpu = rune::render::Gpu::headless();
+        let key =
+            rune::render::Renderer::new(&gpu.device, wgpu::TextureFormat::Bgra8Unorm).device_key();
+        let mut compositor = TerminalCompositor {
+            gpu: Some(Gpu::new(&gpu.device, key)),
+            font: None,
+        };
+        <TerminalCompositor as Compositor<State>>::release_gpu(&mut compositor);
+        assert!(compositor.gpu.is_none());
     }
 
     #[test]

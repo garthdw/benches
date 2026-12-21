@@ -1203,6 +1203,8 @@ pub(crate) fn window_app(
             ..Chrome::DEFAULT
         })
         .compositor(crate::render::TerminalCompositor::default())
+        // Long enough that a quick minimise and restore keeps the device and its glyph atlases.
+        .release_gpu_when_minimized(Duration::from_secs(30))
         // Keys and clicks reach the PTY on receipt rather than at the next vblank.
         .keyboard_dispatch(KeyboardDispatch::Immediate)
         .pointer_dispatch(PointerDispatch::Immediate)
