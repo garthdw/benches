@@ -806,6 +806,8 @@ pub fn new_terminal(cols: u16, rows: u16) -> Result<Terminal<'static>> {
     enable_png_images();
     let mut terminal = Terminal::new(cols, rows)?;
     terminal
+        // libghostty also caps scrollback at one page by default, which would win over the line limit.
+        .set_scrollback_max_bytes(Some(usize::MAX))?
         .set_scrollback_max_lines(Some(10_000))?
         .set_terminfo_name(
             terminfo_name(
@@ -865,6 +867,17 @@ mod tests {
             assert_eq!(dir.as_ref(), Some(&installed), "{layout}");
             assert_eq!(terminfo_name(dir.as_deref()), "xterm-ghostty");
         }
+    }
+
+    #[test]
+    fn scrollback_keeps_about_ten_thousand_lines() {
+        let mut terminal = new_terminal(115, 47).unwrap();
+        for line in 0..20_000 {
+            terminal.vt_write(format!("line {line}\r\n").as_bytes());
+        }
+        // libghostty trims whole pages, so the count lands near the cap rather than on it.
+        let rows = terminal.scrollback_rows().unwrap();
+        assert!((9_000..11_000).contains(&rows), "{rows} scrollback rows");
     }
 
     #[test]
