@@ -60,6 +60,7 @@ flowchart LR
   - The host multiplexes requests by `id`, and the plugin may answer them in any order.
   - The host sends a timed-out or cancelled request's `cancel` line, and drops its late answer; the process keeps running.
   - When the process exits, every waiting request fails with its last stderr line, and the next request starts it again.
+  - Only a persistent plugin can have panels. A line it writes without an `id` but with a `panel` is a push, which joins that panel's `PanelFeed` queue. The router reads only a line's `id`, `panel`, `view` and `patch` fields, keeping a view's JSON as raw text. A later whole view replaces the queue, so a run of views costs one parse when the panel takes them once a frame. When the process exits, its panels hear why.
   - **Reload config** ends the old process group, and a plugin should exit when its stdin closes.
   - The host notices an exit by waiting on the process, not by its stdout closing, which a child that another thread forks can briefly hold open on macOS.
   - It saves starting the login shell for each call: `fish -l -i -c true` measured 60–170 ms, and `wt list` 250 ms end to end.
