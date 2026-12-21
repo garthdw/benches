@@ -91,7 +91,7 @@ flowchart TB
 
 - **`input.rs`** maps Rune key events to `KeyInput`. The actor encodes them with libghostty's encoder, using the terminal's current modes. When `map_key` returns `None`, the key (such as a `⌘` chord) stays away from the terminal.
 - **Pointer input** (`terminal_input.rs`): the UI sends raw `Msg::Pointer` and `Msg::Wheel`. `TerminalInput` on the actor decides between mouse reports, selection, arrows on the alternate screen and scrollback, because only the actor knows the terminal's modes.
-- **Links** (`link.rs`): holding `⌘` (Ctrl on Linux) finds an OSC 8 hyperlink, else a URL, else the name of a file that exists in the shell's folder. The actor opens a URL itself, and sends `Event::OpenFile` for a file. `open_file` in `app.rs` opens it as `link::opener` says: text in `editor-command`, an image or PDF in its default app. Anything else, or text without an `editor-command`, only shows in the file manager, as opening it could launch a program that output merely named. `Session::link_preview` holds the hovered link.
+- **Links** (`link.rs`): holding `⌘` (Ctrl on Linux) finds an OSC 8 hyperlink, else a URL, else the name of a file that exists in the shell's folder. The actor opens a URL itself, and sends `Event::OpenFile` for a file, with `preview` when the click also holds Shift. `open_clicked` in `app.rs` previews that in Quick Look where Rune supports it (macOS); otherwise `open_file` opens it as `link::opener` says: text in `editor-command`, an image or PDF in its default app. Anything else, or text without an `editor-command`, only shows in the file manager, as opening it could launch a program that output merely named. `Session::link_preview` holds the hovered link.
 
 ## Plugins
 

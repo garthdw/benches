@@ -1256,7 +1256,7 @@ mod tests {
     }
 
     #[test]
-    fn command_click_asks_to_open_a_file_in_the_shells_directory() {
+    fn command_click_opens_a_file_in_the_shells_directory_and_shift_previews_it() {
         let root = tempfile::tempdir().unwrap();
         let root = root.path().canonicalize().unwrap();
         std::fs::write(root.join("app.rs"), "").unwrap();
@@ -1268,19 +1268,30 @@ mod tests {
         wait_for_line(&session, "app.rs:7");
         let lines = session.grid().lines();
         let row = (lines.iter()).position(|line| line.trim_end() == "app.rs:7");
-        session.pointer(PointerInput {
-            mods: LINK_MODS,
-            ..pointer_at(PointerPhase::Press, 3, row.unwrap() as u16)
-        });
-        let opened = wait_until(
-            Duration::from_secs(15),
-            || "the file was never opened".to_owned(),
-            || match session.next_event() {
-                Some(Event::OpenFile { path, line }) => Some((path, line)),
-                _ => None,
-            },
+        let click = |mods| {
+            session.pointer(PointerInput {
+                mods,
+                ..pointer_at(PointerPhase::Press, 3, row.unwrap() as u16)
+            });
+            wait_until(
+                Duration::from_secs(15),
+                || "the file was never opened".to_owned(),
+                || match session.next_event() {
+                    Some(Event::OpenFile {
+                        path,
+                        line,
+                        preview,
+                    }) => Some((path, line, preview)),
+                    _ => None,
+                },
+            )
+        };
+        let file = root.join("app.rs");
+        assert_eq!(click(LINK_MODS), (file.clone(), Some(7), false));
+        assert_eq!(
+            click(LINK_MODS | libghostty_vt::key::Mods::SHIFT),
+            (file, Some(7), true)
         );
-        assert_eq!(opened, (root.join("app.rs"), Some(7)));
     }
 
     #[test]

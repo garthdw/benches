@@ -355,7 +355,11 @@ impl Actor {
                         {
                             match target {
                                 Target::Url(url) => open_link(Link::Url(url)),
-                                Target::File { path, line } => self.emit(Event::OpenFile { path, line }),
+                                Target::File { path, line } => self.emit(Event::OpenFile {
+                                    path,
+                                    line,
+                                    preview: pointer.mods.contains(key::Mods::SHIFT),
+                                }),
                             }
                         } else if let Some(bytes) = input.pointer(&terminal, pointer).log_err("handle pointer")
                             && !bytes.is_empty()
