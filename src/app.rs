@@ -995,7 +995,7 @@ pub(crate) fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
             respawn(state, project, slot);
         }
     }
-    // Kept while programs hide the cursor, as dropping the caret cancels a composition.
+    // Kept while the cursor is scrolled out of view, as dropping the caret cancels a composition.
     let grid = state.session().map_or_else(Arc::default, Session::grid);
     if let Some([x, y, width, height]) = caret_rect(&grid) {
         state.caret.set([x, y]);
@@ -1394,6 +1394,32 @@ mod tests {
         runtime.frame(3.0 / 60.0);
         assert_eq!(runtime.stats.commits, commits);
         assert_eq!(runtime.find("caret").unwrap(), (caret.0 + 5.0, caret.1));
+    }
+
+    #[test]
+    fn the_input_method_area_follows_a_hidden_cursor() {
+        let metrics = Metrics {
+            cell_width: 10,
+            cell_height: 20,
+            scale: 2.0,
+            ..Metrics::default()
+        };
+        let prompt = Grid {
+            metrics,
+            ..output(b"$ ", 1)
+        };
+        let mut state = State::default();
+        show_tab(&mut state, Tab::new("shell", Session::fixture(prompt)));
+        let mut runtime = runtime_with(state);
+        runtime.frame(1.0 / 60.0);
+        let [x, y, width, height] = runtime.ime_area().unwrap();
+        let session = runtime.state.workspace.active_session().unwrap();
+        session.publish_fixture(Grid {
+            metrics,
+            ..output(b"\x1b[?25l$ ls\r\n$ ", 2)
+        });
+        runtime.frame(3.0 / 60.0);
+        assert_eq!(runtime.ime_area(), Some([x, y + height, width, height]));
     }
 
     #[test]
@@ -2124,7 +2150,7 @@ mod tests {
                 scale,
             };
             let metrics = grid.metrics;
-            let (x, y) = grid.cursor.unwrap();
+            let (x, y) = grid.caret.unwrap();
             let drawn = metrics.cell_rect(metrics.origin([0.0; 4]), x, y);
             assert_eq!(caret_rect(&grid), Some(metrics.to_points(drawn)), "{scale}");
         }

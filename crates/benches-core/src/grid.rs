@@ -155,7 +155,11 @@ pub struct Grid {
     pub cols: u16,
     pub cells: Arc<[Cell]>,
     pub clusters: Arc<[Arc<str>]>,
+    /// The cursor cell to draw: `None` while it's hidden, blinked off or scrolled out of view.
     pub cursor: Option<(u16, u16)>,
+    /// The cursor cell whether or not it's drawn, for the input method's caret. Programs that draw
+    /// their own cursor hide this one but still park it at their input.
+    pub caret: Option<(u16, u16)>,
     pub cursor_style: CursorStyle,
     pub cursor_blinking: bool,
     pub cursor_color: [u8; 3],
@@ -202,6 +206,7 @@ impl Default for Grid {
             cells: Arc::default(),
             clusters: Arc::default(),
             cursor: None,
+            caret: None,
             cursor_style: CursorStyle::Block,
             cursor_blinking: false,
             cursor_color: [0; 3],
@@ -519,6 +524,7 @@ type Shown = (
     Option<Scrollbar>,
     u64,
     Option<(u16, u16)>,
+    Option<(u16, u16)>,
 );
 
 pub struct GridBuilder {
@@ -597,14 +603,12 @@ impl GridBuilder {
             ..scrollbar
         });
         let image_generation = snapshot.image_placements_generation()?;
-        let cursor = if snapshot.cursor_visible()? && (presentation.cursor_on || !cursor_blinking) {
-            snapshot.cursor_viewport()?.map(|viewport| {
-                let x = viewport.x.saturating_sub(u16::from(viewport.at_wide_tail));
-                (x, viewport.y)
-            })
-        } else {
-            None
-        };
+        let caret = snapshot.cursor_viewport()?.map(|viewport| {
+            let x = viewport.x.saturating_sub(u16::from(viewport.at_wide_tail));
+            (x, viewport.y)
+        });
+        let drawn = snapshot.cursor_visible()? && (presentation.cursor_on || !cursor_blinking);
+        let cursor = caret.filter(|_| drawn);
         let shown = (
             cursor_style,
             cursor_blinking,
@@ -612,6 +616,7 @@ impl GridBuilder {
             scrollbar,
             image_generation,
             cursor,
+            caret,
         );
         // libghostty leaves the render state clean when only the cursor moves within a row, hides, or changes style, or the scrollback length changes.
         let unchanged = self.last_shown.replace(shown) == Some(shown);
@@ -748,6 +753,7 @@ impl GridBuilder {
             cells,
             clusters,
             cursor,
+            caret,
             cursor_style,
             cursor_blinking,
             cursor_color: rgb(colors.cursor.unwrap_or(colors.foreground)),
@@ -1026,10 +1032,21 @@ mod tests {
         let shown = Presentation::default();
         builder.build(&terminal, 1, shown).unwrap().unwrap();
         terminal.vt_write(b"\x1b[?25l");
-        assert_eq!(
-            builder.build(&terminal, 2, shown).unwrap().unwrap().cursor,
-            None
-        );
+        let grid = builder.build(&terminal, 2, shown).unwrap().unwrap();
+        assert_eq!(grid.cursor, None);
+        assert_eq!(grid.caret, Some((2, 0)));
+    }
+
+    #[test]
+    fn moving_a_hidden_cursor_builds_a_grid_with_the_caret_on_it() {
+        let mut terminal = new_terminal(10, 4).unwrap();
+        let mut builder = GridBuilder::new().unwrap();
+        terminal.vt_write(b"\x1b[?25lhi");
+        let shown = Presentation::default();
+        builder.build(&terminal, 1, shown).unwrap().unwrap();
+        terminal.vt_write(b"\x1b[D");
+        let grid = builder.build(&terminal, 2, shown).unwrap().unwrap();
+        assert_eq!((grid.cursor, grid.caret), (None, Some((1, 0))));
     }
 
     #[test]

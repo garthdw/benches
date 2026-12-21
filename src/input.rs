@@ -202,7 +202,7 @@ pub(crate) fn send_pointer(
 
 /// The cursor cell in points within the terminal surface, or `None` before the first layout.
 pub(crate) fn caret_rect(grid: &Grid) -> Option<[f32; 4]> {
-    let (x, y) = grid.cursor?;
+    let (x, y) = grid.caret?;
     let metrics = grid.metrics;
     if metrics.cell_width == 0 {
         return None;
