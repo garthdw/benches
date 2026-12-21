@@ -19,7 +19,7 @@ mod windows;
 mod workspace;
 
 use anyhow::Context;
-use app::window_app;
+use app::{WINDOW_SIZE, window_app};
 use benches_core::{LogErr, config};
 use windows::{Fleet, MAIN_WINDOW};
 
@@ -55,6 +55,28 @@ fn log_to_file_without_terminal() -> anyhow::Result<()> {
     Ok(())
 }
 
+fn exit_on_error<T>(result: anyhow::Result<T>) -> T {
+    result.unwrap_or_else(|error| {
+        eprintln!("benches: {error:#}");
+        std::process::exit(1);
+    })
+}
+
+/// The main window's size in points: `--window-size WIDTHxHEIGHT`, or the default.
+fn window_size(args: &[String]) -> anyhow::Result<(f32, f32)> {
+    let Some(flag) = args.iter().position(|arg| arg == "--window-size") else {
+        return Ok(WINDOW_SIZE);
+    };
+    let value = args
+        .get(flag + 1)
+        .context("--window-size needs WIDTHxHEIGHT, in points")?;
+    let points = |text: &str| text.parse::<f32>().ok().filter(|points| *points >= 1.0);
+    value
+        .split_once('x')
+        .and_then(|(width, height)| Some((points(width)?, points(height)?)))
+        .with_context(|| format!("--window-size {value}: expected WIDTHxHEIGHT, in points"))
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let command = match args.split_first() {
@@ -71,18 +93,16 @@ fn main() {
         _ => None,
     };
     if let Some(result) = command {
-        if let Err(error) = result {
-            eprintln!("benches: {error:#}");
-            std::process::exit(1);
-        }
+        exit_on_error(result);
         return;
     }
+    let size = exit_on_error(window_size(&args));
     log_to_file_without_terminal().log_err("log file");
     let fleet = Fleet::default();
     let paths = config::Paths::from_env();
     let launch = windows::load_config(paths.as_ref());
     let transparent = launch.0.background_opacity < 1.0;
-    let app = window_app(&fleet, MAIN_WINDOW, transparent, move |state| {
+    let app = window_app(&fleet, MAIN_WINDOW, size, transparent, move |state| {
         state.paths = paths;
         windows::start_config(state, launch);
     });
@@ -92,4 +112,38 @@ fn main() {
         None => handle.open(),
     });
     app.run();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn size(args: &[&str]) -> anyhow::Result<(f32, f32)> {
+        window_size(&args.iter().map(|arg| arg.to_string()).collect::<Vec<_>>())
+    }
+
+    #[test]
+    fn window_size_defaults_without_the_flag() {
+        assert_eq!(size(&["--snap", "out.png"]).ok(), Some(WINDOW_SIZE));
+    }
+
+    #[test]
+    fn window_size_reads_width_and_height_in_points() {
+        assert_eq!(
+            size(&["--window-size", "1200x800"]).ok(),
+            Some((1200.0, 800.0))
+        );
+    }
+
+    #[test]
+    fn window_size_rejects_a_missing_or_malformed_value() {
+        for args in [
+            &["--window-size"][..],
+            &["--window-size", "1200"],
+            &["--window-size", "0x800"],
+            &["--window-size", "wide x tall"],
+        ] {
+            assert!(size(args).is_err(), "{args:?}");
+        }
+    }
 }

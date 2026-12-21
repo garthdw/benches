@@ -7,7 +7,11 @@ weight: 80
 
 # Command line
 
-Run without arguments, `benches` opens the app. The other commands print or write a file, and exit.
+Run without a command, `benches` opens the app. The other commands print or write a file, and exit.
+
+| Option | Sets |
+|--------|------|
+| `--window-size WIDTHxHEIGHT` | The first window's size in points, such as `1600x1000`, instead of 960 by 640. Useful to compare terminals at the same grid size. |
 
 | System | Executable |
 |--------|------------|

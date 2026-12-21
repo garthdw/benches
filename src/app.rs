@@ -1191,11 +1191,15 @@ fn reload_menu_item() -> MenuItem<State> {
     }
 }
 
+/// A new window's size in points, unless `--window-size` sets the main window's.
+pub(crate) const WINDOW_SIZE: (f32, f32) = (960.0, 640.0);
+
 /// One window's app, with its state made by `init`. Only a `transparent` window can draw a
 /// translucent background; `windows::apply_config` switches it when the config changes.
 pub(crate) fn window_app(
     fleet: &Fleet,
     window: WindowId,
+    size: (f32, f32),
     transparent: bool,
     configure: impl FnOnce(&mut State) + 'static,
 ) -> App<State> {
@@ -1207,7 +1211,7 @@ pub(crate) fn window_app(
         }),
         poll: Some(poll),
         on_key: Some(on_key),
-        ..AppSpec::new("Benches", (960.0, 640.0), State::default, view)
+        ..AppSpec::new("Benches", size, State::default, view)
     };
     let init_fleet = fleet.clone();
     let app = App::new(spec)
@@ -2198,11 +2202,17 @@ mod tests {
             system_dark: true,
             scale: 2.0,
         };
-        let mut runtime = window_app(&Fleet::default(), MAIN_WINDOW, false, |state| {
-            show_workspace_scene(state);
-            state.started = true;
-        })
-        .headless_runtime((960.0, 640.0), env);
+        let mut runtime = window_app(
+            &Fleet::default(),
+            MAIN_WINDOW,
+            WINDOW_SIZE,
+            false,
+            |state| {
+                show_workspace_scene(state);
+                state.started = true;
+            },
+        )
+        .headless_runtime(WINDOW_SIZE, env);
         runtime.window_focus(true);
         runtime.frame(0.0);
         let mut shown_after = |mods, seconds: f64| {
