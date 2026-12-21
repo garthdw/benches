@@ -673,18 +673,22 @@ mod tests {
         session
     }
 
+    /// The primary, non-blocking as a session's is, and the replica.
+    fn nonblocking_pty() -> (File, File) {
+        let pty = open_pty(80, 24).unwrap();
+        set_nonblocking(&pty.primary).unwrap();
+        (File::from(pty.primary), File::from(pty.replica))
+    }
+
     #[test]
     fn output_written_in_pieces_arrives_in_one_batch() {
-        let pty = open_pty(80, 24).unwrap();
-        let mut replica = File::from(pty.replica);
+        let (mut primary, mut replica) = nonblocking_pty();
         let writer = thread::spawn(move || {
             for _ in 0..4 {
                 replica.write_all(&[b'x'; 1000]).unwrap();
             }
             replica
         });
-        set_nonblocking(&pty.primary).unwrap();
-        let mut primary = File::from(pty.primary);
         let mut buffer = [0; 64 * 1024];
         let length = read_batch(
             &mut primary,
@@ -699,15 +703,12 @@ mod tests {
 
     #[test]
     fn a_batch_waits_for_output_that_comes_later() {
-        let pty = open_pty(80, 24).unwrap();
-        let mut replica = File::from(pty.replica);
+        let (mut primary, mut replica) = nonblocking_pty();
         let writer = thread::spawn(move || {
             thread::sleep(Duration::from_millis(50));
             replica.write_all(b"late").unwrap();
             replica
         });
-        set_nonblocking(&pty.primary).unwrap();
-        let mut primary = File::from(pty.primary);
         let mut buffer = [0; 64 * 1024];
         let length = read_batch(&mut primary, &mut buffer, BATCH_GAP, BATCH_LIMIT).unwrap();
         assert_eq!(&buffer[..length], b"late");
@@ -716,21 +717,18 @@ mod tests {
 
     #[test]
     fn input_larger_than_the_pty_waits_for_the_program_to_read_it() {
-        let pty = open_pty(80, 24).unwrap();
-        let mut termios = nix::sys::termios::tcgetattr(&pty.replica).unwrap();
+        let (mut primary, mut replica) = nonblocking_pty();
+        let mut termios = nix::sys::termios::tcgetattr(&replica).unwrap();
         nix::sys::termios::cfmakeraw(&mut termios);
-        nix::sys::termios::tcsetattr(&pty.replica, nix::sys::termios::SetArg::TCSANOW, &termios)
+        nix::sys::termios::tcsetattr(&replica, nix::sys::termios::SetArg::TCSANOW, &termios)
             .unwrap();
         let input = vec![b'x'; 256 * 1024];
-        let mut replica = File::from(pty.replica);
         let program = thread::spawn(move || {
             thread::sleep(Duration::from_millis(50));
             let mut read = vec![0; 256 * 1024];
             replica.read_exact(&mut read).unwrap();
             read
         });
-        set_nonblocking(&pty.primary).unwrap();
-        let mut primary = File::from(pty.primary);
         write_waiting(&mut primary, &input).unwrap();
         assert!(program.join().unwrap() == input);
     }
