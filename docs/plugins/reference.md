@@ -38,6 +38,7 @@ A manifest that doesn't parse, or that breaks a rule below, leaves its plugin ou
 | `prefix` | `[]` | Prefix rows, each in a `[[prefix]]` table. |
 | `row_action` | `[]` | Second actions on rows that Benches owns, each in a `[[row_action]]` table. |
 | `provider` | `[]` | Search sources, each in a `[[provider]]` table. |
+| `panel` | `[]` | Panels beside the terminals, each in a `[[panel]]` table. Needs `mode = "persistent"`. |
 
 An unknown setting is an error. Each contribution has an `id`, unique among contributions of its kind, which requests name as their `contribution`.
 
@@ -107,6 +108,17 @@ Benches sends a `[[provider]]` a `query` request with what you type, once typing
 | `min_chars` | How many characters to wait for before asking. Defaults to 2. |
 | `timeout` | How long a request may take. |
 
+### Panels
+
+A `[[panel]]` is a panel beside the terminals, which the plugin draws by pushing [views](#panel-views) while it's open. Its command, `Toggle {title}`, opens and closes it for the current project. Only a plugin with `mode = "persistent"` can have panels, as it keeps running to push them.
+
+| Setting | Description |
+|---------|-------------|
+| `id` | The panel's id. |
+| `title` | The panel's heading, and its command's label. |
+| `when` | As for a command. |
+| `files` | As for a command. |
+
 ### Conditions
 
 `when` takes one of these:
@@ -161,12 +173,13 @@ Benches and the plugin exchange JSON objects, one to a line: requests on the plu
 |-------|-------------|
 | `v` | The protocol version, `1`. |
 | `id` | The request's number, which the answer repeats. |
-| `method` | `invoke` to run a contribution, `query` to ask what matches `query`, or `cancel`. |
+| `method` | `invoke` to run a contribution, `query` to ask what matches `query`, `cancel`, or a panel's `open` and `close`. |
 | `contribution` | The `invoke` value of a command, or the `id` of a prefix, row action or provider. |
 | `arg` | A prefix's `{arg}`. |
 | `subject` | A row action's row, such as `{"folder":{"path":"/dev/site"}}`. |
 | `data` | The `data` of the row whose `enter` invoked the plugin. |
 | `query` | What you typed, for a `query`. |
+| `panel` | For a request from a panel's row or button, and for a `close`, the `id` of the panel's `open`. |
 | `context` | The window that sent the request. See below. |
 
 `context` holds:
@@ -230,6 +243,56 @@ Plugins never change Benches' UI directly. They ask for these effects:
 | `{"open_url":{"url":"…"}}` | Opens a URL in your browser. |
 | `{"error":{"message":"…"}}` | Shows a message in the command centre. |
 | `"close"` | Closes the command centre. |
+
+### Panel views
+
+Benches opens a panel with an `open` request, whose `contribution` is the panel's `id` and whose `context.project` is the panel's project. Its `id` names the panel from then on. Answer it as any request, such as with `{"id":12,"effects":[]}`. Closing the panel sends `close`, with that `id` in `panel`, and waits for no answer.
+
+While the panel is open, the plugin pushes what it shows, unasked, on lines of their own without an `id`. A line holds either the whole `view` or a `patch` to the view that the panel shows:
+
+```json
+{"panel":12,"view":{"status":"main","sections":[{"id":"changes","title":"Changes","rows":[{"key":"src/app.rs","label":"app.rs","badge":{"text":"M","tone":"changed"}}]}]}}
+{"panel":12,"patch":[{"op":"upsert","section":"changes","rows":[{"key":"README.md","label":"README.md"}]}]}
+```
+
+Benches applies what arrives once a frame, in order. A whole view replaces what came before it. Benches doesn't read a view that a later one replaces, or one that is the same as the view it shows. Push a whole view when most of the view changes, and patches when a few rows do.
+
+A view holds:
+
+| Field | Description |
+|-------|-------------|
+| `status` | A line under the panel's title, such as the branch. |
+| `sections` | Sections of rows, each with an `id`, unique in the view, a `title`, an optional `action` button, and `rows`. |
+
+A section's `action` is `{"label":…,"data":…,"enter":…}`, where `data` and `enter` are as for a row.
+
+Each row has a `key`, unique in its section, which keeps the row's place as views change and names it in patches:
+
+| Field | Description |
+|-------|-------------|
+| `key` | The row's name in its section. |
+| `label` | The row's text. |
+| `detail` | Text shown dimmed after the label. |
+| `badge` | A short marker before the label, such as a file's status: `{"text":"M","tone":"changed"}`. `tone` is `plain`, the default, `added`, `changed`, `removed` or `conflict`. |
+| `depth` | How far to indent the row, for trees. Defaults to 0. |
+| `data` | Any JSON, sent back as the request's `data` when `enter` or `select` invokes the plugin. |
+| `enter` | What pressing the row does, as for a command centre row. |
+| `select` | What selecting the row does, such as showing its diff. |
+
+A `patch` is a list of operations, each with an `op`:
+
+| Operation | Does |
+|-----------|------|
+| `{"op":"status","status":…}` | Replaces the status line. Without `status`, removes it. |
+| `{"op":"section","id":…,"title":…,"action":…}` | Replaces a section's title and button, or adds the section, without rows, after the others. |
+| `{"op":"remove_section","id":…}` | Removes a section. |
+| `{"op":"upsert","section":…,"rows":[…]}` | Replaces the section's rows that have these rows' keys, where they are, and adds the others after its rows. |
+| `{"op":"remove","section":…,"keys":[…]}` | Removes the section's rows with these keys. |
+| `{"op":"order","section":…,"keys":[…]}` | Puts the section's rows in this order, which names each of them once. |
+
+Benches refuses a view whose sections share an `id`, or whose rows in a section share a `key`, and keeps the view that it shows. A patch that comes before any view, or that names a section or row that isn't there, stops at that operation, and those before it stay applied. Benches shows what went wrong in the panel. Push a whole view to put it right.
+
+If the plugin's process ends, its panels end too.
 
 ## Processes
 
