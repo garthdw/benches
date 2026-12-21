@@ -2,3 +2,6 @@
 /docs-site/.hugo_build.lock
 /docs-site/public
 /docs-site/resources
+# scripts/docs copies these from docs-kit on each run.
+/.vale/styles/Google/
+/.vale/styles/DocsKit/

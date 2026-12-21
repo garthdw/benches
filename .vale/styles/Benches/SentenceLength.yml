@@ -1,7 +1,0 @@
-extends: occurrence
-message: "Try to keep sentences under 30 words: split this one or use a list."
-link: ../../../docs/contributing/writing-docs.md#sentences
-level: warning
-scope: sentence
-max: 30
-token: \b(\w+)\b

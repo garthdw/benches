@@ -1,33 +1,25 @@
 #!/usr/bin/env bash
-# Check the docs, or preview them as a site.
+# Check the docs, or preview them as a site, with the docs-kit that
+# docs-site/go.mod pins (https://github.com/garthdw/docs-kit).
 #
-#   scripts/docs          lint with Vale (docs/contributing/writing-docs.md),
-#                         check links and Mermaid diagrams, and build the site
-#                         into target/docs-site. Fails on errors and prints
-#                         warnings, of which there are none
-#   scripts/docs serve    preview at http://localhost:1313, rebuilding on save
+#   scripts/docs          lint, check links and diagrams, build target/docs-site
+#   scripts/docs serve    preview the site, rebuilding on save
 #
-# Needs vale, hugo, go and npx (`brew install vale hugo go node`).
+# To try a local docs-kit checkout, see its README's "Try a change to the kit".
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
 
-for tool in vale hugo go npx; do
-  command -v "$tool" &>/dev/null || { echo "$tool not found: brew install vale hugo go node" >&2; exit 1; }
-done
+# Hugo prints one JSON object per module, with the folder it resolved it to.
+kit="$(hugo config mounts --source docs-site | python3 -Ic '
+import json, sys
+text, decoder, at = sys.stdin.read(), json.JSONDecoder(), 0
+while (at := text.find("{", at)) >= 0:
+    module, at = decoder.raw_decode(text, at)
+    if module["path"] == "github.com/garthdw/docs-kit":
+        print(module["dir"])
+')"
+[[ -n "$kit" ]] || { echo "docs-site doesn't import github.com/garthdw/docs-kit" >&2; exit 1; }
 
-if [[ "${1:-}" == serve ]]; then
-  exec hugo server --source docs-site
-fi
-
-vale docs
-python3 -I scripts/check_docs_links.py docs README.md AGENTS.md
-# The site's browser draws the diagrams, so the build can't catch a syntax
-# error. mermaid-cli 12 renders with Mermaid 12, as docs-site/hugo.toml pins.
-# grep finds no page when no doc has a diagram, which pipefail would treat as a failure.
-mkdir -p target/mermaid
-{ grep -rl --include='*.md' '^```mermaid' docs || true; } | while read -r page; do
-  npx --yes @mermaid-js/mermaid-cli@12.2.0 -q -i "$page" -o target/mermaid/page.md ||
-    { echo "$page: a Mermaid diagram doesn't parse" >&2; exit 1; }
-done
-hugo build --quiet --source docs-site --destination ../target/docs-site --cleanDestinationDir
+# Go's module cache drops the executable bit.
+exec bash "$kit/scripts/docs-kit" "$@"
