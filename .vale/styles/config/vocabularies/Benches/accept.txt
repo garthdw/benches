@@ -27,3 +27,4 @@ Debian
 Ubuntu
 macOS
 Linux
+Homebrew

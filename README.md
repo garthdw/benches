@@ -35,10 +35,10 @@ Ghostty config for its font and theme.
 
 ## Install
 
-Requires macOS 13 or later on Apple Silicon. Download the zip from the
-[latest release](https://github.com/garthdw/benches/releases/latest), unzip it and move `Benches.app` to `/Applications`. The
-app is not notarised, so on first launch choose **Open Anyway** in System Settings → Privacy &
-Security.
+Requires macOS 13 or later on Apple Silicon. Install with `brew install garthdw/tap/benches`,
+or download the zip from the [latest release](https://github.com/garthdw/benches/releases/latest),
+unzip it and move `Benches.app` to `/Applications`. The app is not notarised, so on first launch
+choose **Open Anyway** in System Settings → Privacy & Security.
 
 On Linux, and to build from source, see [Installation](docs/installation.md).
 

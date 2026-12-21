@@ -14,6 +14,7 @@ jobs:
     environment: release
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      ARCHIVE: benches-${{ github.ref_name }}-aarch64-apple-darwin.zip
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -30,11 +31,54 @@ jobs:
 
       # ditto keeps the bundle's signature and symlinks intact, which zip does not.
       - run: |
-          archive="benches-${GITHUB_REF_NAME}-aarch64-apple-darwin.zip"
-          ditto -c -k --keepParent target/release/Benches.app "$archive"
-          gh release upload --clobber "$GITHUB_REF_NAME" "$archive"
+          ditto -c -k --keepParent target/release/Benches.app "$ARCHIVE"
+          gh release upload --clobber "$GITHUB_REF_NAME" "$ARCHIVE"
 
-      # The app is not notarized, so Gatekeeper blocks a downloaded copy until it is allowed.
+      # The app is not notarized, so the cask clears the quarantine flag Homebrew sets, which
+      # would make Gatekeeper block the first launch. It doesn't quit Benches to upgrade it, as
+      # that would end the shell running `brew upgrade`. A rerun with an unchanged cask commits
+      # nothing.
+      - name: Publish the Homebrew cask
+        env:
+          TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_GITHUB_TOKEN }}
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          sha256=$(shasum -a 256 "$ARCHIVE" | cut -d ' ' -f 1)
+          tap="$RUNNER_TEMP/homebrew-tap"
+          git clone --depth 1 "https://x-access-token:${TAP_TOKEN}@github.com/garthdw/homebrew-tap.git" "$tap"
+          mkdir -p "$tap/Casks"
+          cat >"$tap/Casks/benches.rb" <<EOF
+          cask "benches" do
+            version "$version"
+            sha256 "$sha256"
+
+            url "https://github.com/garthdw/benches/releases/download/v#{version}/benches-v#{version}-aarch64-apple-darwin.zip"
+            name "Benches"
+            desc "Workspace where each project is a group of terminals"
+            homepage "https://github.com/garthdw/benches"
+
+            depends_on arch: :arm64
+            depends_on macos: :ventura
+
+            app "Benches.app"
+            binary "#{appdir}/Benches.app/Contents/MacOS/Benches", target: "benches"
+
+            postflight_steps do
+              run "/usr/bin/xattr", args: ["-dr", "com.apple.quarantine", "{{appdir}}/Benches.app"]
+            end
+
+            zap trash: [
+              "~/.config/benches",
+              "~/Library/Logs/benches.log",
+            ]
+          end
+          EOF
+          git -C "$tap" add Casks/benches.rb
+          if git -C "$tap" diff --cached --quiet; then exit 0; fi
+          git -C "$tap" -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+            commit -m "benches $version"
+          git -C "$tap" push origin HEAD
+
       # The marker keeps a rerun from appending the note twice.
       - run: |
           notes=$(gh release view "$GITHUB_REF_NAME" --json body --jq .body)
@@ -44,7 +88,11 @@ jobs:
           <!-- install -->
           ## Install
 
-          Unzip and move \`Benches.app\` to \`~/Applications\` or \`/Applications\`. The app is not notarized, so macOS blocks the first launch: open it once, then choose **Open Anyway** in System Settings → Privacy & Security, or run:
+          \`\`\`sh
+          brew install garthdw/tap/benches
+          \`\`\`
+
+          Or unzip and move \`Benches.app\` to \`~/Applications\` or \`/Applications\`. The app is not notarized, so macOS blocks the first launch of a copy downloaded in a browser: open it once, then choose **Open Anyway** in System Settings → Privacy & Security, or run:
 
           \`\`\`sh
           xattr -dr com.apple.quarantine /Applications/Benches.app
