@@ -12,25 +12,32 @@ benches-core.workspace = true
 benches-font.workspace = true
 benches-platform.workspace = true
 benches-plugin.workspace = true
-# Rune's defaults without `hunspell`, as nothing spell-checks, without media playback, which would
-# link AVFoundation, and without the wgpu Metal, GLES and CPU fallbacks. `devtools` keeps the
-# headless flags (`--snap`, `--scene`) in debug builds; release builds need `tooling` for them.
-# `metal-wgsl-compiler` compiles `cell.wgsl` on the native Metal backend, and `png` draws colour
-# emoji strikes in Rune's text and encodes snaps.
-rune = { git = "https://github.com/anomalyco/rune", rev = "3b71da00885acd84768d15678e0b613edb5ddf0a", default-features = false, features = [
+# Rune's defaults without `hunspell` and `spellcheck`, as nothing spell-checks, without media
+# playback, which would link AVFoundation, and without image formats and web features Benches
+# doesn't show. `devtools` keeps the headless flags (`--snap`, `--scene`) in debug builds; release
+# builds need `tooling` for them. `metal-wgsl-compiler` compiles `cell.wgsl` on the native Metal
+# backend, `png` draws colour emoji strikes in Rune's text and encodes snaps, and `text-edit`
+# registers the hook that the command centre's and find bar's text inputs need.
+rune = { git = "https://github.com/anomalyco/rune", rev = "37278d5d507e3bf3a5e5a7ea30ae3025b56423d9", default-features = false, features = [
+  "aat",
   "accessibility",
+  "autohint",
   "dbus",
   "devtools",
   "embedded-fonts",
+  "layer-effects",
   "metal-backend",
   "metal-wgsl-compiler",
   "native-file-dialog",
+  "partial-damage",
   "png",
+  "retained-paint",
   "svg",
+  "text-edit",
+  "tt-hinting",
   "x11",
 ] }
 libghostty-vt.workspace = true
-wgpu = { version = "~30.0.1", default-features = false }
 bytemuck = { version = "1", features = ["derive"] }
 crossbeam-channel.workspace = true
 libc.workspace = true
@@ -79,8 +86,7 @@ crossbeam-channel = "0.5"
 libc = "0.2"
 nix = { version = "0.32", features = ["term", "fs", "signal", "poll", "hostname", "user"] }
 objc2-core-foundation = "0.3"
-# The swash font backend. All but `swash` match Rune's text stack, so no second copies enter the
-# lockfile.
+# The swash font backend.
 fontique = { version = "0.12", default-features = false, features = [
   "std",
   "system",
@@ -96,17 +102,6 @@ serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 toml = "1.2.3"
 tempfile = "3.27.0"
-
-# Rune's vendored copies, as a dependency's `[patch]` doesn't reach the app's workspace: its wgpu
-# leaves wgpu-core and wgpu-hal out of native Metal builds, its shaders need its naga, its wgpu-hal
-# loads only the compositor's Vulkan driver on Linux, and its winit (Windows only) and
-# parley_engine match the rest of its graph.
-[patch.crates-io]
-wgpu = { git = "https://github.com/anomalyco/rune", rev = "3b71da00885acd84768d15678e0b613edb5ddf0a" }
-winit = { git = "https://github.com/anomalyco/rune", rev = "3b71da00885acd84768d15678e0b613edb5ddf0a" }
-parley_engine = { git = "https://github.com/anomalyco/rune", rev = "3b71da00885acd84768d15678e0b613edb5ddf0a" }
-wgpu-hal = { git = "https://github.com/anomalyco/rune", rev = "3b71da00885acd84768d15678e0b613edb5ddf0a" }
-naga = { git = "https://github.com/anomalyco/rune", rev = "3b71da00885acd84768d15678e0b613edb5ddf0a" }
 
 [profile.release]
 lto = "thin"

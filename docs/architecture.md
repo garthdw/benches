@@ -57,7 +57,7 @@ flowchart TB
 
 ## Drawing
 
-- **`render.rs`** is a Rune `Compositor`. It draws into the `effect(TERMINAL_MARK)` slot declared in `view` with a custom wgpu pass (`cell.wgsl`). Glyphs live in a shared atlas, and the pass draws quads by instancing.
+- **`render.rs`** is a Rune `Compositor`. It draws into the `effect(TERMINAL_MARK)` slot declared in `view` with a custom GPU pass (`cell.wgsl`) through `rune::wgpu`, Rune's wgpu-shaped API. Glyphs live in a shared atlas, and the pass draws quads by instancing.
 - A `Slot` for each effect mark rebuilds only when its generation, rect, atlas epoch or blend mode changes. Building happens in `prepare`, before the pass. A frame where no slot changed calls `effects_unchanged`, so Rune redraws only the regions that did.
 - Rune skips the draw hook for slots outside the redrawn regions, so the hook only records draws. Work for each frame, such as sizing, the pointer and the image sweep, belongs in `prepare` or `render`. Headless runs always draw the whole frame. To compare with a real window, set `RUNE_WHOLE_FRAMES=1`.
 - **Resizing**: the compositor derives columns and rows from the slot's size, and sends `Session::resize`. The actor applies a new grid size, and so sends SIGWINCH, only once the size has held for `RESIZE_SETTLE`, because inline TUIs such as Claude Code reprint on every SIGWINCH.
@@ -115,7 +115,7 @@ Its files:
 
 - `platform.rs` declares each service and forwards to `os`, which `#[cfg(target_os)]` binds to `macos.rs` or `linux.rs`. Both share `open_pty`, except for opening the replica. The crate's `Cargo.toml` lists each OS's dependencies under its target.
 - `command.rs` runs commands and ends their process groups. The plugins share it through `benches-plugin`.
-- On Linux, each D-Bus user (notifications, revealing a file) blocks on its own thread, using Rune's zbus 5 over async-io.
+- On Linux, each D-Bus user (notifications, revealing a file) blocks on its own thread, using zbus over async-io.
 - `dirs.rs` holds the folders for config, state, logs, Ghostty's themes, and the installed terminfo and bundled plugins, branching with `cfg!`. Those last two are `PREFIX/share/benches/{terminfo,plugins}` beside `PREFIX/bin` on Linux, and `Contents/Resources` in the app bundle.
 
 Other platform differences stay where they're used, behind `cfg!(target_os = "macos")` or `#[cfg]`; `rg target_os` finds them. The exception is `keymap.rs`'s `Keys`, which pairs each chord for macOS and Linux through Rune's `KeyPlatform`. Rune's native menu, which holds the **Reload config** item, exists only on macOS.

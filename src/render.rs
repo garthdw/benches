@@ -16,6 +16,7 @@ use rune::Waker;
 use rune::color::srgb_decode;
 use rune::compose::{Compositor, DeviceKey, Frame};
 use rune::render::EffectSite;
+use rune::wgpu;
 
 use crate::session::Session;
 use benches_core::LogErr;
@@ -1697,6 +1698,8 @@ mod tests {
     #[test]
     fn a_slot_is_unchanged_until_its_session_or_size_is() {
         let format = wgpu::TextureFormat::Bgra8Unorm;
+        // `App::compositor` registers it in the app; a bare headless device has none.
+        wgpu::register_wgsl_compiler();
         let gpu = rune::render::Gpu::headless();
         let (device, queue) = (&gpu.device, &gpu.queue);
         let key = rune::render::Renderer::new(device, format).device_key();

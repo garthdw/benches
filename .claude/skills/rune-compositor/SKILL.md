@@ -1,11 +1,13 @@
 ---
 name: rune-compositor
-description: Rune's custom GPU drawing contract as used by Benches - Compositor, Frame, effect slots, EffectSite, sRGB handling, device changes. Use when changing render.rs or cell.wgsl, or adding GPU-drawn surfaces, instead of reading the Rune source.
+description: Rune's custom GPU drawing contract as used by Benches - Compositor, Frame, effect slots, EffectSite, sRGB handling, device changes, cache trims, `rune::wgpu` and the native Metal backend. Use when changing render.rs or cell.wgsl, or adding GPU-drawn surfaces, instead of reading the Rune source.
 ---
 
 # Rune compositor and effect slots
 
-Verified against Rune rev `3b71da0` (wgpu `~30.0.1`; Benches locks wgpu 30.0.1, Rune's vendored copy, patched in with its wgpu-hal and naga 30.0.1). Benches builds Rune with `default-features = false` plus `metal-backend` and `metal-wgsl-compiler`, so no `wgpu-metal-fallback`, `gles`, `cpu-boot` or `metal-ray-query`. If the pin or features have moved, check anything you rely on.
+Verified against Rune rev `37278d5` (the pin in `Cargo.toml`). Rune no longer uses wgpu, wgpu-hal, naga or winit: its `rune-gpu` crate is a wgpu-shaped API of its own over Metal, DX12 and Vulkan, which Benches names as `rune::wgpu` (no crates.io `wgpu` dependency, no `[patch.crates-io]`), and runtime WGSL goes through Rune's `rune-wgsl`. Benches builds Rune with `default-features = false` plus `metal-backend`, `metal-wgsl-compiler`, `partial-damage` (without it `partial_frames` hits stubs and every frame draws whole), `layer-effects` (offscreen isolated layers; implies `uber-shaders`, without which `CLIP_WGSL` is empty) and `retained-paint`. No `cpu-boot`; `gles`, `metal-ray-query` and `wgpu-metal-fallback` are now no-op aliases. If the pin or features have moved, check anything you rely on.
+
+Source, when this isn't enough: `~/.cargo/git/checkouts/rune-c9b805e9ed8a3730/37278d5/crates`. Use the file map at the end.
 
 ## Pattern
 
@@ -43,39 +45,46 @@ Register with `App::new(spec).compositor(..)`. It runs in the window and in head
 - `.effect_bleed(pt)` lets a slot paint past its rect. `.effect_backdrop(true)` requests a copy of the whole target; `.effect_backdrop_bounded(true)` (or `.effect_backdrop_rect([x, y, w, h])` in element points) copies only the slot's clipped rect plus bleed and narrows `site.scissor` to it, and `.effect_backdrop_coalesce(true)` lets adjacent disjoint bounded slots share one pass split. Benches uses none.
 - `effect()` returns a normal `El`, so handlers, keys, sizing and children chain as usual.
 - **Device changes and loss:** everything made on `f.device`, and any CPU state that indexes it (atlas placements, job ids), belongs in the struct rebuilt when `f.device_key()` changes. A lost device reaches the compositor as `release_gpu()`, called right after Rune drops the device, then a new key on a later frame. Benches keeps the default no-op `release_gpu` and rebuilds on the key, building pipelines inside `render`; `f.gpu_handle()` and `rune::prewarm_gpu_with` (macOS) would let a worker build them off the frame instead (see [references/api.md](references/api.md)); dropping early only matters on Windows D3D12, where a removed device's resources block making a new one; see [references/metal-backend.md](references/metal-backend.md).
-- **Scroll-fade stops:** `f.prepare_ui()` hands the renderer the frame's `ScrollFade::stops` and effect-backdrop bounds, then uploads; `f.ui.prepare(..)` called directly leaves them as they were. Unlike `Frame::draw_ui`, neither syncs element shaders, layer masks or layer motion blur; Benches uses none.
-- Benches' own `prepare` receives only `&State`. Cell metrics known only in the compositor must travel by message or interior mutability; Benches sends them to the session actor.
+- **Memory trims:** `trim_caches(CacheTrim)` is Rune asking the compositor, outside any frame, to drop cold GPU caches on its periodic active trim, at idle or hidden rest, and on OS memory warnings. Benches keeps the default no-op, so its glyph atlases, image textures and quad buffers stay resident through rest; `ImageTextures::sweep` runs only inside `render`.
+- **`rune::wgpu` is per platform:** it re-exports `rune-gpu`'s Metal types on macOS and its Vulkan types on Linux, separate implementations with the same wgpu-shaped surface. render.rs compiling on macOS doesn't prove it compiles on Linux; build both.
+- **WGSL compiler:** `App::compositor` installs the `rune-wgsl` hook (`rune::wgpu::register_wgsl_compiler()`), and `create_shader_module` parses non-built-in WGSL right away. Code that makes `cell.wgsl`'s module on a device it got another way (`rune::render::Gpu::headless()` in a unit test) must call `rune::wgpu::register_wgsl_compiler()` first, or the module reports a validation error, which panics on a headless device. The hook is process-wide, so such a test can pass only because another test in the binary installed it first.
+- **Scroll-fade stops:** Rune syncs the frame's effect slices (element shaders, layer masks, motion blur, shadows, backdrop filters) into `f.ui` before calling `render`. `f.prepare_ui()` then hands it the frame's `ScrollFade::stops`, effect-backdrop bounds and spatial nodes, and uploads; `f.ui.prepare(..)` called directly leaves those as they were. Benches uses none of them.
+- Benches' own `prepare` receives the state only shared, as `&impl TerminalSource`. Cell metrics known only in the compositor must travel by message or interior mutability; Benches passes them to `TerminalSource::resize`.
 
 ## References
 
 | Task | Reference |
 |---|---|
-| `Compositor` trait methods, `Frame` fields, `EffectSite` fields | [references/api.md](references/api.md) |
+| `Compositor` trait methods, `CacheTrim`, `Frame` fields, `EffectSite` fields | [references/api.md](references/api.md) |
 | Native Metal backend limits, no wgpu fallback, the WGSL compiler, buffers, Benches' pipeline descriptor | [references/metal-backend.md](references/metal-backend.md) |
 
 ## File map (under `crates/`)
 
+`rune/src/compose.rs` only re-exports `rune_host::compose`.
+
 | Topic | Path |
 |---|---|
-| Trait, `Frame`, `GpuHandle`, worked example in docs | `rune/src/compose.rs` |
-| `Frame::prepare_ui`, `draw_ui` | `rune/src/compose/paint.rs` |
-| `EffectSite`, `EffectHook` | `rune-render/src/lib.rs`; `EffectSlot`'s fields in `rune-render/src/scaled.rs` |
-| `draw_with`, `draw_over*`, `draw_with_backdrop*` | `rune-render/src/draw/frame.rs`; the app-facing `Renderer` wraps them in `rune/src/render/facade/` |
-| `draw_with_effects`, scissor | `rune-render/src/draw.rs` |
-| `Renderer::effect_sites` | `rune-render/src/pass.rs` |
-| Isolated-layer formats | `rune-render/src/layers/policy.rs` |
-| When partial frames run | `rune-render/src/damaged/retained.rs` (size caps), `rune-render/src/damaged/retained/policy.rs`; `whole` reasons in `rune/src/window/host/render.rs` |
-| `prewarm_gpu_with` | `rune/src/render/warmup.rs`, `rune/src/render/prewarm.rs` |
-| `Renderer::prepare`, `prepare_ui`, `prepare_lists` | `rune-render/src/upload.rs` |
+| Trait, `CacheTrim`, `Frame`, worked example in docs | `rune-host/src/compose.rs`; `GpuHandle` in `rune-host/src/compose/gpu_handle.rs` |
+| `Frame::prepare_ui`, `draw_ui` | `rune-host/src/compose/paint.rs`; effect slices synced before `render` in `rune-host/src/frame/compositor.rs` |
+| `trim_caches` callers | `rune-host/src/window/host/app.rs` (`trim_unused_app_with_drop`, `give_back_app_with_drop`, `memory_warning_app_with_drop`) |
+| `EffectSite`, `EffectHook` | `rune-render-core/src/lib.rs`; `EffectSlot`'s fields in `rune-render-core/src/scaled.rs` |
+| `draw_with`, `draw_over*`, `draw_with_backdrop*` | `rune-render-core/src/draw/frame.rs`; the app-facing `Renderer` derefs to `RendererCore` (`rune-host/src/render.rs`, constructors in `rune-host/src/render/facade.rs`) |
+| `draw_with_effects`, scissor | `rune-render-core/src/draw.rs`; `slot_scissor` in `rune-paint/src/backdrop_math.rs` |
+| `Renderer::effect_sites` | `rune-render-core/src/pass.rs` |
+| Isolated-layer formats | `rune-render-core/src/layers_core/policy.rs` |
+| When partial frames run | `rune-render-core/src/damaged/retained.rs`, `retained/policy.rs` (size caps, timings), `retained/cadence.rs` (unfocused 4 Hz); `whole` reasons in `rune-host/src/window/host/render/prepare.rs` and `prepare/unfocused.rs` |
+| `prewarm_gpu_with` | `rune-host/src/render/warmup.rs`, `rune-host/src/render/prewarm.rs` |
+| `Renderer::prepare`, `prepare_ui`, `prepare_lists` | `rune-render-core/src/upload.rs` |
 | `Instance`, `Kind`, `KIND_*` | `rune-paint/src/instance.rs` |
-| `El::effect*` | `rune/src/el/effect.rs`; `El::slant` in `rune/src/el/visuals/motion.rs`; bounded backdrop scissor and copies in `rune-render/src/effect_backdrop.rs` |
-| Rune features (`metal-wgsl-compiler`, `wgpu-metal-fallback`, `gles`, `cpu-boot`) | `rune/Cargo.toml`, `rune-gpu/Cargo.toml` |
-| WGSL compiler hook, missing-compiler error | `rune-gpu/src/metal/shader.rs`; registered by `App::compositor` in `rune/src/app/options.rs` |
-| `Gpu::instance` without `wgpu-metal-fallback` | `rune/src/render/device.rs` (`wgpu_metal_fallback_disabled`), `rune/src/render/surface_setup.rs` (`apple_unavailable_backend_error`) |
-| macOS pipeline cache (`Frame::pipeline_cache`) | `rune-render/src/pipelines/cache/disk.rs`, `rune-render/src/pipelines/vulkan_cache.rs` |
-| `CLIP_WGSL` source | `rune-render/src/shaders/clip.wgsl` |
-| `set_gpu_power_preference`, `set_gpu_memory_policy`, `set_gpu_limits`, `prewarm_gpu` | `rune/src/render/device/policy.rs`; adapter pick in `rune-gpu/src/pick.rs`, `rune-gpu/src/power.rs` |
-| Colour helpers | `rune::color`, re-exporting `rune-core/src/color.rs` |
-| Native Metal backend, backend choice and OS floor, `describe_gpu` | `rune-gpu/src/metal/`, `rune-gpu/src/backend.rs` |
+| `El::effect*` | `rune-el/src/el/effect.rs`; `El::slant` in `rune-el/src/el/visuals/motion.rs`; bounded backdrop copies in `rune-render-fx/src/effect_backdrop.rs` |
+| Rune features (`partial-damage`, `layer-effects`, `uber-shaders`, `metal-wgsl-compiler`, `cpu-boot`, the no-op aliases) | `rune/Cargo.toml`, `rune-gpu/Cargo.toml` |
+| `rune::wgpu`, per-platform type exports | `rune/src/lib.rs` (`pub mod wgpu`); `rune-gpu/src/lib.rs` (`pub use metal::exports::*` and the Vulkan, DX12 equivalents) |
+| WGSL compiler hook, missing-compiler error | `rune-render-core/src/lib.rs` (`register_wgsl_compiler`), `rune-gpu/src/wgsl_hooks.rs`, `rune-gpu/src/metal/shader.rs`; called by `App::compositor` in `rune-host/src/app/options.rs`; the compiler is `rune-wgsl`, glued by `rune-wgsl-gpu` |
+| `Gpu::instance` on Apple | `rune-host/src/render/device.rs` (`wgpu_metal_fallback_disabled`), `rune-host/src/render/surface_setup.rs` (`apple_unavailable_backend_error`) |
+| macOS pipeline cache (`Frame::pipeline_cache`) | `rune-render-core/src/pipelines/cache/disk.rs`, `rune-render-core/src/pipelines/vulkan_cache.rs` |
+| `CLIP_WGSL` source | `rune-render-core/src/shaders/clip.wgsl`, joined in `rune-render-core/src/uber_wgsl.rs` |
+| `set_gpu_power_preference`, `set_gpu_memory_policy`, `set_gpu_limits`, `prewarm_gpu`, `App::retain_large_damage` | `rune-host/src/render/device/policy.rs`, `rune-host/src/app/options.rs`; adapter pick in `rune-gpu/src/pick.rs`, `rune-gpu/src/power.rs` |
+| Colour helpers | `rune::color`, re-exporting `rune-core/src/color.rs` (`srgb_decode` from `rune-motion/src/value.rs`) |
+| Native Metal backend, backend choice and OS floor, `describe_gpu` | `rune-gpu/src/metal/`, `rune-gpu/src/backend.rs`, `rune-gpu/src/features.rs` |
 | Metal command-buffer failure, lost callback | `rune-gpu/src/metal/submit/` (`failed` in `mod.rs`; `pop_completed`, `dispatch` in `retire.rs`), `rune-gpu/src/metal/device.rs` |
-| `Gpu::is_lost`, window device replacement | `rune/src/render/gpu_loss/gpu.rs`, `rune/src/window/host/create/surface.rs` (`reattach`, `replace_lost_surface`) |
+| `Gpu::is_lost`, window device replacement, loss limits | `rune-host/src/render/gpu_loss/gpu.rs`, `rune-host/src/window/host/create/surface.rs` (`reattach`, `replace_lost_surface`), `rune-gpu/src/fallback.rs` |
