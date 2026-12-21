@@ -23,6 +23,7 @@ A change is ready when it works in the real app, not only when the tests pass. [
 These pages go into detail:
 
 - [Testing](testing.md): the tests, headless snapshots, filming the app, and the Linux build.
+- [Performance](performance.md): measure throughput, compare two builds and profile them.
 - [Plugin design](plugin-design.md): why plugins are processes that speak JSON Lines.
 - [Writing docs](writing-docs.md): where a page goes, which type it is, and the style to follow.
 - [Glossary](glossary.md): the terms that the code and docs use, each with one meaning.

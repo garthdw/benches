@@ -31,6 +31,10 @@ run *args:
 snap scene="fixture" out="target/snap.png" size="620x300":
     cargo run -- --snap "$2" --scene "$1" --size "$3"
 
+# Run vtebench in Benches windows, such as `just bench -s scrolling` or `just bench --profile OLD NEW`
+bench *args:
+    scripts/bench "$@"
+
 # Film the app with scripted input, such as `just film events.json out.mp4 --start 3`
 film events out *args:
     scripts/film "$@"

@@ -1,0 +1,140 @@
+#!/bin/bash
+# Runs vtebench inside real Benches windows, and optionally profiles them with samply.
+#
+#   scripts/bench                                   # every suite, against a fresh release build
+#   scripts/bench -s scrolling -s dense_cells OLD NEW   # interleaved A/B of two binaries
+#   scripts/bench --profile -s unicode              # samply profile, with a per-thread report
+#
+# Options: -s/--suite NAME (repeatable; default all), --secs N per suite (default 10),
+# --rounds N (default 3, or 1 with --profile), --profile. Results go to target/bench/TIME.
+# Each window gets a home folder of its own and opens without taking focus.
+set -euo pipefail
+
+root=$(cd "$(dirname "$0")/.." && pwd)
+suites=() binaries=() secs=10 rounds='' profile=''
+while [[ $# -gt 0 ]]; do
+    case $1 in
+        -s | --suite) suites+=("$2"); shift 2 ;;
+        --secs) secs=$2; shift 2 ;;
+        --rounds) rounds=$2; shift 2 ;;
+        --profile) profile=1; shift ;;
+        -h | --help) sed -n '2,10s/^# \{0,1\}//p' "$0"; exit 0 ;;
+        -*) echo "unknown option $1" >&2; exit 2 ;;
+        *) binaries+=("$(cd "$(dirname "$1")" && pwd)/$(basename "$1")"); shift ;;
+    esac
+done
+rounds=${rounds:-$([[ -n $profile ]] && echo 1 || echo 3)}
+
+command -v vtebench &>/dev/null || { echo "needs vtebench: cargo install vtebench" >&2; exit 1; }
+[[ -z $profile ]] || command -v samply &>/dev/null || { echo "needs samply: cargo install samply" >&2; exit 1; }
+
+# vtebench's benchmarks are scripts in its repository, not part of the installed binary.
+benchmarks=$root/target/vtebench/benchmarks
+[[ -d $benchmarks ]] || git clone --quiet --depth 1 https://github.com/alacritty/vtebench "$root/target/vtebench"
+if [[ ${#suites[@]} -eq 0 ]]; then
+    for suite in "$benchmarks"/*/; do suites+=("$(basename "$suite")"); done
+fi
+for suite in "${suites[@]}"; do
+    [[ -d $benchmarks/$suite ]] || { echo "no vtebench suite $suite in $benchmarks" >&2; exit 1; }
+done
+
+if [[ ${#binaries[@]} -eq 0 ]]; then
+    cargo build --quiet --release --manifest-path "$root/Cargo.toml"
+    binaries=("$root/target/release/benches")
+fi
+
+out=$root/target/bench/$(date +%Y%m%d-%H%M%S)
+home=$(mktemp -d)
+trap 'rm -rf "$home"' EXIT
+mkdir -p "$out" "$home/.config/benches"
+
+# Benches starts its first tab with this shell, which runs one benchmark and then exits. Later
+# shells, such as a tab the layout restores, fall through to a plain sh.
+cat > "$home/shell" <<'SHELL'
+#!/bin/bash
+source "$BENCH_ENV"
+if mkdir "$BENCH_RUN/lock" 2>/dev/null; then
+    sleep 2
+    stty size > "$BENCH_RUN/size"
+    { sysctl -n vm.loadavg 2>/dev/null || cut -d " " -f 1-3 /proc/loadavg; } > "$BENCH_RUN/load"
+    vtebench -s -b "$BENCH_SUITE" --dat "$BENCH_RUN/results.dat" --max-secs "$BENCH_SECS"
+    touch "$BENCH_RUN/done"
+    exit 0
+fi
+exec /bin/sh "$@"
+SHELL
+chmod +x "$home/shell"
+cat > "$home/.config/benches/config.toml" <<TOML
+shell = "$home/shell"
+background-opacity = 1
+background-blur = false
+
+[font]
+size = 10
+
+[plugins]
+disabled = ["worktrunk", "places"]
+TOML
+
+# The mean of every sample in a vtebench .dat file, whose missing samples are `_`.
+mean() {
+    awk 'FNR > 1 { for (i = 1; i <= NF; i++) if ($i != "_") { sum += $i; count++ } }
+         END { if (count) printf "%.2f", sum / count; else printf "-" }' "$@"
+}
+
+run() {
+    local binary=$1 suite=$2 run=$3
+    mkdir -p "$run"
+    printf 'BENCH_RUN=%q\nBENCH_SUITE=%q\nBENCH_SECS=%q\n' "$run" "$benchmarks/$suite" "$secs" > "$home/env"
+    local command=("$binary")
+    [[ -z $profile ]] || command=(samply record --save-only --unstable-presymbolicate -o "$run/profile.json.gz" -- "$binary")
+    HOME=$home XDG_CONFIG_HOME=$home/.config XDG_STATE_HOME=$home/.local/state BENCH_ENV=$home/env \
+        RUNE_OPEN_INACTIVE=1 "${command[@]}" &> "$run/log" &
+    local pid=$!
+    until [[ -e $run/done ]]; do
+        sleep 1
+        kill -0 "$pid" 2>/dev/null || { echo "$run: Benches exited early, see $run/log" >&2; exit 1; }
+    done
+    if [[ -n $profile ]]; then
+        # Stop only samply's own child, so samply writes the profile.
+        kill "$(pgrep -P "$pid")"
+        wait "$pid" || true
+    else
+        kill -9 "$pid"
+        wait "$pid" 2>/dev/null || true
+    fi
+    printf '%-24s %-20s %8s ms   grid %s, load %s\n' "$suite" "$(basename "$(dirname "$run")")" \
+        "$(mean "$run/results.dat")" "$(awk '{ print $2 "x" $1 }' "$run/size")" "$(cat "$run/load")"
+}
+
+# Labels number the binaries, which A/B copies often share a name.
+labels=()
+for index in "${!binaries[@]}"; do
+    labels+=("$index-$(basename "${binaries[$index]}")")
+    echo "${labels[$index]}: ${binaries[$index]}"
+done
+echo
+
+for round in $(seq 1 "$rounds"); do
+    for suite in "${suites[@]}"; do
+        for index in "${!binaries[@]}"; do
+            run "${binaries[$index]}" "$suite" "$out/$suite/${labels[$index]}/$round"
+        done
+    done
+done
+
+echo
+echo "Means over $rounds round(s), in $out:"
+for suite in "${suites[@]}"; do
+    for label in "${labels[@]}"; do
+        printf '%-24s %-20s %8s ms\n' "$suite" "$label" "$(mean "$out/$suite/$label"/*/results.dat)"
+    done
+done
+
+if [[ -n $profile ]]; then
+    for report in "$out"/*/*/*/profile.json.gz; do
+        echo
+        echo "#### $(dirname "$report")"
+        python3 -I "$root/scripts/profile-report" "$(dirname "$report")"
+    done
+fi
