@@ -1,5 +1,5 @@
 use std::fs::File;
-use std::io::{Read, Write};
+use std::io::{ErrorKind, Read, Write};
 use std::os::fd::{AsFd, AsRawFd};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
@@ -13,6 +13,9 @@ use anyhow::Result;
 use crossbeam_channel::{Receiver, Sender, bounded, unbounded};
 use libghostty_vt::effect::ClipboardLocation;
 use libghostty_vt::key;
+use nix::errno::Errno;
+use nix::fcntl::{FcntlArg, OFlag, fcntl};
+use nix::poll::{PollFd, PollFlags, PollTimeout, poll};
 use nix::sys::select::{FdSet, select};
 use nix::sys::signal::{SigHandler, Signal, signal};
 use nix::sys::time::{TimeVal, TimeValLike};
@@ -33,23 +36,44 @@ use benches_platform::{
 
 const BATCH_GAP: Duration = Duration::from_micros(50);
 const BATCH_LIMIT: Duration = Duration::from_millis(1);
+/// How many times a batch retries an empty read before sleeping for `BATCH_GAP`. A program
+/// flooding the PTY refills it within microseconds, and sleeping through each refill would drain
+/// it in step with the program, about 1 KB per wakeup.
+const BATCH_SPINS: usize = 16;
 
-/// macOS hands PTY output over about 1 KB at a time, so waiting up to `gap` for the next piece, for
-/// at most `limit`, keeps the actor from waking for every kilobyte of a flood.
+/// Reads from the non-blocking `reader`, waiting for the first output. macOS hands PTY output over
+/// about 1 KB at a time, so waiting up to `gap` for the next piece, for at most `limit`, keeps the
+/// actor from waking for every kilobyte of a flood.
 fn read_batch(
     reader: &mut File,
     buffer: &mut [u8],
     gap: Duration,
     limit: Duration,
 ) -> std::io::Result<usize> {
-    let mut length = reader.read(buffer)?;
+    let mut length = loop {
+        match reader.read(buffer) {
+            Err(error) if error.kind() == ErrorKind::WouldBlock => {
+                wait_until_ready(reader, PollFlags::POLLIN)?;
+            }
+            result => break result?,
+        }
+    };
     let deadline = Instant::now() + limit;
-    while length > 0 && length < buffer.len() && Instant::now() < deadline && readable(reader, gap)
-    {
+    let mut spins = 0;
+    while length > 0 && length < buffer.len() && Instant::now() < deadline {
         match reader.read(&mut buffer[length..]) {
-            Ok(read @ 1..) => length += read,
+            Ok(read @ 1..) => {
+                length += read;
+                spins = 0;
+            }
+            Err(error) if error.kind() == ErrorKind::WouldBlock && spins < BATCH_SPINS => {
+                spins += 1;
+            }
+            Err(error) if error.kind() == ErrorKind::WouldBlock && readable(reader, gap) => {
+                spins = 0;
+            }
             // Ending the batch here leaves the next read to report the end or the error.
-            Ok(0) | Err(_) => break,
+            _ => break,
         }
     }
     Ok(length)
@@ -66,6 +90,38 @@ fn readable(reader: &File, wait: Duration) -> bool {
     let mut timeout = TimeVal::microseconds(i64::try_from(wait.as_micros()).unwrap_or(i64::MAX));
     // Given no `nfds`, nix tests every bit of `FD_SETSIZE` for the highest descriptor.
     select(fd + 1, &mut fds, None, None, &mut timeout).is_ok_and(|ready| ready > 0)
+}
+
+/// Blocks until `fd` is ready for `events`, or a signal interrupts the wait.
+fn wait_until_ready(fd: &impl AsFd, events: PollFlags) -> std::io::Result<()> {
+    match poll(&mut [PollFd::new(fd.as_fd(), events)], PollTimeout::NONE) {
+        Ok(_) | Err(Errno::EINTR) => Ok(()),
+        Err(errno) => Err(errno.into()),
+    }
+}
+
+/// Lets a batch retry empty reads without sleeping. The flag belongs to the open file, so every
+/// clone of the descriptor shares it.
+fn set_nonblocking(fd: &impl AsFd) -> std::io::Result<()> {
+    let flags = OFlag::from_bits_retain(fcntl(fd, FcntlArg::F_GETFL)?);
+    fcntl(fd, FcntlArg::F_SETFL(flags | OFlag::O_NONBLOCK))?;
+    Ok(())
+}
+
+/// Writes all of `bytes` to the non-blocking `writer`, waiting while the PTY's input is full.
+fn write_waiting(writer: &mut File, mut bytes: &[u8]) -> std::io::Result<()> {
+    while !bytes.is_empty() {
+        match writer.write(bytes) {
+            Ok(0) => return Err(ErrorKind::WriteZero.into()),
+            Ok(written) => bytes = &bytes[written..],
+            Err(error) if error.kind() == ErrorKind::WouldBlock => {
+                wait_until_ready(writer, PollFlags::POLLOUT)?;
+            }
+            Err(error) if error.kind() == ErrorKind::Interrupted => {}
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(())
 }
 
 /// A waker whose target can change, so a session keeps waking the window that shows it after a move.
@@ -215,6 +271,7 @@ impl Session {
                 Ok(())
             });
         }
+        set_nonblocking(&pty.primary)?;
         // Cloned before spawning so a failure can't leave a started child unreaped.
         let mut reader = File::from(pty.primary.try_clone()?);
         let mut writer = File::from(pty.primary.try_clone()?);
@@ -235,7 +292,7 @@ impl Session {
         let (input_tx, input_rx) = unbounded::<Vec<u8>>();
         thread::spawn(move || {
             for bytes in input_rx {
-                if writer.write_all(&bytes).is_err() {
+                if write_waiting(&mut writer, &bytes).is_err() {
                     break;
                 }
             }
@@ -626,6 +683,7 @@ mod tests {
             }
             replica
         });
+        set_nonblocking(&pty.primary).unwrap();
         let mut primary = File::from(pty.primary);
         let mut buffer = [0; 64 * 1024];
         let length = read_batch(
@@ -637,6 +695,44 @@ mod tests {
         .unwrap();
         assert_eq!(length, 4000);
         writer.join().unwrap();
+    }
+
+    #[test]
+    fn a_batch_waits_for_output_that_comes_later() {
+        let pty = open_pty(80, 24).unwrap();
+        let mut replica = File::from(pty.replica);
+        let writer = thread::spawn(move || {
+            thread::sleep(Duration::from_millis(50));
+            replica.write_all(b"late").unwrap();
+            replica
+        });
+        set_nonblocking(&pty.primary).unwrap();
+        let mut primary = File::from(pty.primary);
+        let mut buffer = [0; 64 * 1024];
+        let length = read_batch(&mut primary, &mut buffer, BATCH_GAP, BATCH_LIMIT).unwrap();
+        assert_eq!(&buffer[..length], b"late");
+        writer.join().unwrap();
+    }
+
+    #[test]
+    fn input_larger_than_the_pty_waits_for_the_program_to_read_it() {
+        let pty = open_pty(80, 24).unwrap();
+        let mut termios = nix::sys::termios::tcgetattr(&pty.replica).unwrap();
+        nix::sys::termios::cfmakeraw(&mut termios);
+        nix::sys::termios::tcsetattr(&pty.replica, nix::sys::termios::SetArg::TCSANOW, &termios)
+            .unwrap();
+        let input = vec![b'x'; 256 * 1024];
+        let mut replica = File::from(pty.replica);
+        let program = thread::spawn(move || {
+            thread::sleep(Duration::from_millis(50));
+            let mut read = vec![0; 256 * 1024];
+            replica.read_exact(&mut read).unwrap();
+            read
+        });
+        set_nonblocking(&pty.primary).unwrap();
+        let mut primary = File::from(pty.primary);
+        write_waiting(&mut primary, &input).unwrap();
+        assert!(program.join().unwrap() == input);
     }
 
     fn type_line(session: &Session, line: &str) {
