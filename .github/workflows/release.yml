@@ -26,8 +26,32 @@ jobs:
       # scripts/bundle writes the third-party notices with cargo-about.
       - run: cargo install cargo-about --version 0.9.3 --locked --features cli
 
+      # Every release signed by the same Apple Development certificate keeps one identity, so macOS
+      # keeps privacy grants such as Full Disk Access across updates; an ad hoc signature would lose
+      # them. codesign finds the identity in a keychain of the job's own, which the partition list
+      # lets it use without a prompt, and needs the intermediate certificate that issued it.
+      - name: Import the signing certificate
+        env:
+          MAC_CERT_P12: ${{ secrets.MAC_CERT_P12 }}
+          MAC_CERT_PASSWORD: ${{ secrets.MAC_CERT_PASSWORD }}
+        run: |
+          keychain="$RUNNER_TEMP/signing.keychain-db"
+          password=$(uuidgen)
+          security create-keychain -p "$password" "$keychain"
+          security set-keychain-settings -lut 21600 "$keychain"
+          security unlock-keychain -p "$password" "$keychain"
+          base64 --decode <<<"$MAC_CERT_P12" >"$RUNNER_TEMP/certificate.p12"
+          security import "$RUNNER_TEMP/certificate.p12" -k "$keychain" -P "$MAC_CERT_PASSWORD" -T /usr/bin/codesign
+          rm "$RUNNER_TEMP/certificate.p12"
+          curl -fsSL https://www.apple.com/certificateauthority/AppleWWDRCAG3.cer -o "$RUNNER_TEMP/wwdr.cer"
+          security import "$RUNNER_TEMP/wwdr.cer" -k "$keychain"
+          security set-key-partition-list -S apple-tool:,apple: -k "$password" "$keychain" >/dev/null
+          security list-keychains -d user -s "$keychain" login.keychain-db
+
       # The tag's `v` is stripped so the bundle version reads like Cargo's.
       - run: BENCHES_VERSION="${GITHUB_REF_NAME#v}" scripts/bundle
+        env:
+          MAC_APP_SIGN: ${{ secrets.MAC_APP_SIGN }}
 
       # ditto keeps the bundle's signature and symlinks intact, which zip does not.
       - run: |

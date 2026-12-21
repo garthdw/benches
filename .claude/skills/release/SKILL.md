@@ -5,7 +5,7 @@ description: Cut a Benches release - pick the version, draft notes from the PRs 
 
 # Release
 
-A published GitHub release for a `vX.Y.Z` tag runs `.github/workflows/release.yml`. That workflow bundles an ad hoc signed Apple Silicon `Benches.app`, versioned from the tag, and uploads `benches-vX.Y.Z-aarch64-apple-darwin.zip`. It commits `Casks/benches.rb` for that zip to `garthdw/homebrew-tap`, and appends an Install section to the notes, below an `<!-- install -->` marker, so leave that section out of the notes you write.
+A published GitHub release for a `vX.Y.Z` tag runs `.github/workflows/release.yml`. That workflow bundles an Apple Silicon `Benches.app` signed with the Apple Development certificate in the `release` environment, versioned from the tag, and uploads `benches-vX.Y.Z-aarch64-apple-darwin.zip`. It commits `Casks/benches.rb` for that zip to `garthdw/homebrew-tap`, and appends an Install section to the notes, below an `<!-- install -->` marker, so leave that section out of the notes you write.
 
 Publishing is public, so get the user's answers in phase 2 before anything is pushed. Keep the user posted after each phase.
 

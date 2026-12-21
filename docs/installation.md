@@ -15,7 +15,7 @@ Release builds are for macOS 13 or later on Apple silicon. On Linux, and on Inte
 brew install garthdw/tap/benches
 ```
 
-This also links the `benches` command for the [command line](command-line.md). `brew upgrade` installs new releases, and leaves a running Benches open: quit and reopen it to use the new one.
+This also links the `benches` command for the [command line](command-line.md). `brew upgrade` installs new releases, and leaves a running Benches open: quit and reopen it to use the new one. Each release has the same signature, so macOS keeps the Full Disk Access permission.
 
 ## Install on macOS
 
