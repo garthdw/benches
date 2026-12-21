@@ -87,15 +87,15 @@ libc = "0.2"
 nix = { version = "0.32", features = ["term", "fs", "signal", "poll", "hostname", "user"] }
 objc2-core-foundation = "0.3"
 # The swash font backend.
-fontique = { version = "0.12", default-features = false, features = [
+fontique = { version = "0.14", default-features = false, features = [
   "std",
   "system",
   "fontconfig-dlopen",
 ] }
-harfrust = "0.12"
-skrifa = "0.44"
-swash = "0.2.10"
-icu_properties = { version = "2.3", default-features = false, features = ["compiled_data"] }
+harfrust = "0.16"
+skrifa = "0.50"
+swash = "0.2.11"
+icu_properties = { version = "2.4", default-features = false, features = ["compiled_data"] }
 unicode-segmentation = "1.14"
 schemars = "1.2.3"
 serde = { version = "1.0.230", features = ["derive"] }

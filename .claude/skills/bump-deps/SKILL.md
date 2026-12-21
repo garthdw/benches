@@ -82,7 +82,7 @@ Each bullet below is a separate logical change. Commit them in the order of phas
 
 **Rust toolchain.** Set `rust-toolchain.toml` to the latest stable release, and never below Rune's. Fix new clippy lints in their own commit.
 
-**crates.io.** `cargo update`, then raise any requirement in `Cargo.toml`, `crates/*/Cargo.toml` or `plugins/*/Cargo.toml` that is behind its latest version (`cargo info <crate>`, or `cargo search`; `cargo-edit` isn't installed). Rune has no third-party GPU, text or D-Bus crates (it retired wgpu, parley and zbus for its own), so Benches' `fontique`, `harfrust`, `skrifa`, `swash`, `icu_properties` and `zbus` follow their latest releases, not Rune. `cargo tree -d -e normal` must show no new duplicates.
+**crates.io.** `cargo update`, then raise any requirement in `Cargo.toml`, `crates/*/Cargo.toml` or `plugins/*/Cargo.toml` that is behind its latest version (`cargo info <crate>`, or `cargo search`; `cargo-edit` isn't installed). Rune has no third-party GPU, text or D-Bus crates (it retired wgpu, parley and zbus for its own), so Benches' `fontique`, `harfrust`, `skrifa`, `swash` and `icu_properties` follow their latest releases, not Rune. They share `read-fonts` types, so move them together, and check `cargo tree -d -e normal --features swash` too: swash's loose `skrifa` requirement can keep an old copy (`cargo update -p skrifa@OLD --precise NEW`). Hold `zbus` at 5 until #146 moves it to 6. `cargo tree -d -e normal` must show no new duplicates.
 
 Hold `blocking` at 1.6.2 (`cargo update -p blocking --precise 1.6.2`; `cargo update` and `rune pins sync` both undo it): 1.7.0 wakes idle zbus worker threads every 500 ms on Linux (found in Rune 2e4cf2cc). Drop the hold once a `blocking` release fixes that.
 
