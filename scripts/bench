@@ -31,6 +31,10 @@ command -v vtebench &>/dev/null || { echo "needs vtebench: cargo install vtebenc
 # vtebench's benchmarks are scripts in its repository, not part of the installed binary.
 benchmarks=$root/target/vtebench/benchmarks
 [[ -d $benchmarks ]] || git clone --quiet --depth 1 https://github.com/alacritty/vtebench "$root/target/vtebench"
+# macOS pads the name `ps` gives the terminal, so the scripts can't open it to read the grid's size,
+# and their benchmarks draw little or nothing.
+find "$benchmarks" -type f -exec sed -i.bak 's/tty= -p \$\$)/tty= -p $$ | tr -d " ")/' {} +
+find "$benchmarks" -name '*.bak' -delete
 if [[ ${#suites[@]} -eq 0 ]]; then
     for suite in "$benchmarks"/*/; do suites+=("$(basename "$suite")"); done
 fi
