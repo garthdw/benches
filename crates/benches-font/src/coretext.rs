@@ -41,6 +41,27 @@ fn feature_dictionary(feature: FontFeature) -> CFRetained<CFDictionary<CFString,
     CFDictionary::from_slices(&keys, &values)
 }
 
+/// The line's glyph runs, each with the font it was shaped with.
+fn runs(line: &CTLine) -> Vec<(CFRetained<CTRun>, Option<CFRetained<CTFont>>)> {
+    // SAFETY: a plain getter on a live line.
+    let runs = unsafe { line.glyph_runs() };
+    // SAFETY: a line's glyph runs are `CTRun`s.
+    let runs = unsafe { runs.cast_unchecked::<CTRun>() };
+    // SAFETY: the extern static is an immutable CoreFoundation constant.
+    let font_key = unsafe { kCTFontAttributeName };
+    runs.iter()
+        .map(|run| {
+            // SAFETY: a plain getter, and a run's attributes map CFString names to CF values.
+            let attributes = unsafe { run.attributes() };
+            let attributes = unsafe { attributes.cast_unchecked::<CFString, CFType>() };
+            let font = attributes
+                .get(font_key)
+                .and_then(|font| font.downcast::<CTFont>().ok());
+            (run, font)
+        })
+        .collect()
+}
+
 impl Backend for CoreText {
     type Face = CFRetained<CTFont>;
     type Line = CFRetained<CTLine>;
@@ -158,21 +179,11 @@ impl Backend for CoreText {
     }
 
     fn shape(&self, face: &Self::Face, text: &str) -> Option<Vec<Glyph>> {
-        let line = self.line(face, text)?;
-        // SAFETY: a plain getter on a live line.
-        let runs = unsafe { line.glyph_runs() };
-        // SAFETY: a line's glyph runs are `CTRun`s.
-        let runs = unsafe { runs.cast_unchecked::<CTRun>() };
-        // SAFETY: the extern static is an immutable CoreFoundation constant.
-        let font_key = unsafe { kCTFontAttributeName };
         let mut shaped = Vec::new();
-        for run in runs.iter() {
-            // SAFETY: a plain getter, and a run's attributes map CFString names to CF values.
-            let attributes = unsafe { run.attributes() };
-            let attributes = unsafe { attributes.cast_unchecked::<CFString, CFType>() };
+        for (run, font) in runs(&*self.line(face, text)?) {
             // The cascade shapes characters the face lacks with another font, whose glyph ids
             // mean nothing in the face.
-            if attributes.get(font_key).as_deref() != Some(face.as_ref()) {
+            if font.as_ref() != Some(face) {
                 return None;
             }
             // SAFETY: plain getter.
