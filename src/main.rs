@@ -9,6 +9,7 @@ mod panel;
 mod plugins;
 mod render;
 mod reorder;
+mod row_icons;
 mod scenes;
 mod secure_input;
 mod session;
