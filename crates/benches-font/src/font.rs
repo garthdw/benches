@@ -20,6 +20,7 @@ compile_error!("benches-font supports Linux and macOS only");
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::hash::{BuildHasherDefault, Hash, Hasher};
+use std::ops::Range;
 use std::rc::Rc;
 
 use anyhow::{Context, Result};
@@ -219,7 +220,7 @@ impl ShapedRun {
 
 /// FNV-1a, because the shaping caches and glyph atlas hash every word or cell of every rebuild and
 /// their keys are short.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Fnv(u64);
 
 pub type FnvMap<K, V> = HashMap<K, V, BuildHasherDefault<Fnv>>;
@@ -603,18 +604,13 @@ impl Font {
             .collect()
     }
 
-    /// The placed glyphs whose ink reaches into cell `index`, by more than antialiasing's half pixel.
-    fn painting<'a>(
-        &self,
-        placed: &'a [Placed],
-        index: usize,
-    ) -> impl Iterator<Item = &'a Placed> + use<'a> {
-        let left = index as f64 * f64::from(self.cell_width);
-        let right = left + f64::from(self.cell_width);
-        placed.iter().filter(move |placed| {
-            placed
-                .ink
-                .is_some_and(|(low, high)| low < right - 0.5 && high > left + 0.5)
+    /// The cells of a run that a glyph's ink reaches into, by more than antialiasing's half pixel.
+    /// The end can lie past the run's last cell.
+    fn cells_reached(&self, placed: &Placed) -> Range<usize> {
+        let width = f64::from(self.cell_width);
+        placed.ink.map_or(0..0, |(low, high)| {
+            // The casts saturate, so ink left of the run counts from its first cell.
+            ((low + 0.5) / width).floor() as usize..((high - 0.5) / width).ceil() as usize
         })
     }
 
@@ -665,24 +661,28 @@ impl Font {
                 signatures: vec![0; length].into(),
             };
         }
-        let placed = self.placed(face, &shaped);
+        // The glyphs that paint a cell, and where, say everything about its bitmap, so the same
+        // ligature shares one atlas entry wherever it appears.
+        let mut hasher = Fnv::default();
+        face.hash(&mut hasher);
+        let mut hashers = vec![hasher; length];
+        for placed in &self.placed(face, &shaped) {
+            let cells = self.cells_reached(placed);
+            for (cell, hasher) in hashers
+                .iter_mut()
+                .enumerate()
+                .take(cells.end)
+                .skip(cells.start)
+            {
+                let origin = cell as f64 * f64::from(self.cell_width);
+                let offset = ((placed.glyph.x - origin) * 8.0).round() as i32;
+                (placed.glyph.id, offset).hash(hasher);
+            }
+        }
         let signatures = differs
             .iter()
-            .enumerate()
-            .map(|(index, differs)| {
-                if !differs {
-                    return 0;
-                }
-                // The glyphs that paint a cell, and where, say everything about its bitmap, so the
-                // same ligature shares one atlas entry wherever it appears.
-                let mut hasher = Fnv::default();
-                face.hash(&mut hasher);
-                let origin = index as f64 * f64::from(self.cell_width);
-                for Placed { glyph, .. } in self.painting(&placed, index) {
-                    (glyph.id, ((glyph.x - origin) * 8.0).round() as i32).hash(&mut hasher);
-                }
-                hasher.finish() | 1
-            })
+            .zip(&hashers)
+            .map(|(&differs, hasher)| if differs { hasher.finish() | 1 } else { 0 })
             .collect();
         ShapedRun { text, signatures }
     }
@@ -702,10 +702,13 @@ impl Font {
         out.clear();
         out.resize((self.cell_width * self.cell_height * 4) as usize, 0);
         let origin = index as f64 * f64::from(self.cell_width);
-        let glyphs = self.painting(&placed, index).map(|placed| Glyph {
-            x: placed.glyph.x - origin,
-            ..placed.glyph
-        });
+        let glyphs = placed
+            .iter()
+            .filter(|placed| self.cells_reached(placed).contains(&index))
+            .map(|placed| Glyph {
+                x: placed.glyph.x - origin,
+                ..placed.glyph
+            });
         self.backend
             .with_canvas(out, self.cell_width, self.cell_height, |canvas| {
                 self.backend.draw_glyphs(canvas, font, glyphs);
