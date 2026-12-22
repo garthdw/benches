@@ -1,6 +1,6 @@
 # Headless CLI
 
-Rune intercepts these flags on the app binary and renders with no window. The compositor still runs, on the same native Metal backend as the window. Rune has retired wgpu (`wgpu-metal-fallback` is a no-op alias), so native Metal is the only macOS backend and `RUNE_GPU_BACKEND=wgpu` fails with `GpuBackend::Wgpu requires Rune's wgpu-metal-fallback feature on Apple targets`. Between `3b71da0` and `37278d5` (debug build, macOS, Metal), 28 of the 30 `SCENES` snap identical within a 2% fuzz, `config-error` differs by under 1 px and `palette-commands` by about 34 px of antialiasing on the ⌘ and ↩ glyphs (Rune's own text rasteriser replaced the old stack); none is byte-identical without fuzz. Rune parses these flags only where `dev_tooling_enabled()` holds: a debug build with Rune's `devtools` feature, which Benches enables, or a release build with Benches' `tooling` feature. Otherwise every argument goes to the app and a real window opens. Snaps are encoded through Rune's `png` feature, which Benches also enables.
+Rune intercepts these flags on the app binary and renders with no window. The compositor still runs, on the same native Metal backend as the window. Rune has retired wgpu (`wgpu-metal-fallback` is a no-op alias), so native Metal is the only macOS backend and `RUNE_GPU_BACKEND=wgpu` fails with `GpuBackend::Wgpu requires Rune's wgpu-metal-fallback feature on Apple targets`. Between `37278d5` and `1a3acd4` (debug build, macOS, Metal) all 31 `SCENES` snap byte-identical. Rune parses these flags only where `dev_tooling_enabled()` holds: a debug build with Rune's `devtools` feature, which Benches enables, or a release build with Benches' `tooling` feature. Otherwise every argument goes to the app and a real window opens. Snaps are encoded through Rune's `png` feature, which Benches also enables.
 
 Unlike a test `Runtime::new`, a headless run builds the runtime from the `App`, so `poll`, `on_key`, `setup` and the `App` hooks (`on_focus`, `on_modifiers`, `on_ime`, `on_visibility`, `modifier_keys`) all apply; a script's `{"focus": false}` reaches `on_window_focus`.
 
@@ -27,6 +27,10 @@ cargo run -- --snap "$SCRATCH/out.png" --scene fixture --size 960x640 --scale 2
 | `--trace out.jsonl` | Per-frame rects and motion |
 | `--pointer`, `--keys [CORNER]` | Draw presses or keycaps on dumped frames; only in builds with Benches' `keys-overlay` feature |
 | `--realtime` | Hold frames to the wall clock, print `rune-mark NAME T`, run `on_ready` after frame one |
+
+Flags also take `--flag=value`; a switch such as `--settle` refuses a value. `--until-idle SECS` stops a capture after that long at rest and `--max-duration SECS` caps it, and `--clip-out FILE.json` writes a sidecar with the clip's sizes, marks and frame times; all three are experimental.
+
+A headless run calls `on_quit` and waits for `on_quit_cleanup` before it exits, a failed script included.
 
 `--help` on the binary prints the full list.
 
