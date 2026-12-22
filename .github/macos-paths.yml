@@ -20,6 +20,7 @@ macos:
   - src/input.rs
   - src/keymap.rs
   - src/secure_input.rs
+  - src/settings.rs
   - src/test_support.rs
   # Their tests run on CoreText, Metal and macOS's processes and shell.
   - src/cell.wgsl
