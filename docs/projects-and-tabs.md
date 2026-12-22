@@ -27,7 +27,7 @@ To undo closing a tab, press `⇧⌘T` within five seconds. The tab comes back w
 
 To select a tab by its place, hold `⌘` to number the tabs, then press a digit. `⇧⌘[` and `⇧⌘]` select the previous and next tab.
 
-Tabs share the width of the window equally. When they would get too narrow to read, the tab strip scrolls instead. To move the window, drag the empty space beside the **+**. Turn the mouse wheel over it, or swipe sideways, to see the other tabs. Selecting a tab brings it into view. A dot at the edge of the strip points to a tab out of view that wants your attention. The sidebar and the drawer's bar scroll in the same way.
+When the tabs don't fit across the window, the tab strip scrolls. Turn the mouse wheel over it, or swipe sideways, to see the other tabs. Selecting a tab brings it into view. A dot at the edge of the strip points to a tab out of view that wants your attention. The sidebar and the drawer's bar scroll in the same way.
 
 A tab that you aren't looking at keeps running, but costs nothing to draw. When a command finishes in it, the tab can [show a mark or a notification](in-the-terminal.md#notifications).
 
