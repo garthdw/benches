@@ -10,8 +10,9 @@ col().w_full().h_full().fill(t.bg)
 - `text(..)` takes `impl IntoTextStr` (`&str`, `String`, `&String`, `Box<str>`, `Cow<str>`, `Rc<str>`, `char`, `format_args!(..)`), so a helper that passes its argument on takes that too, not `Into<String>`, as `keycap` in `view.rs` does.
 - Builders: `.key .role .label .child .children .w .h .size .w_full .h_full .grow .min_h .px .py .pl .pr .radius .fill .cursor(Cursor::Text) .absolute(left, top) .pin(l, t, r, b) .scroll(ScrollSpec{..}) .clip_soft(r) .hairline()` (halve this element's thin axis at paint time).
 - Window chrome: `.window_drag()` makes a press move the window and a double press zoom or minimise it as the system setting says (Benches' tab strip and sidebar titlebar); `.window_drag_only()` moves it without the double-press action; `.no_window_drag()` keeps a gap's presses. Controls inside keep theirs.
-- Text truncation: `.truncate()` (end ellipsis, which Benches' pills, tab labels and titles use), `.truncate_middle()` (keeps both ends, for paths), `.truncate_head()` (keeps the end), `.truncate_middle_with(MiddleTruncate { tail_graphemes, ellipsis })` (`MiddleTruncate::default()` is `truncate_middle`; `tail_graphemes: Some(n)` keeps the last `n` graphemes whole and falls back to end truncation when they don't fit; `truncate_middle_options(MiddleTruncateOptions)` adds path-aware options) and `.truncate_fade()` (one line, no ellipsis: clipped horizontally with a 1.5 em trailing fade only when it overflows). Copying and accessibility keep the whole string; `text_input` ignores them all.
+- Text truncation: `.truncate()` (end ellipsis, which Benches' pills, tab labels and titles use), `.truncate_middle()` (keeps both ends, for paths), `.truncate_head()` (keeps the end), `.truncate_middle_with(MiddleTruncate { tail_graphemes, ellipsis })` (`MiddleTruncate::default()` is `truncate_middle`; `tail_graphemes: Some(n)` keeps the last `n` graphemes whole and falls back to end truncation when they don't fit; `truncate_middle_options(MiddleTruncateOptions)` adds path-aware options) and `.truncate_fade()` (one line, no ellipsis: clipped horizontally with a 1.5 em trailing fade only when it overflows). All of them draw one line: hard line breaks inside collapse to a space, and leading or trailing ones go. Copying and accessibility keep the whole string; `text_input` ignores them all.
 - Focus builders: `.preserve_focus_on_press(true)` keeps the focused field focused when this element or its unfocusable descendants are pressed; `.focus_ring_for(key, width, offset, color)` draws a keyboard-only ring here while the element keyed `key` has focus.
+- Icon-only controls need `.label(..)` (or `.help(..)`) for a screen reader; buttons, rows and tabs otherwise take their inner text. `rune inspect a11y-audit` checks a running app.
 - Theme: `rune::tok::theme(dark)` has `.bg`, `.text`, `.control_off` and more.
 - `Cx`: `titlebar_inset() chrome_insets() env() system_dark() accent() caret(key) zoom() layout_size(key)`. These re-run the view (and memos) on change, and Benches reads none of them:
   - `full_screen_top_inset()` (= `chrome_insets().top`): macOS points the revealed full-screen menu bar and titlebar cover at the top, else 0. `titlebar_inset()` is 0 in full screen, so the tab strip's top padding would come from this.
@@ -23,6 +24,27 @@ col().w_full().h_full().fill(t.bg)
 - Handlers on `El`: `on_press`, `on_double_press`, `on_middle_press`, `on_background_press`, `on_drag`, `on_key`, `on_drop_files`, `on_paste`, `on_secondary_press[_local]`, `on_pointer_move[_local]`, `on_hover_change`, `on_wheel`, `on_layout[_tx]`, `on_drawn_layout[_tx]`. Handlers that take `S` are closures: `|s: &mut State, ..|`. The four press handlers take `|s: &mut State|` or `|s: &mut State, tx: &mut Tx|`; annotate both parameters, and don't write a lone `|tx: &mut Tx|`, which compiles with `Tx` as the state type and panics on the press; a handler that needs no state takes `TxHandler::any(|tx| ..)`.
 - An element with both `on_drag` and `on_press` gets no `on_press` after a drag past the click slop, even released inside it. A held drag ends with a cancelled `Phase::Up` when a modal opens or the element goes.
 - `on_pointer_move` and `on_hover_change` reach only the topmost element hit and its ancestors, so a pinned sibling or scrim on top blocks them from elements beneath. The cursor is the innermost hit element's that sets one.
+
+## Layout traps
+
+Flexbox, with defaults that differ from CSS:
+
+- Items don't shrink (`flex-shrink: 0`): children overflow a narrow row unless they set `.shrink()`, `.grow(..)` or a truncation helper. `.shrink()` and the truncation helpers also drop the automatic minimum width.
+- `.grow(g)` is `flex: g 1 0`, so a grown `.scroll(..)` under an ancestor with no bounded height collapses to 0. Bound an ancestor (`.h(..)`, `.h_full()`) and put `.min_h(0.0)` on every column between.
+- `.w_fit()` or `.self_start()` items aren't clamped to their parent: add `.max_w_full()` or `.max_h_full()`.
+- Text is one line until `.wrap()`. Borders take no layout space unless `.border_layout()`.
+- `.items_center()` and `.center_y()` are both the cross axis (`align-items`), so in a `col()` they centre horizontally; `.justify_center()` is the main axis, `.center()` both, `.self_center()` one child's cross axis. `.align` and `.align_y` only move text inside a text node.
+- Alignment stops at each container: a wrapper stretched taller than its child pins the child to its start unless the wrapper centres it too.
+
+## Layout reads
+
+`cx.layout(key)`, `layout_size` and `layout_with` give an element's laid-out rect unscrolled; `cx.window_layout(key)` and `window_layout_with` give it after scrolling. Each returns `None` until the element has been laid out, and the read itself is what makes the view run again:
+
+- Within a commit the view re-runs while something it read moved, at most 2 more times (`PASSES`). A key it didn't ask for doesn't count, so **read every key before giving up on a missing one**: a `?` or `collect::<Option<_>>()` over lazy reads stops at the first `None`, registers one more key per pass and can settle with stale areas. `List::spans` in `reorder.rs` reads them all first for this reason.
+- After a scroll moves what a window read gives, the view commits again in that same frame, before painting (once a frame).
+- Commits caused only by layout reads or `on_layout` stop after 4 in a row (`ECHOES`), until something else commits or a scroll moves.
+
+## Performance
 
 Performance rules from Rune's `AGENTS.md`: use `Cx::layout_size` or `Cx::layout_with` rather than whole rects, so scrolling doesn't rebuild the view; use `virtual_rows` (row content built inside its closure) or `memo` for long lists; bound every cache in entries and bytes.
 

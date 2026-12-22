@@ -19,7 +19,7 @@ benches-plugin.workspace = true
 # backend, `png` draws colour emoji strikes in Rune's text and encodes snaps, and `text-edit`
 # registers the hook that the command centre's and find bar's text inputs need. Without
 # `virtual-list`, a plugin panel's rows silently don't show.
-rune = { git = "https://github.com/anomalyco/rune", rev = "37278d5d507e3bf3a5e5a7ea30ae3025b56423d9", default-features = false, features = [
+rune = { git = "https://github.com/anomalyco/rune", rev = "1a3acd4d2c2e2e4b2ab97f20b75999867f263aea", default-features = false, features = [
   "aat",
   "accessibility",
   "autohint",
