@@ -72,6 +72,6 @@ BENCHES_DBUS_TESTS=1 cargo test -p benches-platform dbus
 
 The `ci` workflow runs on each pull request:
 
-- On macOS, Clippy and the tests, when the change touches code whose behaviour differs on macOS. `.github/macos-paths.yml` lists that code.
+- On macOS, Clippy and the tests, when the change touches code whose behaviour differs on macOS. `.github/test-paths.yml` lists that code.
 - On Ubuntu, `cargo fmt --check`, Clippy and the tests, a check of the dependencies' licences, and a `--snap` of the fixture scene, uploaded as the `linux-fixture` artifact.
 - `scripts/docs`, which checks the docs.

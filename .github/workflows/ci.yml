@@ -21,12 +21,12 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - run: .github/check-macos-paths
+      - run: .github/check-test-paths
 
       - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
         id: filter
         with:
-          filters: .github/macos-paths.yml
+          filters: .github/test-paths.yml
 
   # `test` is the check the `main` ruleset requires, and a skipped job counts as passing. Pushes
   # to `main` and manual runs always test on macOS, as does a PR whose `changes` job failed, such

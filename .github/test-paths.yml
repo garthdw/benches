@@ -1,5 +1,5 @@
 # Changes to these paths run the macOS CI job. A path filter can't see inside a file, so macOS
-# code lives in whole files, and `.github/check-macos-paths` fails when a Rust file it should list
+# code lives in whole files, and `.github/check-test-paths` fails when a Rust file it should list
 # is missing, or a listed path doesn't exist.
 macos:
   # The macOS backends, the files that pick them by cfg, and the modules the backends use.
@@ -31,7 +31,7 @@ macos:
   - assets/**
   - about.toml
   - about.hbs
-  - .github/macos-paths.yml
+  - .github/test-paths.yml
   - .github/workflows/**
   - rust-toolchain.toml
   - Cargo.lock
