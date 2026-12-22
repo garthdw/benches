@@ -204,7 +204,7 @@ fn terminal_surface(mark: u32, key: &str, state: &State, pane: Pane) -> El {
                 PointerButton::Middle => mouse::Button::Middle,
                 _ => mouse::Button::Left,
             };
-            focus_on_press(state, pane, phase, tx);
+            let focuses = focus_on_press(state, pane, phase, tx);
             if focusing_click(tx) {
                 return;
             }
@@ -214,7 +214,7 @@ fn terminal_surface(mark: u32, key: &str, state: &State, pane: Pane) -> El {
                 _ => tx.mods(),
             };
             let session = pane.session(&state.workspace);
-            send_pointer(session, phase, Some(button), drag.x, drag.y, mods);
+            send_pointer(session, phase, Some(button), drag.x, drag.y, mods, focuses);
         })
         .on_secondary_press_local(move |state: &mut State, event: PointerEvent, tx: &mut Tx| {
             if focusing_click(tx) {
@@ -224,7 +224,7 @@ fn terminal_surface(mark: u32, key: &str, state: &State, pane: Pane) -> El {
             // Rune reports the right button once, with no separate release.
             for phase in [PointerPhase::Press, PointerPhase::Release] {
                 let button = Some(mouse::Button::Right);
-                send_pointer(session, phase, button, event.x, event.y, tx.mods());
+                send_pointer(session, phase, button, event.x, event.y, tx.mods(), false);
             }
             state.pending_menu =
                 session.map(|session| (session.id(), (event.window_x, event.window_y)));
@@ -260,6 +260,7 @@ fn terminal_surface(mark: u32, key: &str, state: &State, pane: Pane) -> El {
             event.x,
             event.y,
             tx.mods(),
+            false,
         );
         pointer_used(state, tx);
     })

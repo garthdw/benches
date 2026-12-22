@@ -7,6 +7,7 @@ pub mod images;
 pub mod link;
 pub mod plugins;
 pub mod process;
+mod prompt_click;
 pub mod protocol;
 pub mod search;
 pub mod terminal_input;

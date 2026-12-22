@@ -218,6 +218,7 @@ dependencies = [
  "crossbeam-channel",
  "libc",
  "libghostty-vt",
+ "memchr",
  "nix",
  "regex-lite",
  "schemars",

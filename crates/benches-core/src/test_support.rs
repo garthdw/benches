@@ -55,6 +55,7 @@ pub fn pointer_at(phase: PointerPhase, column: u16, row: u16) -> PointerInput {
         x: f32::from(column) * 10.0 + 5.0,
         y: f32::from(row) * 20.0 + 10.0,
         mods: key::Mods::empty(),
+        focuses: false,
     }
 }
 

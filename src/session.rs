@@ -455,6 +455,7 @@ impl Session {
                 x,
                 y,
                 mods,
+                focuses: false,
             });
         }
     }

@@ -18,6 +18,8 @@ Selection works as it does in Ghostty:
 - Shift-click, or Shift and an arrow key, extends the selection.
 - `⌘A` selects everything, and **Select last command output** in the command centre selects what the last command printed.
 
+Click in the command that you are typing to move the shell's cursor there. This needs a shell that asks for it in its [prompt marks](#find-and-prompts), as fish 4.1 and Ghostty's integration scripts for zsh and Bash do. The [`cursor-click-to-move`](configuration.md#terminal) setting turns it off.
+
 Right-click selects the word or link under the pointer, and opens a menu with Copy, Paste and Select All.
 
 Programs can read and set the clipboard with OSC 52. By default, Benches lets them set it, and asks before they read it. The [`clipboard-read` and `clipboard-write`](configuration.md#terminal) settings change this.
