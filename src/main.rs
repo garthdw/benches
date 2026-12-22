@@ -51,6 +51,7 @@ Options:
   --window-size WIDTHxHEIGHT
                     The first window's size in points, such as 1600x1000
   -h, --help        Print this help
+  -V, --version     Print the version
 
 Documentation: https://docs.dewet.dev/benches/
 ";
@@ -149,6 +150,13 @@ fn main() {
         );
         // Builds with Rune's headless flags print those too, and exit here.
         rune::extra_args();
+        return;
+    }
+    if has_flag(&args, &["-V", "--version"]) {
+        exit_on_error(
+            writeln!(std::io::stdout(), "benches {}", env!("CARGO_PKG_VERSION"))
+                .context("print version"),
+        );
         return;
     }
     let command = match args.split_first() {

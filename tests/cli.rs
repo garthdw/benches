@@ -52,10 +52,31 @@ fn help_prints_the_commands_without_opening_the_app() {
 }
 
 #[test]
-fn help_as_the_value_of_an_option_is_not_a_request_for_help() {
+fn version_prints_the_version_without_opening_the_app() {
     let home = tempfile::tempdir().unwrap();
-    let args = ["plugin", "invoke", "missing", "list", "--arg", "--help"];
-    let output = run(Path::new(EXE), home.path(), &args);
-    assert_eq!(output.status.code(), Some(1));
-    assert!(output.stdout.is_empty());
+    for args in [
+        &["config", "--version"][..],
+        &["--version"],
+        &["-V"],
+        &["--window-size", "800x600", "--version"],
+    ] {
+        let output = run(Path::new(EXE), home.path(), args);
+        assert!(output.status.success(), "{args:?}");
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout),
+            concat!("benches ", env!("CARGO_PKG_VERSION"), "\n"),
+            "{args:?}"
+        );
+    }
+}
+
+#[test]
+fn a_flag_as_the_value_of_an_option_is_not_that_flag() {
+    let home = tempfile::tempdir().unwrap();
+    for flag in ["--help", "--version"] {
+        let args = ["plugin", "invoke", "missing", "list", "--arg", flag];
+        let output = run(Path::new(EXE), home.path(), &args);
+        assert_eq!(output.status.code(), Some(1), "{flag}");
+        assert!(output.stdout.is_empty(), "{flag}");
+    }
 }
