@@ -21,7 +21,7 @@ Benches saves your projects when it quits, with each tab's command, and each she
 
 ## Tabs
 
-Each tab runs one process: your shell, or the command that the `tabs` setting gives it. Press `⌘T` for a new shell, and `⌘W` to close a tab. When a program is running in the tab, Benches asks first.
+Each tab runs one process: your shell, or the command that the `tabs` setting gives it. Press `⌘T` for a new shell, and `⌘W` to close a tab. To close any tab with the mouse, point to it and click its **×**, click it with the middle button, or right-click it and choose **Close tab**. When a program is running in the tab, Benches asks first.
 
 To undo closing a tab, press `⇧⌘T` within five seconds. The tab comes back where it was, with its process still running. The [`undo-timeout`](configuration.md#terminal) setting changes how long you have.
 

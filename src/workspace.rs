@@ -498,15 +498,15 @@ impl Workspace {
         }
     }
 
-    /// Closes the active tab, and the project with its last tab. Its process runs on until
-    /// `expire_closed_tabs` drops it, so that `reopen_tab` can bring it back.
-    pub fn close_tab(&mut self) {
-        let (Some(project), Some(tab)) = (self.project(), self.active_tab()) else {
+    /// Closes the tab running `session`, and the project with its last tab. Its process runs on
+    /// until `expire_closed_tabs` drops it, so that `reopen_tab` can bring it back.
+    pub fn close_tab(&mut self, session: u64) {
+        let Some((project_index, Slot::Tab(tab_index))) = self.locate(session) else {
             return;
         };
-        let session = tab.session.id();
-        let split = project.split_of(session).cloned();
-        let (project_index, tab_index) = (self.active, project.active_tab);
+        let split = (self.projects.get(project_index))
+            .and_then(|project| project.split_of(session))
+            .cloned();
         let Some(project) = self.detach_tab(session) else {
             return;
         };
@@ -1171,6 +1171,11 @@ mod tests {
         workspace
     }
 
+    fn close_active_tab(workspace: &mut Workspace) {
+        let session = workspace.active_tab().unwrap().session.id();
+        workspace.close_tab(session);
+    }
+
     fn active_title(workspace: &Workspace) -> Option<&str> {
         workspace.active_tab().map(|tab| tab.title.as_str())
     }
@@ -1302,7 +1307,7 @@ mod tests {
     #[test]
     fn closing_the_last_tab_closes_the_project() {
         let mut workspace = workspace();
-        workspace.close_tab();
+        close_active_tab(&mut workspace);
         assert_eq!(workspace.projects.len(), 1);
         assert_eq!(workspace.active, 0);
         assert_eq!(active_title(&workspace), Some("claude"));
@@ -1322,7 +1327,7 @@ mod tests {
         workspace.select_project(0);
         workspace.select_tab(0);
         let session = workspace.active_session().map(Session::id);
-        workspace.close_tab();
+        close_active_tab(&mut workspace);
         workspace.select_project(1);
         assert!(workspace.can_reopen_tab());
         workspace.reopen_tab();
@@ -1339,8 +1344,8 @@ mod tests {
         let mut workspace = workspace();
         workspace.select_project(0);
         workspace.add_tab(tab("vim"));
-        workspace.close_tab();
-        workspace.close_tab();
+        close_active_tab(&mut workspace);
+        close_active_tab(&mut workspace);
         assert_eq!(titles(&workspace), ["claude"]);
         workspace.reopen_tab();
         assert_eq!(titles(&workspace), ["claude", "shell"]);
@@ -1352,9 +1357,9 @@ mod tests {
     fn reopening_a_projects_last_tab_brings_the_project_back() {
         let mut workspace = workspace();
         workspace.select_project(0);
-        workspace.close_tab();
+        close_active_tab(&mut workspace);
         workspace.add_tray(tab("server"));
-        workspace.close_tab();
+        close_active_tab(&mut workspace);
         assert_eq!(workspace.projects.len(), 1);
         workspace.reopen_tab();
         let names: Vec<_> = (workspace.projects.iter())
@@ -1363,7 +1368,7 @@ mod tests {
         assert_eq!((names, workspace.active), (vec!["a", "b"], 0));
         assert_eq!(workspace.projects[0].tray.len(), 1);
 
-        workspace.close_tab();
+        close_active_tab(&mut workspace);
         workspace.add_project(Project::new("/a".into(), vec![tab("new")]));
         workspace.reopen_tab();
         assert_eq!(
@@ -1388,7 +1393,7 @@ mod tests {
             workspace.split_tab(ids[1], ids[0], Edge::Right);
             workspace.split_tab(ids[2], ids[1], Edge::Bottom);
             let before = workspace.projects[0].splits.clone();
-            workspace.close_tab();
+            close_active_tab(&mut workspace);
             assert_ne!(workspace.projects[0].splits, before);
             if rearranged {
                 workspace.unsplit_tab(0);
@@ -1398,8 +1403,8 @@ mod tests {
                 assert!(workspace.projects[0].splits.is_empty());
             } else {
                 assert_eq!(workspace.projects[0].splits, before);
-                workspace.close_tab();
-                workspace.close_tab();
+                close_active_tab(&mut workspace);
+                close_active_tab(&mut workspace);
                 assert!(workspace.projects[0].splits.is_empty());
                 workspace.reopen_tab();
                 workspace.reopen_tab();
@@ -1414,14 +1419,14 @@ mod tests {
         workspace.select_project(0);
         workspace.add_tab(tab("vim"));
         assert_eq!(workspace.expire_closed_tabs(0.0, 5.0), None);
-        workspace.close_tab();
+        close_active_tab(&mut workspace);
         assert_eq!(workspace.expire_closed_tabs(1.0, 5.0), Some(6.0));
-        workspace.close_tab();
+        close_active_tab(&mut workspace);
         assert_eq!(workspace.expire_closed_tabs(3.0, 5.0), Some(6.0));
         assert_eq!(workspace.expire_closed_tabs(6.0, 5.0), Some(8.0));
         workspace.reopen_tab();
         assert_eq!(titles(&workspace), ["claude", "shell"], "vim is gone");
-        workspace.close_tab();
+        close_active_tab(&mut workspace);
         assert_eq!(workspace.expire_closed_tabs(9.0, 0.0), None, "turned off");
         assert!(!workspace.can_reopen_tab());
     }
@@ -1431,7 +1436,7 @@ mod tests {
         let mut workspace = workspace();
         workspace.select_project(0);
         workspace.select_tab(1);
-        workspace.close_tab();
+        close_active_tab(&mut workspace);
         assert_eq!(active_title(&workspace), Some("claude"));
     }
 
