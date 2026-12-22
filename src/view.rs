@@ -362,9 +362,8 @@ pub(crate) fn pill(
     active: bool,
     markers: impl IntoIterator<Item = El>,
 ) -> El {
-    let medium = active.then(|| Span::new(0, label.len()).weight(500.0));
-    let spans = medium.into_iter().collect();
-    reactive(theme, pill_spans(theme, key, label, active, markers, spans))
+    let text = pill_label(theme, label, active);
+    reactive(theme, pill_around(theme, key, label, active, markers, text))
 }
 
 /// A pill whose label is styled by `spans`.
@@ -376,17 +375,37 @@ pub(crate) fn pill_spans(
     markers: impl IntoIterator<Item = El>,
     spans: Vec<Span>,
 ) -> El {
+    let text = pill_text(theme, label, spans);
+    pill_around(theme, key, label, active, markers, text)
+}
+
+fn pill_label(theme: &tok::Theme, label: &str, active: bool) -> El {
+    let medium = active.then(|| Span::new(0, label.len()).weight(500.0));
+    pill_text(theme, label, medium.into_iter().collect())
+}
+
+fn pill_text(theme: &tok::Theme, label: &str, spans: Vec<Span>) -> El {
+    text(label.to_owned())
+        .color(theme.text)
+        .spans(spans)
+        .truncate()
+}
+
+/// A pill named `label` that shows it as `text`.
+fn pill_around(
+    theme: &tok::Theme,
+    key: String,
+    label: &str,
+    active: bool,
+    markers: impl IntoIterator<Item = El>,
+    text: El,
+) -> El {
     button(theme, key, label, active)
         .px(PILL_PADDING)
         .py(4.0)
         .radius(PILL_RADIUS)
         .children(markers)
-        .child(
-            text(label.to_owned())
-                .color(theme.text)
-                .spans(spans)
-                .truncate(),
-        )
+        .child(text)
 }
 
 /// A tooltip naming `command`, with its shortcut.
