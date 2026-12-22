@@ -55,6 +55,9 @@ pub struct PointerInput {
     pub x: f32,
     pub y: f32,
     pub mods: key::Mods,
+    /// For a press, whether it also gave the terminal the keys, which then leaves the shell's
+    /// cursor alone.
+    pub focuses: bool,
 }
 
 /// Held to hover and open links.
@@ -229,6 +232,8 @@ pub struct TerminalInput {
     /// The configured `cursor-click-to-move`.
     pub(crate) click_to_move: bool,
     pub(crate) prompt_marks: PromptMarks,
+    /// Whether the held press gave the terminal the keys.
+    focusing: bool,
     /// The viewport cells, `start..end` counted row by row, of the link `LINK_MODS` hover.
     pub(crate) link: Option<Cells>,
     pub(crate) preview: Option<LinkPreview>,
@@ -266,6 +271,7 @@ impl TerminalInput {
             word_chars: None,
             click_to_move: true,
             prompt_marks: PromptMarks::default(),
+            focusing: false,
             link: None,
             preview: None,
             directory: Box::new(|| None),
@@ -788,6 +794,7 @@ impl TerminalInput {
         let grid_ref_point = Point::Viewport(viewport);
         let to_report = match input.phase {
             PointerPhase::Press => {
+                self.focusing = input.focuses;
                 let reporting = reports_presses(terminal, input.mods)?;
                 self.selecting = !reporting && input.button == Some(mouse::Button::Left);
                 if self.selecting {
@@ -858,7 +865,8 @@ impl TerminalInput {
                 self.selecting = false;
                 self.next_autoscroll = None;
                 let gesture = self.gesture.query(terminal);
-                let clicked = gesture.click_count()? > 0
+                let clicked = !self.focusing
+                    && gesture.click_count()? > 0
                     && !gesture.dragged()?
                     && terminal.selection()?.is_none();
                 return if clicked {
@@ -1435,6 +1443,21 @@ mod tests {
             let (terminal, mut input) = prompt(&format!("{line}{after}"));
             assert_eq!(click_at(&mut input, &terminal, 3, 0), "", "{what}");
         }
+    }
+
+    #[test]
+    fn a_click_that_gives_the_terminal_the_keys_leaves_the_cursor() {
+        let (terminal, mut input) =
+            prompt("\x1b]133;A;click_events=1\x07$ \x1b]133;B\x07echo hello");
+        let press = PointerInput {
+            focuses: true,
+            ..pointer_at(PointerPhase::Press, 3, 0)
+        };
+        input.pointer(&terminal, press).unwrap();
+        let release = pointer_at(PointerPhase::Release, 3, 0);
+        assert_eq!(input.pointer(&terminal, release).unwrap(), b"");
+        // Beyond the first click's cell, or the two would make a double-click.
+        assert_eq!(click_at(&mut input, &terminal, 9, 0), r"\x1b[<0;10;1M");
     }
 
     #[test]
