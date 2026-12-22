@@ -715,8 +715,8 @@ mod tests {
     use crate::session::Session;
     use crate::test_support::*;
     use crate::view::{SIDEBAR_WIDTH, TERMINAL_MARK};
+    use benches_core::clipboard::HeldRead;
     use benches_core::protocol::Visibility;
-    use libghostty_vt::effect::ClipboardLocation;
     use rune::{Key, Mods, Runtime};
     use std::cell::Cell;
     use std::sync::atomic::Ordering;
@@ -1263,7 +1263,7 @@ mod tests {
         let session = state.workspace.active_session().map(Session::id).unwrap();
         state.confirms.push(Confirm::ClipboardRead {
             session,
-            location: ClipboardLocation::Standard,
+            read: HeldRead::new(b"\x1b]52;c;\x1b\\"),
         });
         let tabs = vec![fixture_tab("shell", b"$ ")];
         state

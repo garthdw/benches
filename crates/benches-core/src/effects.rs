@@ -1,22 +1,20 @@
 use std::time::{Duration, Instant};
 
 use anyhow::Result;
-use base64::Engine;
-use base64::engine::general_purpose::STANDARD;
 use crossbeam_channel::Sender;
 use libghostty_vt::Terminal;
 use libghostty_vt::color::Rgb;
 use libghostty_vt::effect::{
-    self, ClipboardLocation, ClipboardMime, ClipboardRead, ClipboardReadError,
-    ClipboardReplyContent, ClipboardWrite, ClipboardWriteError, ConformanceLevel,
-    DesktopNotification, DeviceAttributeFeature, DeviceAttributes, DeviceType,
-    PrimaryDeviceAttributes, ProgramStatus, ProgramStatusKind, ProgramStatusState, ProgressReport,
-    ProgressState, Replied, SecondaryDeviceAttributes, SemanticPrompt, SemanticPromptKind,
-    TertiaryDeviceAttributes,
+    self, ClipboardMime, ClipboardRead, ClipboardReadError, ClipboardReplyContent, ClipboardWrite,
+    ClipboardWriteError, ConformanceLevel, DesktopNotification, DeviceAttributeFeature,
+    DeviceAttributes, DeviceType, PrimaryDeviceAttributes, ProgramStatus, ProgramStatusKind,
+    ProgramStatusState, ProgressReport, ProgressState, Replied, SecondaryDeviceAttributes,
+    SemanticPrompt, SemanticPromptKind, TertiaryDeviceAttributes,
 };
 use libghostty_vt::report::{ColorScheme, SizeReportSize};
 
 use crate::LogErr;
+use crate::clipboard::HeldRead;
 use crate::config::{ClipboardAccess, TerminalSettings, Theme};
 use crate::protocol::{Event, ProgramState, Progress, ProgressKind};
 use crate::terminal_input::paste_text;
@@ -84,8 +82,9 @@ pub(crate) fn color_scheme(theme: &Theme) -> ColorScheme {
 /// The terminal's one effect handler: its replies to the program, and what the program reports.
 pub(crate) struct SessionEffects {
     pty: Sender<Vec<u8>>,
-    /// Swallows the empty reply a held clipboard read gives, as `Msg::ClipboardReply` sends the real one.
-    reply_muted: bool,
+    /// Whether the clipboard read being held needs the user's permission. Its busy reply is kept
+    /// from the program, as `Msg::ClipboardReply` sends the real one.
+    holding_read: Option<bool>,
     scheme: ColorScheme,
     features: Vec<DeviceAttributeFeature>,
     clipboard_read: ClipboardAccess,
@@ -104,7 +103,7 @@ impl SessionEffects {
     pub fn new(pty: Sender<Vec<u8>>, settings: &TerminalSettings) -> Self {
         let mut effects = Self {
             pty,
-            reply_muted: false,
+            holding_read: None,
             scheme: ColorScheme::Dark,
             features: Vec::new(),
             clipboard_read: ClipboardAccess::Deny,
@@ -173,18 +172,12 @@ impl SessionEffects {
     }
 }
 
-pub(crate) fn osc52_reply(location: ClipboardLocation, text: &str) -> Vec<u8> {
-    let selector = match location {
-        ClipboardLocation::Standard => 'c',
-        ClipboardLocation::Selection => 's',
-        ClipboardLocation::Primary => 'p',
-    };
-    format!("\x1b]52;{selector};{}\x1b\\", STANDARD.encode(text)).into_bytes()
-}
-
 impl effect::OnPtyWrite for SessionEffects {
     fn on_pty_write<'t>(&mut self, _: &'t Terminal<'_>, data: &'t [u8]) {
-        if !std::mem::take(&mut self.reply_muted) {
+        if let Some(ask) = self.holding_read.take() {
+            let read = HeldRead::new(data);
+            (self.reported.clipboard).push(Event::ClipboardRead { read, ask });
+        } else {
             self.pty.send(data.to_vec()).log_err("queue PTY reply");
         }
     }
@@ -342,8 +335,8 @@ impl effect::OnClipboardWrite for SessionEffects {
 
 impl effect::OnClipboardRead for SessionEffects {
     /// libghostty answers a read only from inside this callback, which must not wait for the UI.
-    /// So a permitted read is answered as busy with the reply muted, and `Msg::ClipboardReply`
-    /// writes the real one later.
+    /// So a permitted read is answered as busy, which `on_pty_write` keeps for
+    /// `Msg::ClipboardReply` to answer later.
     fn on_clipboard_read<'t>(
         &mut self,
         _: &'t Terminal<'_>,
@@ -364,11 +357,7 @@ impl effect::OnClipboardRead for SessionEffects {
             _ if !text_only => ClipboardReadError::Unsupported,
             ClipboardAccess::Deny => ClipboardReadError::Denied,
             access => {
-                self.reported.clipboard.push(Event::ClipboardRead {
-                    location: request.location(),
-                    ask: access == ClipboardAccess::Ask,
-                });
-                self.reply_muted = true;
+                self.holding_read = Some(access == ClipboardAccess::Ask);
                 ClipboardReadError::Busy
             }
         };
@@ -727,10 +716,7 @@ mod tests {
             clipboard_session(ClipboardAccess::Ask, ClipboardAccess::Allow, READ);
         assert!(matches!(
             &events[..],
-            [Event::ClipboardRead {
-                location: ClipboardLocation::Standard,
-                ask: true
-            }]
+            [Event::ClipboardRead { ask: true, .. }]
         ));
         assert!(replies.is_empty());
     }
@@ -753,24 +739,12 @@ mod tests {
     }
 
     #[test]
-    fn the_muted_reply_does_not_swallow_later_replies() {
+    fn a_held_read_does_not_swallow_later_replies() {
         let (_, replies) = clipboard_session(
             ClipboardAccess::Ask,
             ClipboardAccess::Allow,
             b"\x1b]52;c;?\x07\x1b[c",
         );
         assert!(replies.starts_with(b"\x1b[?"), "{replies:?}");
-    }
-
-    #[test]
-    fn a_clipboard_reply_is_an_osc_52_with_the_text_in_base64() {
-        assert_eq!(
-            osc52_reply(ClipboardLocation::Standard, "hi"),
-            b"\x1b]52;c;aGk=\x1b\\"
-        );
-        assert_eq!(
-            osc52_reply(ClipboardLocation::Primary, ""),
-            b"\x1b]52;p;\x1b\\"
-        );
     }
 }

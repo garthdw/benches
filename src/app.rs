@@ -4,7 +4,6 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use libghostty_vt::effect::ClipboardLocation;
 use libghostty_vt::key::Mods as VtMods;
 use rune::{
     App, AppSpec, Chrome, ClipboardContent, ColorScheme, FileDialogOptions, Ime, Key, KeyEvent,
@@ -40,6 +39,7 @@ use crate::windows::{
 use crate::workspace::{Project, SavedWorkspace, Slot, Status, Tab, Workspace};
 use anyhow::Context;
 use benches_core::LogErr;
+use benches_core::clipboard::HeldRead;
 use benches_core::config::{self, OptionAsAlt, Side};
 use benches_core::grid::{ECHO_WAIT, Grid, Metrics, Surface};
 use benches_core::link::{Opener, opener};
@@ -591,11 +591,8 @@ pub(crate) enum Confirm {
     Paste { session: u64, text: String },
     /// A program's OSC 52 write, held until the user agrees to replace the clipboard.
     ClipboardWrite { session: u64, text: String },
-    /// A program's OSC 52 read; it stays blocked until this is answered, even when refused.
-    ClipboardRead {
-        session: u64,
-        location: ClipboardLocation,
-    },
+    /// A program's clipboard read; it stays blocked until this is answered, even when refused.
+    ClipboardRead { session: u64, read: HeldRead },
     /// The session whose close waits, and the program it would end, where known.
     Close {
         session: u64,
@@ -678,10 +675,10 @@ fn asks_to_read(confirms: &[Confirm], session: u64) -> bool {
 }
 
 /// Hands the program its clipboard once the UI has read it.
-fn read_clipboard_for(tx: &mut Tx, session: u64, location: ClipboardLocation) {
+fn read_clipboard_for(tx: &mut Tx, session: u64, read: HeldRead) {
     tx.read_clipboard(
         move |state: &mut State, content: &ClipboardContent, _: &mut Tx| {
-            answer_clipboard_read(state, session, location, Some(content.text().to_owned()));
+            answer_clipboard_read(state, session, read, Some(content.text().to_owned()));
         },
     );
 }
@@ -697,21 +694,16 @@ pub(crate) fn dismiss_confirms(
     state.confirms = kept;
     let any = !dismissed.is_empty();
     for confirm in dismissed {
-        if let Confirm::ClipboardRead { session, location } = confirm {
-            answer_clipboard_read(state, session, location, None);
+        if let Confirm::ClipboardRead { session, read } = confirm {
+            answer_clipboard_read(state, session, read, None);
         }
     }
     any
 }
 
-fn answer_clipboard_read(
-    state: &State,
-    session: u64,
-    location: ClipboardLocation,
-    text: Option<String>,
-) {
+fn answer_clipboard_read(state: &State, session: u64, read: HeldRead, text: Option<String>) {
     if let Some(session) = state.workspace.session_by_id(session) {
-        session.clipboard_reply(location, text);
+        session.clipboard_reply(read, text);
     }
 }
 
@@ -722,11 +714,11 @@ pub(crate) fn resolve_confirm(state: &mut State, index: usize, confirmed: bool, 
     let confirm = state.confirms.remove(index);
     let active = confirm.session() == state.session().map(Session::id);
     match confirm {
-        Confirm::ClipboardRead { session, location } => {
+        Confirm::ClipboardRead { session, read } => {
             if confirmed && active {
-                read_clipboard_for(tx, session, location);
+                read_clipboard_for(tx, session, read);
             } else {
-                answer_clipboard_read(state, session, location, None);
+                answer_clipboard_read(state, session, read, None);
             }
         }
         _ if !confirmed => {}
@@ -955,27 +947,20 @@ pub(crate) fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
                     changed = true;
                 }
                 Event::ClipboardWrite { .. } => {}
-                Event::ClipboardRead {
-                    location,
-                    ask: false,
-                } => {
-                    read_clipboard_for(tx, tab.session.id(), location);
+                Event::ClipboardRead { read, ask: false } => {
+                    read_clipboard_for(tx, tab.session.id(), read);
                 }
-                Event::ClipboardRead {
-                    location,
-                    ask: true,
-                } if Some(tab.session.id()) == active
-                    && !asks_to_read(&state.confirms, tab.session.id()) =>
+                Event::ClipboardRead { read, ask: true }
+                    if Some(tab.session.id()) == active
+                        && !asks_to_read(&state.confirms, tab.session.id()) =>
                 {
                     let session = tab.session.id();
                     state
                         .confirms
-                        .push(Confirm::ClipboardRead { session, location });
+                        .push(Confirm::ClipboardRead { session, read });
                     changed = true;
                 }
-                Event::ClipboardRead { location, .. } => {
-                    tab.session.clipboard_reply(location, None)
-                }
+                Event::ClipboardRead { read, .. } => tab.session.clipboard_reply(read, None),
                 Event::Title(title) => {
                     tab.program_title = Some(title).filter(|title| !title.is_empty());
                     changed = true;
@@ -3278,7 +3263,7 @@ mod tests {
     fn pending_read(session: u64) -> Confirm {
         Confirm::ClipboardRead {
             session,
-            location: ClipboardLocation::Standard,
+            read: HeldRead::new(b"\x1b]52;c;\x1b\\"),
         }
     }
 
