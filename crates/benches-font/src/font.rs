@@ -18,7 +18,7 @@ use self::swash::Swash as Os;
 compile_error!("benches-font supports Linux and macOS only");
 
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::hash::{BuildHasherDefault, Hash, Hasher};
 use std::ops::Range;
 use std::rc::Rc;
@@ -217,6 +217,14 @@ pub struct Spill {
     pub cell: i32,
     /// A hash of those glyphs, as `ShapedRun::signature` is.
     pub signature: u64,
+}
+
+/// Which of the glyphs that reach into a cell to draw.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Ink {
+    All,
+    /// All but the cell's own glyph, for a `Spill`.
+    Spilled,
 }
 
 impl ShapedRun {
@@ -670,34 +678,35 @@ impl Font {
         // ligature or spill shares one atlas entry wherever it appears.
         let mut hasher = Fnv::default();
         face.hash(&mut hasher);
-        let mut hashers = vec![hasher.clone(); length];
-        let mut spills: Vec<(i32, Fnv)> = Vec::new();
+        let mut hashers: BTreeMap<i32, Fnv> = BTreeMap::new();
+        let is_shaped =
+            |cell| usize::try_from(cell).is_ok_and(|cell| differs.get(cell) == Some(&true));
         for (index, placed) in (0..).zip(&self.placed(face, &shaped)) {
             for cell in self.cells_reached(placed) {
-                let origin = f64::from(cell) * f64::from(self.cell_width);
-                let offset = ((placed.glyph.x - origin) * 8.0).round() as i32;
-                let paint = (placed.glyph.id, offset);
-                let in_run = usize::try_from(cell).ok();
-                if let Some(cell) = in_run.filter(|&cell| differs.get(cell) == Some(&true)) {
-                    paint.hash(&mut hashers[cell]);
-                } else if cell != index {
-                    let spill = spills.iter().position(|(spilled, _)| *spilled == cell);
-                    let spill = spill.unwrap_or_else(|| {
-                        spills.push((cell, hasher.clone()));
-                        spills.len() - 1
-                    });
-                    paint.hash(&mut spills[spill].1);
+                // A plain cell draws its own glyph.
+                if cell != index || is_shaped(cell) {
+                    let origin = f64::from(cell) * f64::from(self.cell_width);
+                    let offset = ((placed.glyph.x - origin) * 8.0).round() as i32;
+                    let cell_hasher = hashers.entry(cell).or_insert_with(|| hasher.clone());
+                    (placed.glyph.id, offset).hash(cell_hasher);
                 }
             }
         }
+        let signatures = (0..)
+            .zip(&differs)
+            .map(|(cell, differs)| {
+                if *differs {
+                    hashers.remove(&cell).as_ref().unwrap_or(&hasher).finish() | 1
+                } else {
+                    0
+                }
+            })
+            .collect();
         ShapedRun {
             text,
-            signatures: differs
-                .iter()
-                .zip(&hashers)
-                .map(|(&differs, hasher)| if differs { hasher.finish() | 1 } else { 0 })
-                .collect(),
-            spills: spills
+            signatures,
+            // What is left reaches into plain cells and those around the run.
+            spills: hashers
                 .into_iter()
                 .map(|(cell, hasher)| Spill {
                     cell,
@@ -714,29 +723,7 @@ impl Font {
         run: &str,
         style: FontStyle,
         cell: i32,
-        out: &mut Vec<u8>,
-    ) -> Option<GlyphKind> {
-        self.paint(run, style, cell, |_| true, out)
-    }
-
-    /// The bitmap of the `Spill` into `cell` of `run`, in the format of `rasterize`.
-    pub fn rasterize_spill(
-        &self,
-        run: &str,
-        style: FontStyle,
-        cell: i32,
-        out: &mut Vec<u8>,
-    ) -> Option<GlyphKind> {
-        self.paint(run, style, cell, |glyph| glyph != cell, out)
-    }
-
-    /// Draws the ink in `cell` of those of the run's glyphs whose position `includes` accepts.
-    fn paint(
-        &self,
-        run: &str,
-        style: FontStyle,
-        cell: i32,
-        includes: impl Fn(i32) -> bool,
+        ink: Ink,
         out: &mut Vec<u8>,
     ) -> Option<GlyphKind> {
         let face = Self::face_index(style);
@@ -748,7 +735,7 @@ impl Font {
         let glyphs = (0..)
             .zip(&placed)
             .filter(|(index, placed)| {
-                includes(*index) && self.cells_reached(placed).contains(&cell)
+                (ink == Ink::All || *index != cell) && self.cells_reached(placed).contains(&cell)
             })
             .map(|(_, placed)| Glyph {
                 x: placed.glyph.x - origin,
@@ -1261,7 +1248,7 @@ mod tests {
         (0..text.chars().count() as i32)
             .map(|cell| {
                 let mut pixels = Vec::new();
-                font.rasterize_shaped(text, style, cell, &mut pixels)
+                font.rasterize_shaped(text, style, cell, Ink::All, &mut pixels)
                     .unwrap();
                 pixels
             })
@@ -1419,7 +1406,13 @@ mod tests {
                         let mut drawn = plain;
                         for spill in run.spills.iter().filter(|spill| spill.cell == index as i32) {
                             let mut pixels = Vec::new();
-                            font.rasterize_spill(text, style, spill.cell, &mut pixels);
+                            font.rasterize_shaped(
+                                text,
+                                style,
+                                spill.cell,
+                                Ink::Spilled,
+                                &mut pixels,
+                            );
                             drawn = blended(&drawn, &pixels);
                         }
                         let difference = whole.iter().zip(&drawn).map(|(a, b)| a.abs_diff(*b));
@@ -1525,7 +1518,7 @@ mod tests {
         {
             let mut pixels = Vec::new();
             if shaped.signature(index).is_some() {
-                font.rasterize_shaped(run, ITALIC, index as i32, &mut pixels)
+                font.rasterize_shaped(run, ITALIC, index as i32, Ink::All, &mut pixels)
             } else {
                 font.rasterize(&character.to_string(), ITALIC, 1, &mut pixels)
             }

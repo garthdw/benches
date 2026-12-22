@@ -24,7 +24,7 @@ use benches_core::grid::{Cell, Grid, Metrics, Scrollbar};
 use benches_core::images::{Image, Placement};
 use benches_font::constraint::{Constraint, is_graphics_element, is_symbol};
 use benches_font::sprite::TiledUnderline;
-use benches_font::{FnvMap, Font, FontStyle, GlyphKind, ShapedRun};
+use benches_font::{FnvMap, Font, FontStyle, GlyphKind, Ink, ShapedRun};
 
 /// Also the width of the scrollbar's strip, which takes the right padding.
 pub const PADDING_POINTS: f32 = 6.0;
@@ -77,6 +77,7 @@ fn color(rgb: [u8; 3], alpha: f32, srgb_blend: bool) -> [f32; 4] {
 struct ShapedCell {
     run: Rc<str>,
     index: i32,
+    ink: Ink,
     signature: u64,
 }
 
@@ -98,10 +99,7 @@ impl std::hash::Hash for ShapedCell {
 enum GlyphText {
     Character(char),
     Cluster(Arc<str>),
-    /// A cell that differs from standing alone.
     Shaped(ShapedCell),
-    /// Drawn over a cell for the neighbours that reach into it.
-    Spill(ShapedCell),
     Underline(TiledUnderline),
 }
 
@@ -132,8 +130,7 @@ const STALE_AFTER: u64 = 4;
 enum JobText {
     Character(char),
     Cluster(String),
-    Shaped { run: String, index: i32 },
-    Spill { run: String, index: i32 },
+    Shaped { run: String, index: i32, ink: Ink },
     Underline(TiledUnderline),
 }
 
@@ -145,10 +142,7 @@ impl From<&GlyphText> for JobText {
             GlyphText::Shaped(cell) => Self::Shaped {
                 run: cell.run.to_string(),
                 index: cell.index,
-            },
-            GlyphText::Spill(cell) => Self::Spill {
-                run: cell.run.to_string(),
-                index: cell.index,
+                ink: cell.ink,
             },
             GlyphText::Underline(underline) => Self::Underline(*underline),
         }
@@ -185,8 +179,7 @@ fn rasterize(
             font.rasterize(character.encode_utf8(&mut utf8), style, cells, out)
         }
         JobText::Cluster(cluster) => font.rasterize(cluster, style, cells, out),
-        JobText::Shaped { run, index } => font.rasterize_shaped(run, style, *index, out),
-        JobText::Spill { run, index } => font.rasterize_spill(run, style, *index, out),
+        JobText::Shaped { run, index, ink } => font.rasterize_shaped(run, style, *index, *ink, out),
         JobText::Underline(underline) => {
             font.rasterize_underline(*underline, out);
             Some(GlyphKind::Coverage)
@@ -647,6 +640,26 @@ impl Atlas {
     }
 }
 
+fn font_style(cell: &Cell) -> FontStyle {
+    FontStyle {
+        bold: cell.bold,
+        italic: cell.italic,
+    }
+}
+
+fn shaped_key(run: &ShapedRun, cell: &Cell, index: i32, ink: Ink, signature: u64) -> GlyphKey {
+    GlyphKey {
+        text: GlyphText::Shaped(ShapedCell {
+            run: run.text.clone(),
+            index,
+            ink,
+            signature,
+        }),
+        style: font_style(cell),
+        cells: 1,
+    }
+}
+
 fn glyph_key(grid: &Grid, index: usize, cell: &Cell) -> Option<GlyphKey> {
     let text = match grid.cluster(cell) {
         Some(cluster) => GlyphText::Cluster(cluster.clone()),
@@ -655,10 +668,7 @@ fn glyph_key(grid: &Grid, index: usize, cell: &Cell) -> Option<GlyphKey> {
     };
     Some(GlyphKey {
         text,
-        style: FontStyle {
-            bold: cell.bold,
-            italic: cell.italic,
-        },
+        style: font_style(cell),
         cells: if cell.wide || spills_into_next(grid, index, cell) {
             2
         } else {
@@ -770,14 +780,10 @@ fn find_run(
     }
     text.clear();
     text.extend(grid.cells[start..end].iter().map(|cell| cell.character));
-    let style = FontStyle {
-        bold: first.bold,
-        italic: first.italic,
-    };
     Run {
         start,
         end,
-        shaped: font.shaped_cells(text, style),
+        shaped: font.shaped_cells(text, font_style(first)),
     }
 }
 
@@ -997,18 +1003,13 @@ fn build_quads(
                     else {
                         continue;
                     };
-                    let key = GlyphKey {
-                        text: GlyphText::Spill(ShapedCell {
-                            run: found.shaped.text.clone(),
-                            index: spill.cell,
-                            signature: spill.signature,
-                        }),
-                        style: FontStyle {
-                            bold: cell.bold,
-                            italic: cell.italic,
-                        },
-                        cells: 1,
-                    };
+                    let key = shaped_key(
+                        &found.shaped,
+                        cell,
+                        spill.cell,
+                        Ink::Spilled,
+                        spill.signature,
+                    );
                     if let Some(glyph) = lookup(key) {
                         let [left, top, ..] = cell_rect(target);
                         quads.push(textured(glyph, left, top, 1.0, cell.fg));
@@ -1019,19 +1020,15 @@ fn build_quads(
                 .as_ref()
                 .filter(|run| (run.start..run.end).contains(&index))
                 .and_then(|run| {
-                    let signature = run.shaped.signature(index - run.start)?;
-                    Some(GlyphKey {
-                        text: GlyphText::Shaped(ShapedCell {
-                            run: run.shaped.text.clone(),
-                            index: (index - run.start) as i32,
-                            signature,
-                        }),
-                        style: FontStyle {
-                            bold: cell.bold,
-                            italic: cell.italic,
-                        },
-                        cells: 1,
-                    })
+                    let offset = index - run.start;
+                    let signature = run.shaped.signature(offset)?;
+                    Some(shaped_key(
+                        &run.shaped,
+                        cell,
+                        offset as i32,
+                        Ink::All,
+                        signature,
+                    ))
                 });
             let Some(key) = shaped.or_else(|| glyph_key(grid, index, cell)) else {
                 continue;
@@ -2120,20 +2117,30 @@ mod tests {
         }
     }
 
-    fn quads_for(grid: &Grid, scale: f32) -> (Vec<Quad>, Font) {
-        let font = Font::new(benches_font::DEFAULT_FONT_FAMILY, 18.0, scale).unwrap();
+    fn quads_with(
+        grid: &Grid,
+        font: &Font,
+        scale: f32,
+        glyph: impl FnMut(GlyphKey) -> (Option<AtlasGlyph>, u64),
+    ) -> Vec<Quad> {
         let mut quads = Vec::new();
         build_quads(
             grid,
             [0.0, 0.0, 800.0, 600.0],
-            metrics(&font, 0.0, scale),
-            &font,
+            metrics(font, 0.0, scale),
+            font,
             true,
             1.0,
             [ATLAS_SIZE; 2],
             &mut quads,
-            |_| (Some(fake_glyph([0, 0])), 0),
+            glyph,
         );
+        quads
+    }
+
+    fn quads_for(grid: &Grid, scale: f32) -> (Vec<Quad>, Font) {
+        let font = Font::new(benches_font::DEFAULT_FONT_FAMILY, 18.0, scale).unwrap();
+        let quads = quads_with(grid, &font, scale, |_| (Some(fake_glyph([0, 0])), 0));
         (quads, font)
     }
 
@@ -2350,22 +2357,14 @@ mod tests {
         font.break_runs_at_cursor = break_at_cursor;
         let grid = Grid::from_vt(bytes, cols, 2).unwrap();
         let mut keys = Vec::new();
-        build_quads(
-            &grid,
-            [0.0, 0.0, 800.0, 600.0],
-            metrics(&font, 0.0, 2.0),
-            &font,
-            true,
-            1.0,
-            [ATLAS_SIZE; 2],
-            &mut Vec::new(),
-            |key| {
-                if let GlyphText::Shaped(cell) = key.text {
-                    keys.push((cell.run.to_string(), cell.index));
-                }
-                (Some(fake_glyph([0, 0])), 0)
-            },
-        );
+        quads_with(&grid, &font, 2.0, |key| {
+            if let GlyphText::Shaped(cell) = key.text
+                && cell.ink == Ink::All
+            {
+                keys.push((cell.run.to_string(), cell.index));
+            }
+            (Some(fake_glyph([0, 0])), 0)
+        });
         keys
     }
 
@@ -2380,27 +2379,15 @@ mod tests {
     fn spills(bytes: &[u8], cols: u16) -> Vec<(usize, [f32; 4])> {
         let font = Font::new(benches_font::DEFAULT_FONT_FAMILY, 18.0, 2.0).unwrap();
         let grid = Grid::from_vt(bytes, cols, 2).unwrap();
-        let metrics = metrics(&font, 0.0, 2.0);
-        let mut quads = Vec::new();
-        build_quads(
-            &grid,
-            [0.0, 0.0, 800.0, 600.0],
-            metrics,
-            &font,
-            true,
-            1.0,
-            [ATLAS_SIZE; 2],
-            &mut quads,
-            |key| {
-                let spill = matches!(key.text, GlyphText::Spill(_));
-                (spill.then(|| fake_glyph([0, 0])), 0)
-            },
-        );
+        let quads = quads_with(&grid, &font, 2.0, |key| {
+            let spilled = matches!(key.text, GlyphText::Shaped(cell) if cell.ink == Ink::Spilled);
+            (spilled.then(|| fake_glyph([0, 0])), 0)
+        });
         quads
             .iter()
             .filter(|quad| quad.mode == MODE_COVERAGE)
             .map(|quad| {
-                let column = quad.rect[0] / f32::from(metrics.cell_width);
+                let column = quad.rect[0] / font.cell_width as f32;
                 (column.round() as usize, quad.color)
             })
             .collect()
@@ -2553,20 +2540,10 @@ mod tests {
         cells[2].selected = true;
         grid.cells = cells.into();
         let mut keys = 0;
-        build_quads(
-            &grid,
-            [0.0, 0.0, 800.0, 600.0],
-            metrics(&font, 0.0, 2.0),
-            &font,
-            true,
-            1.0,
-            [ATLAS_SIZE; 2],
-            &mut Vec::new(),
-            |key| {
-                keys += usize::from(matches!(key.text, GlyphText::Shaped { .. }));
-                (Some(fake_glyph([0, 0])), 0)
-            },
-        );
+        quads_with(&grid, &font, 2.0, |key| {
+            keys += usize::from(matches!(key.text, GlyphText::Shaped(_)));
+            (Some(fake_glyph([0, 0])), 0)
+        });
         assert_eq!(keys, 0);
     }
 
