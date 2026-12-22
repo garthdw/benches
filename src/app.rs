@@ -19,6 +19,7 @@ use crate::palette::{
     Palette, open_palette, poll_busy, poll_folders, poll_history, poll_loading, poll_page,
     poll_page_query, poll_prefix, poll_selection,
 };
+use crate::panel::{self, DOCK_WIDTH, clamp_dock, poll_panels};
 use crate::plugins::poll_plugins;
 use crate::render::TerminalSource;
 use crate::reorder::List;
@@ -107,6 +108,10 @@ pub(crate) struct State {
     pub(crate) find: Find,
     pub(crate) sidebar_hidden: bool,
     pub(crate) sidebar_width: f32,
+    /// The width every project's dock was dragged to.
+    pub(crate) dock_width: f32,
+    /// Whether the shown dock has the keys, for the view, which can't ask Rune.
+    pub(crate) dock_focused: bool,
     pub(crate) config: config::Config,
     /// Whether the window shows the dark theme of `config`.
     pub(crate) dark: bool,
@@ -163,6 +168,8 @@ impl Default for State {
             find: Default::default(),
             sidebar_hidden: Default::default(),
             sidebar_width: SIDEBAR_WIDTH,
+            dock_width: DOCK_WIDTH,
+            dock_focused: Default::default(),
             config: default_config(),
             dark: true,
             system_dark: Cell::new(true),
@@ -493,6 +500,7 @@ fn load_layout(state: &mut State) {
     if let Some(Some(saved)) = saved.log_err("restore layout") {
         state.sidebar_hidden = saved.sidebar_hidden;
         state.sidebar_width = saved.sidebar_width.map_or(SIDEBAR_WIDTH, clamp_sidebar);
+        state.dock_width = saved.dock_width.map_or(DOCK_WIDTH, clamp_dock);
         state.full_disk_access_asked = saved.full_disk_access_asked;
         state.workspace = Workspace::restore(saved);
     }
@@ -521,6 +529,7 @@ pub(crate) fn save_layout(state: &State) -> anyhow::Result<()> {
     let mut layout = state.workspace.snapshot(state.sidebar_hidden);
     layout.full_disk_access_asked = state.full_disk_access_asked;
     layout.sidebar_width = Some(state.sidebar_width).filter(|width| *width != SIDEBAR_WIDTH);
+    layout.dock_width = Some(state.dock_width).filter(|width| *width != DOCK_WIDTH);
     let Some(layout) = state.fleet.deposit(state.window, layout) else {
         return Ok(());
     };
@@ -795,6 +804,7 @@ pub(crate) fn run_command(state: &mut State, command: Command, tx: &mut Tx) {
         Command::Find => open_find(state, tx),
         Command::ToggleSidebar => state.sidebar_hidden = !state.sidebar_hidden,
         Command::ToggleDrawer => toggle_last_drawer(state),
+        Command::FocusPanel => panel::cycle_focus(state, tx),
         Command::CloseTab => request_close(state),
         Command::ToggleSecureInput => {
             state.secure_input.manual = !state.secure_input.manual;
@@ -860,6 +870,7 @@ pub(crate) fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     changed |= poll_page_query(state, now, tx);
     changed |= poll_find(state, active);
     changed |= poll_page(state, tx);
+    changed |= poll_panels(state, tx);
     changed |= poll_busy(state, tx);
     changed |= poll_loading(state, now, tx);
     changed |= poll_history(state);
@@ -3205,6 +3216,7 @@ mod tests {
             sidebar_hidden: false,
             full_disk_access_asked: false,
             sidebar_width: None,
+            dock_width: None,
             projects: vec![saved_project("/"), saved_project(tmp.to_str().unwrap())],
         };
         let mut runtime = runtime_with(State {
@@ -3240,6 +3252,7 @@ mod tests {
         state.workspace.add_tray(fixture_tab("pnpm dev", b""));
         state.sidebar_hidden = true;
         state.sidebar_width = 260.0;
+        state.dock_width = 500.0;
         state.paths = Some(paths());
         save_layout(&state).unwrap();
         let mut loaded = State {
@@ -3248,7 +3261,7 @@ mod tests {
         };
         load_layout(&mut loaded);
         assert!(loaded.sidebar_hidden);
-        assert_eq!(loaded.sidebar_width, 260.0);
+        assert_eq!((loaded.sidebar_width, loaded.dock_width), (260.0, 500.0));
         assert_eq!(
             loaded.workspace.snapshot(true),
             state.workspace.snapshot(true)
@@ -3543,15 +3556,6 @@ mod tests {
         let mut main = second_window(&Fleet::default(), MAIN_WINDOW);
         main.frame(2.0 / 60.0);
         assert_eq!(main.shell_request, None);
-    }
-
-    fn drag_item(runtime: &mut Runtime<State>, key: &str, to: (f32, f32)) {
-        let (x, y) = runtime.find(key).unwrap();
-        runtime.pointer_down(x, y);
-        runtime.pointer_move((x + to.0) / 2.0, (y + to.1) / 2.0);
-        runtime.pointer_move(to.0, to.1);
-        runtime.pointer_up(to.0, to.1);
-        runtime.frame(2.0 / 60.0);
     }
 
     #[test]

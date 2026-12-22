@@ -20,6 +20,7 @@ pub enum Command {
     Find,
     ToggleSidebar,
     ToggleDrawer,
+    FocusPanel,
     ToggleSecureInput,
     CloseTab,
     ZoomIn,
@@ -159,6 +160,16 @@ pub const COMMANDS: &[CommandSpec] = &[
         Some(keys("mod+j", "ctrl+shift+j")),
     ),
     CommandSpec {
+        enabled: |workspace, _, _| {
+            (workspace.project()).is_some_and(|project| !project.dock.is_empty())
+        },
+        ..spec(
+            Command::FocusPanel,
+            "Focus panel",
+            Some(keys("mod+l", "ctrl+shift+l")),
+        )
+    },
+    CommandSpec {
         enabled: |_, _, _| benches_platform::SECURE_INPUT_SUPPORTED,
         ..spec(
             Command::ToggleSecureInput,
@@ -246,6 +257,7 @@ impl Command {
             Command::Find => "find",
             Command::ToggleSidebar => "toggle_sidebar",
             Command::ToggleDrawer => "toggle_drawer",
+            Command::FocusPanel => "focus_panel",
             Command::ToggleSecureInput => "toggle_secure_input",
             Command::CloseTab => "close_tab",
             Command::ZoomIn => "zoom_in",

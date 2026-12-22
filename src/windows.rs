@@ -655,11 +655,8 @@ pub(crate) fn poll_appearance(state: &mut State, tx: &mut Tx) -> bool {
 pub(crate) fn adopt_projects(state: &mut State) -> bool {
     let projects = state.fleet.take(state.window);
     let adopted = !projects.is_empty();
-    for mut project in projects {
-        let waker = state.window_waker();
-        for retarget in project.tabs_mut().filter_map(|tab| tab.retarget.as_ref()) {
-            retarget.set(waker.clone());
-        }
+    for project in projects {
+        project.retarget(&state.window_waker());
         let arrived =
             (state.arriving).take_if(|arriving| project.position(arriving.session).is_some());
         state.workspace.adopt_project(project);

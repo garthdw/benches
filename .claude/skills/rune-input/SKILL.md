@@ -17,7 +17,7 @@ Global shortcuts and native menu key equivalents are handled before the window s
 2. `App::on_key_capture` (an `App` builder hook, not an `AppSpec` field), whatever has focus, modals included, unless an input method is composing. `tx.text_focused()` says an editable text field has focus, so a keymap can leave it its typing and editing keys. Benches doesn't use it: its keymap runs from step 8, so a focused palette field sees keys first.
 3. The topmost open `El::key_layer` (a popup's keys while another element keeps focus). Benches has none.
 4. `El::on_key_preview` on the focused element and its ancestors, outermost first. Then Rune's opt-in `App::keymap` actions (`El::on_action`); Benches has its own keymap and doesn't use them.
-5. `El::on_key` and `El::on_key_any` on the focused element and its ancestors, innermost first (not while a text field has focus). Steps 4 and 5 stop at an open modal's boundary, so a modal's keys never reach elements outside it; Benches has no modals or element key handlers.
+5. `El::on_key` and `El::on_key_any` on the focused element and its ancestors, innermost first (not while a text field has focus). Steps 4 and 5 stop at an open modal's boundary, so a modal's keys never reach elements outside it; Benches has no modals, and its only element key handler is the plugin dock's (`src/panel.rs`), which leaves ↵ and Escape to a pending confirmation.
 6. Unmodified Return presses the window's (or open modal's) `default_button()`, unless the focused element takes Return.
 7. Focused field's `on_input_key`. Then an unmodified Escape closes the topmost open surface with `El::on_escape`, unless it is behind an open modal.
 8. **Nothing focused: `AppSpec::on_key`**, with `tx.focused() == None`. Benches lives here.

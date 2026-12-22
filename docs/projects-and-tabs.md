@@ -41,6 +41,18 @@ To show two tabs side by side, drag one onto an edge of the terminal. The tab th
 - To move a pane, drag the grip that shows near the top of the pane.
 - To take a pane out of the split, drag its grip onto the tab strip.
 
+## Panels
+
+A [plugin](plugins/_index.md) can add panels, such as a list of changed files, which show in a dock at the right of the window. To open or close one, choose its **Toggle** command in the [command centre](command-centre.md). Each project has its own panels, which close with it and move with it to another window.
+
+When a project has several panels open, the dock shows one at a time, with a tab for each. To make the dock wider or narrower, drag its left edge.
+
+Press `⌘L` to give the first panel the keys, again for each next panel, and then to go back to the terminal. In a panel, `↑` and `↓` select a row, `↵` presses it, and `Esc` goes back to the terminal.
+
+If the plugin stops, its panels keep what they last showed. To start the plugin again, click **Reopen**.
+
+Benches saves the width of the dock when it quits, but not which panels were open.
+
 ## Windows
 
 To move a project into a window of its own, drag it out of the sidebar, or choose **Move project to new window** in the command centre. Drag a tab out of the window, or choose **Move tab to new window**, to do the same with one tab.

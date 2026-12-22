@@ -17,7 +17,8 @@ benches-plugin.workspace = true
 # doesn't show. `devtools` keeps the headless flags (`--snap`, `--scene`) in debug builds; release
 # builds need `tooling` for them. `metal-wgsl-compiler` compiles `cell.wgsl` on the native Metal
 # backend, `png` draws colour emoji strikes in Rune's text and encodes snaps, and `text-edit`
-# registers the hook that the command centre's and find bar's text inputs need.
+# registers the hook that the command centre's and find bar's text inputs need. Without
+# `virtual-list`, a plugin panel's rows silently don't show.
 rune = { git = "https://github.com/anomalyco/rune", rev = "37278d5d507e3bf3a5e5a7ea30ae3025b56423d9", default-features = false, features = [
   "aat",
   "accessibility",
@@ -35,6 +36,7 @@ rune = { git = "https://github.com/anomalyco/rune", rev = "37278d5d507e3bf3a5e5a
   "svg",
   "text-edit",
   "tt-hinting",
+  "virtual-list",
   "x11",
 ] }
 libghostty-vt.workspace = true

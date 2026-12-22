@@ -27,6 +27,7 @@ use crate::palette::{
     Action, CancelOnDrop, Outcome, Page, PageRow, RowAction, open_page, open_palette_with,
     rank_page, show_error, spawn_waking, start_busy,
 };
+use crate::panel::panels_of;
 use crate::session::Session;
 use crate::workspace::{Project, Workspace};
 
@@ -444,6 +445,15 @@ pub(crate) fn command_actions(plugins: &[Plugin], here: Here) -> Vec<Action> {
     actions
 }
 
+/// The commands toggling the plugins' panels that are offered here.
+pub(crate) fn panel_actions(plugins: &[Plugin], here: Here) -> Vec<Action> {
+    (plugins.iter())
+        .flat_map(|plugin| (plugin.manifest.panels.iter()).zip(panels_of(plugin)))
+        .filter(|(panel, _)| here.holds(panel.when, &panel.files))
+        .map(|(_, toggle)| Action::Panel(toggle))
+        .collect()
+}
+
 /// The first plugin's row action on `subject`, which goes before the built-in one.
 pub(crate) fn row_action(plugins: &[Plugin], subject: &Subject) -> Option<RowAction> {
     let kind = match subject {
@@ -712,17 +722,20 @@ fn spawn_call<T: Send + 'static>(
     }))
 }
 
-fn context(state: &State) -> Context {
-    let info = |project: &Project| ProjectInfo {
+pub(crate) fn project_info(project: &Project) -> ProjectInfo {
+    ProjectInfo {
         root: project.root.clone(),
         name: project.name.clone(),
-    };
+    }
+}
+
+pub(crate) fn context(state: &State) -> Context {
     Context {
-        project: state.workspace.project().map(info),
+        project: state.workspace.project().map(project_info),
         cwd: state.session().and_then(Session::cwd),
         working_directory: state.config.working_directory.clone(),
         platform: std::env::consts::OS.to_owned(),
-        projects: state.workspace.projects.iter().map(info).collect(),
+        projects: state.workspace.projects.iter().map(project_info).collect(),
     }
 }
 
@@ -837,7 +850,6 @@ mod tests {
     use std::path::Path;
 
     use benches_core::config::{Config, Paths};
-    use benches_core::test_support::stub_plugin;
     use rune::{Key, Mods, Runtime};
 
     use super::*;
@@ -978,10 +990,7 @@ esac"#;
 
     /// The stub plugin, loaded from the folder that holds it.
     fn stub() -> (tempfile::TempDir, Vec<Plugin>) {
-        let dir = stub_plugin(MANIFEST, SCRIPT);
-        let (plugins, errors) = plugins::discover(&[dir.path().to_owned()], &[]);
-        assert!(errors.is_empty(), "{errors:?}");
-        (dir, plugins)
+        load_stub(MANIFEST, SCRIPT)
     }
 
     fn last_request(dir: &tempfile::TempDir) -> Request {
@@ -1187,9 +1196,7 @@ esac"#;
         let manifest = MANIFEST.replace("exec = \"run\"", "exec = \"run\"\nmode = \"persistent\"");
         let body = SCRIPT.strip_prefix("read -r line\n").unwrap();
         let script = format!("echo $$ >> pids\nwhile read -r line; do\n{body}\ndone");
-        let dir = stub_plugin(&manifest, &script);
-        let (plugins, errors) = plugins::discover(&[dir.path().to_owned()], &[]);
-        assert!(errors.is_empty(), "{errors:?}");
+        let (dir, plugins) = load_stub(&manifest, &script);
         let mut runtime = palette_runtime();
         runtime.state.fleet.set_plugins(plugins);
         type_and_enter(&mut runtime, "stub feature");
@@ -1329,9 +1336,7 @@ query=$(printf '%s' "$line" | sed 's/.*"query":"\([^"]*\)".*/\1/')
 echo "$query" >> queries
 printf '{{"id":%s,"subjects":[{{"folder":{{"path":"/dev"}}}},{{"folder":{{"path":"/dev/%s-a"}}}},{{"folder":{{"path":"/dev/%s-b"}}}}]}}\n' "$id" "$query" "$query""#
         );
-        let dir = stub_plugin(manifest, &script);
-        let (mut plugins, errors) = plugins::discover(&[dir.path().to_owned()], &[]);
-        assert!(errors.is_empty(), "{errors:?}");
+        let (dir, mut plugins) = load_stub(manifest, &script);
         (dir, plugins.remove(0))
     }
 

@@ -4,6 +4,7 @@ use std::process::ExitStatus;
 
 use serde::{Deserialize, Serialize};
 
+use crate::panel::Dock;
 use crate::session::{Attention, Retarget, Session};
 use crate::split::{Edge, Layout};
 use benches_core::grid::Grid;
@@ -121,6 +122,8 @@ pub struct Project {
     pub overlay_open: bool,
     /// False for a restored project until it is first shown, when its tabs start.
     pub launched: bool,
+    /// Its plugin panels, which close with it.
+    pub(crate) dock: Dock,
 }
 
 impl Project {
@@ -139,6 +142,7 @@ impl Project {
             overlay: None,
             overlay_open: false,
             launched: true,
+            dock: Dock::default(),
         }
     }
 
@@ -168,6 +172,14 @@ impl Project {
             .iter_mut()
             .chain(&mut self.tray)
             .chain(&mut self.overlay)
+    }
+
+    /// Has the project's tabs and panels wake the window `waker` wakes.
+    pub(crate) fn retarget(&self, waker: &rune::Waker) {
+        for retarget in self.tabs().filter_map(|tab| tab.retarget.as_ref()) {
+            retarget.set(waker.clone());
+        }
+        self.dock.retarget(waker);
     }
 
     pub fn drawer_tab(&self) -> Option<&Tab> {
@@ -282,7 +294,7 @@ impl Workspace {
         self.projects.get(self.active)
     }
 
-    fn project_mut(&mut self) -> Option<&mut Project> {
+    pub(crate) fn project_mut(&mut self) -> Option<&mut Project> {
         self.projects.get_mut(self.active)
     }
 
@@ -527,6 +539,7 @@ impl Workspace {
             here.tabs.extend(project.overlay);
         }
         here.launched &= project.launched;
+        here.dock.merge(project.dock);
         self.active = index;
         self.show_active();
     }
@@ -823,6 +836,9 @@ pub struct SavedWorkspace {
     /// The width the sidebar was dragged to, if it was.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sidebar_width: Option<f32>,
+    /// The width the plugin panels were dragged to, if they were.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dock_width: Option<f32>,
     pub projects: Vec<SavedProject>,
 }
 
@@ -889,6 +905,7 @@ impl Workspace {
             sidebar_hidden,
             full_disk_access_asked: false,
             sidebar_width: None,
+            dock_width: None,
             projects: self
                 .projects
                 .iter()
@@ -1133,6 +1150,7 @@ mod tests {
             sidebar_hidden: false,
             full_disk_access_asked: false,
             sidebar_width: None,
+            dock_width: None,
             projects: vec![saved_project("/", 0)],
         });
         assert!(workspace.projects[0].running_names().is_empty());
@@ -1491,6 +1509,7 @@ mod tests {
             sidebar_hidden: false,
             full_disk_access_asked: false,
             sidebar_width: None,
+            dock_width: None,
             projects: vec![saved_project("/", 1), saved_project("/tmp", 0)],
         };
         let workspace = Workspace::restore(saved);
@@ -1511,6 +1530,7 @@ mod tests {
             sidebar_hidden: false,
             full_disk_access_asked: false,
             sidebar_width: None,
+            dock_width: None,
             projects: vec![
                 saved_project("/no/such/folder", 0),
                 empty,

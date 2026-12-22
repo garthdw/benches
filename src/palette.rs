@@ -13,6 +13,7 @@ use rune::{
 use crate::app::{State, open_project, open_tab, open_tray, run_command, tray_action};
 use crate::jump;
 use crate::keymap::{COMMANDS, Command, chord_hint, field_shortcut};
+use crate::panel::{PanelToggle, toggle_panel};
 use crate::plugins::{self, Here, PluginCall, ProjectFiles, QueryRows};
 use crate::view::{danger, keycap, pill_spans};
 use crate::workspace::{Status, Workspace};
@@ -445,6 +446,8 @@ pub(crate) enum Action {
     Run(String),
     Tray(String),
     Plugin(PluginCall),
+    /// Shows a plugin's panel, or closes it if it shows.
+    Panel(PanelToggle),
     /// Runs a plugin's effects.
     Effects {
         label: String,
@@ -524,6 +527,7 @@ impl Action {
                 format!("Run “{}” in the tray", history::flattened(command))
             }
             Action::Plugin(call) => call.label.clone(),
+            Action::Panel(toggle) => format!("Toggle {}", toggle.title),
             Action::Effects { label, .. } | Action::Prefix { label, .. } => label.clone(),
             Action::PrefixRow(row, _) => row.shown(),
         }
@@ -540,6 +544,7 @@ impl Action {
             Action::Plugin(PluginCall { icon, .. })
             | Action::Effects { icon, .. }
             | Action::Prefix { icon, .. } => icon.unwrap_or(RowIcon::Plugin),
+            Action::Panel(_) => RowIcon::Plugin,
             Action::PrefixRow(row, _) => row.action.icon(),
         }
     }
@@ -685,6 +690,7 @@ pub(crate) fn palette_actions(
         .map(|spec| (spec.label.to_owned(), Action::Command(spec.command)));
     let from_plugins = plugins::command_actions(plugins, here)
         .into_iter()
+        .chain(plugins::panel_actions(plugins, here))
         .map(|action| (action.label(&config.working_directory), action));
     let mut matched: Vec<(String, Action, Match)> = built_in
         .chain(from_plugins)
@@ -904,6 +910,7 @@ pub(crate) fn run_action(state: &mut State, action: &Action, tx: &mut Tx) {
         Action::Run(command) => open_tab(state, &history::flattened(command), Some(command), None),
         Action::Tray(command) => open_tray(state, command, None),
         Action::Plugin(call) => plugins::invoke(state, call, tx),
+        Action::Panel(toggle) => toggle_panel(state, toggle, tx),
         Action::Effects { effects, .. } | Action::Prefix { effects, .. } => {
             plugins::run_effects(state, effects, tx)
         }

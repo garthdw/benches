@@ -20,6 +20,7 @@ use crate::find;
 use crate::input::{self, focus_on_press, pointer_phase, send_pointer};
 use crate::keymap::{Command, chord_hint};
 use crate::palette::{self, open_palette};
+use crate::panel;
 use crate::render;
 use crate::reorder::List;
 use crate::session::{Attention, Session};
@@ -52,11 +53,11 @@ const DOT: f32 = 7.0;
 /// Wider than the traffic lights, which sit over the sidebar.
 pub(crate) const SIDEBAR_WIDTH: f32 = 200.0;
 const SIDEBAR_WIDTHS: (f32, f32) = (140.0, 480.0);
-/// How wide the strip along the sidebar's edge is that resizes it.
+/// How wide the strip along an edge is that resizes what it borders.
 const RESIZE_GRIP: f32 = 6.0;
 /// The sidebar's top padding too, so the traffic lights clear the first project.
-const TAB_STRIP_HEIGHT: f32 = 36.0;
-const TAB_MAX_WIDTH: f32 = 220.0;
+pub(crate) const TAB_STRIP_HEIGHT: f32 = 36.0;
+pub(crate) const TAB_MAX_WIDTH: f32 = 220.0;
 const CONFIRM_MAX_WIDTH: f32 = 360.0;
 const CONFIRM_MAX_NAMES: usize = 6;
 /// The collapsed sidebar: narrower than the traffic lights, which sit above its tabs.
@@ -116,6 +117,16 @@ fn chrome_theme(background: Rgb) -> tok::Theme {
 /// Marks failures, and controls that end a program.
 pub(crate) fn danger() -> Color {
     rune::color::oklch(0.66, 0.2, 25.0)
+}
+
+/// Marks what runs.
+pub(crate) fn success() -> Color {
+    rune::color::oklch(0.74, 0.17, 150.0)
+}
+
+/// Marks what is paused.
+pub(crate) fn warning() -> Color {
+    rune::color::oklch(0.8, 0.15, 85.0)
 }
 
 fn dot(color: Color) -> El {
@@ -321,7 +332,7 @@ fn button(theme: &tok::Theme, key: String, label: &str, active: bool) -> El {
 }
 
 /// Lightens a control under the pointer. Overlays, so an active control keeps its fill.
-fn reactive(theme: &tok::Theme, control: El) -> El {
+pub(crate) fn reactive(theme: &tok::Theme, control: El) -> El {
     control.hover(theme.control_track).press(theme.control_off)
 }
 
@@ -402,10 +413,7 @@ fn progress_bar(theme: &tok::Theme, accent: Color, progress: Option<Progress>) -
     let (color, width) = match progress.kind {
         ProgressKind::Normal => (accent, f32::from(progress.percent)),
         ProgressKind::Error => (danger(), f32::from(progress.percent)),
-        ProgressKind::Paused => (
-            rune::color::oklch(0.8, 0.15, 85.0),
-            f32::from(progress.percent),
-        ),
+        ProgressKind::Paused => (warning(), f32::from(progress.percent)),
         ProgressKind::Indeterminate => (theme.text_secondary, 100.0),
     };
     Some(
@@ -422,14 +430,14 @@ fn progress_bar(theme: &tok::Theme, accent: Color, progress: Option<Progress>) -
 fn status_dot(theme: &tok::Theme, tab: &Tab) -> El {
     dot(match &tab.status {
         Status::Running if tab.command_failed => danger(),
-        Status::Running => rune::color::oklch(0.74, 0.17, 150.0),
+        Status::Running => success(),
         Status::Failed(_) => danger(),
         Status::Stopped | Status::Exited => theme.text_secondary,
     })
 }
 
 /// Whether the sidebar shows as the rail, its width and its side padding.
-fn sidebar_metrics(state: &State) -> (bool, f32, f32) {
+pub(crate) fn sidebar_metrics(state: &State) -> (bool, f32, f32) {
     let rail = state.sidebar_hidden && state.workspace.projects.len() > 1;
     match (state.sidebar_hidden, rail) {
         (false, _) => (rail, state.sidebar_width, 8.0),
@@ -556,18 +564,26 @@ fn sidebar(
         .children(projects)
         .children(drag::drop_highlight(state, cx, Place::Sidebar))
         .children((!state.sidebar_hidden).then(|| {
-            el().key("sidebar-resize")
-                .w(RESIZE_GRIP)
-                .pin(None, Some(0.0), Some(0.0), Some(0.0))
-                .cursor(Cursor::ResizeColumn)
-                .on_drag(|state: &mut State, drag: &mut Drag, tx: &mut Tx| {
-                    if drag.phase == Phase::Down {
-                        drag.data = state.sidebar_width;
-                    }
-                    state.sidebar_width = clamp_sidebar(drag.data + drag.dx);
-                    tx.instant();
-                })
+            resize_grip("sidebar-resize", state.sidebar_width, |state, width, dx| {
+                state.sidebar_width = clamp_sidebar(width + dx);
+            })
+            .pin(None, Some(0.0), Some(0.0), Some(0.0))
         }))
+}
+
+/// A strip along an edge that resizes what it borders, now `width` wide: `resize` takes the
+/// width a drag began at and how far right it has gone.
+pub(crate) fn resize_grip(key: &str, width: f32, resize: fn(&mut State, f32, f32)) -> El {
+    el().key(key.to_owned())
+        .w(RESIZE_GRIP)
+        .cursor(Cursor::ResizeColumn)
+        .on_drag(move |state: &mut State, drag: &mut Drag, tx: &mut Tx| {
+            if drag.phase == Phase::Down {
+                drag.data = width;
+            }
+            resize(state, drag.data, drag.dx);
+            tx.instant();
+        })
 }
 
 pub(crate) fn clamp_sidebar(width: f32) -> f32 {
@@ -918,7 +934,10 @@ fn full_disk_access_banner(state: &State, theme: &tok::Theme) -> Option<El> {
 /// The caret, composition and confirmations belong to whichever terminal takes keys.
 fn focus_overlays(state: &State, theme: &tok::Theme) -> Vec<El> {
     let mut overlays = Vec::new();
-    if let Some([width, height]) = state.caret_size {
+    // While the dock has the keys, text must not be composed into the terminal.
+    if !state.dock_focused
+        && let Some([width, height]) = state.caret_size
+    {
         overlays.push(
             el().key("caret")
                 .absolute(0.0, 0.0)
@@ -1439,6 +1458,7 @@ pub(crate) fn view(state: &State, cx: &mut Cx<State>) -> El {
         })
         .child(sidebar(state, cx, &theme, accent, &areas))
         .child(terminal)
+        .children(panel::dock(state, cx, &theme))
         .children(palette);
     drag::drop_target(root, state, cx, &theme, areas)
 }

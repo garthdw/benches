@@ -13,7 +13,7 @@ Benches is a Cargo workspace. The UI is the root `benches` package, built on [Ru
 
 | Crate | Holds |
 |-------|-------|
-| `benches` (root) | `app`, `view`, `input`, `render`, `reorder`, `drag`, `session`, `split`, `workspace`, `windows`, `palette`, `plugins`, `keymap`, `find`, `jump`, `scenes`, `secure_input` and `main`. |
+| `benches` (root) | `app`, `view`, `input`, `render`, `reorder`, `drag`, `session`, `split`, `workspace`, `windows`, `palette`, `plugins`, `panel`, `keymap`, `find`, `jump`, `scenes`, `secure_input` and `main`. |
 | `benches-core` (`core.rs`, which also holds `LogErr`) | `actor`, `effects`, `protocol`, `grid`, `terminal_input`, `link`, `search`, `images`, `config`, `history`, `process` and `plugins`: discovery, manifest checks, `requires` probing and the oneshot and persistent runners. |
 | `benches-font` (`font.rs`) | `font`, `coretext`, `swash`, `colr`, `constraint`, `sprite` and `nerd_font_table`, with `DEFAULT_FONT_FAMILY` and the `Fnv` hasher. |
 | `benches-platform` (`platform.rs`) | OS services behind one API. See [Platforms](#platforms). |
@@ -99,6 +99,13 @@ flowchart TB
 `plugins.rs` in the app is the command centre's side of [plugins](plugins/reference.md). `Fleet` holds the plugins that every window offers, loaded at launch and on **Reload config**, with `requires` probed off the UI thread. Their prefix rows, commands and row actions become `Action::Plugin` calls. A command's `fill` and a prefix's `tray` become effects instead, which run without the plugin. The calls run off the UI thread as a `Busy` or a loading `Page`, and the effects that they answer with run on the UI thread. A `CancelOnDrop` ends the process once its `Busy` or `Page` goes. [Plugin design](contributing/plugin-design.md) explains the choices.
 
 Benches looks for a plugin's executable in its folder, then beside the Benches executable (`Contents/MacOS`, `PREFIX/bin` or `target/debug`), then on the login shell's `PATH`.
+
+**`panel.rs`** draws a plugin's panels in a dock beside the terminals:
+
+- Each `Project` has a `Dock`, so its panels close with it, and move with it to another window as its tabs do. Dropping an `OpenPanel` tells the plugin, off the UI thread.
+- `poll` takes what the plugins pushed from each panel's `PanelFeed`, and opens a panel again after **Reload config**, or after its project moves to another folder.
+- The rows are Rune `virtual_rows`, which build only what shows. A row's handlers name it by its section and `key`, because a patch can move it between the frame that drew it and the click.
+- Each project's dock is a Rune focus target with its own key, so selecting another project gives the keys to its terminal. While the dock has the focus, the terminal draws as unfocused, and neither keys nor composed text reach it.
 
 `benches plugin invoke` sends one request without a window, through the same discovery, `requires` probing and runners, so that plugin authors see what the command centre would get.
 
