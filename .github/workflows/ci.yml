@@ -35,9 +35,10 @@ jobs:
         with:
           filters: .github/test-paths.yml
 
-  # The `main` ruleset requires `test` and `linux`, and a skipped job counts as passing. Pushes to
-  # `main` and manual runs always run both, as does a PR whose `changes` job failed, such as when
-  # a filter misses a file.
+  # The `main` ruleset requires `changes` and `linux`, and a skipped job counts as passing. It
+  # leaves out `test`, as GitHub often has no macOS runner free. Pushes to `main` and manual runs
+  # always run both test jobs, as does a PR whose `changes` job failed, such as when a filter
+  # misses a file.
   test:
     needs: changes
     if: >-
