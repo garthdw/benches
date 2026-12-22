@@ -191,6 +191,9 @@ pub fn lower_thread_priority() -> io::Result<()> {
     Ok(())
 }
 
+/// Held keys already repeat.
+pub fn repeat_held_keys() {}
+
 /// Linux has no per-app privacy permissions.
 pub fn full_disk_access_settings() -> Option<Link> {
     None

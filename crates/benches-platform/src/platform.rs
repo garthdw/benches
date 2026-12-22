@@ -164,6 +164,12 @@ pub fn lower_thread_priority() -> io::Result<()> {
     os::lower_thread_priority()
 }
 
+/// Makes a held key repeat rather than offer its accents, unless the user chose otherwise. Call it
+/// before the app opens a window.
+pub fn repeat_held_keys() {
+    os::repeat_held_keys();
+}
+
 /// Where to grant Full Disk Access, while this process lacks it. Programs started from the app
 /// share its privacy permissions, so without it some can't read even their own data.
 pub fn full_disk_access_settings() -> Option<Link> {

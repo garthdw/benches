@@ -181,6 +181,7 @@ fn main() {
         Some(session) => handle.update(move |state, _| state.fleet.reveal(session)),
         None => handle.open(),
     });
+    benches_platform::repeat_held_keys();
     app.run();
 }
 
