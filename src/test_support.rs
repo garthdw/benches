@@ -140,6 +140,8 @@ pub(crate) fn chord_event(chord: &str) -> KeyEvent {
         ChordKey::Down => Key::Down,
         ChordKey::PageUp => Key::PageUp,
         ChordKey::PageDown => Key::PageDown,
+        ChordKey::Home => Key::Home,
+        ChordKey::End => Key::End,
         key => panic!("no test key for {key:?}"),
     };
     KeyEvent { key, mods }

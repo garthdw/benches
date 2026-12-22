@@ -30,11 +30,18 @@ Each of these is also a row in the [command centre](command-centre.md).
 | Find in scrollback | `⌘F` | `Ctrl+Shift+F` |
 | Jump to previous prompt | `⌘↑` | `Ctrl+Shift+↑` |
 | Jump to next prompt | `⌘↓` | `Ctrl+Shift+↓` |
+| Scroll up a page | `⌘⇞` | `Ctrl+Shift+Page Up` |
+| Scroll down a page | `⌘⇟` | `Ctrl+Shift+Page Down` |
+| Scroll to top | `⌘↖` | `Ctrl+Shift+Home` |
+| Scroll to bottom | `⌘↘` | `Ctrl+Shift+End` |
+| Clear screen and scrollback | `⌘K` | `Ctrl+Shift+K` |
 | Select all | `⌘A` | `Ctrl+Shift+A` |
 | Zoom in | `⌘=` | `Ctrl+Shift+=` |
 | Zoom out | `⌘-` | `Ctrl+Shift+-` |
 | Reset zoom | `⌘0` | `Ctrl+Shift+0` |
 | Reload config | `⇧⌘,` | `Ctrl+Shift+,` |
+
+`⇞` and `⇟` are Page Up and Page Down, and `↖` and `↘` are Home and End. On a Mac keyboard without these keys, hold `fn` with an arrow key: `fn↑` and `fn↓` for Page Up and Page Down, and `fn←` and `fn→` for Home and End.
 
 ## Tabs, projects and the clipboard
 
@@ -106,6 +113,11 @@ The `[keys]` table and [plugins](plugins/reference.md) name Benches' commands by
 | `next_tab` | Next tab |
 | `prev_prompt` | Jump to previous prompt |
 | `next_prompt` | Jump to next prompt |
+| `scroll_page_up` | Scroll up a page |
+| `scroll_page_down` | Scroll down a page |
+| `scroll_to_top` | Scroll to top |
+| `scroll_to_bottom` | Scroll to bottom |
+| `clear` | Clear screen and scrollback |
 | `select_all` | Select all |
 | `select_last_output` | Select last command output |
 | `reload_config` | Reload config |

@@ -43,7 +43,7 @@ use benches_core::config::{self, OptionAsAlt, Side};
 use benches_core::grid::{ECHO_WAIT, Grid, Metrics, Surface};
 use benches_core::link::{Opener, opener};
 use benches_core::process::{quote, run_until_exit};
-use benches_core::protocol::{Event, Visibility};
+use benches_core::protocol::{Event, Scroll, Visibility};
 use benches_core::terminal_input::open_link;
 use benches_platform::Link;
 use benches_platform::notify::{self, Notification};
@@ -810,6 +810,12 @@ fn pick_folder(tx: &mut Tx, directory: Option<PathBuf>, replace_active: bool) {
     });
 }
 
+fn scroll(state: &State, scroll: Scroll) {
+    if let Some(session) = state.session() {
+        session.scroll(scroll);
+    }
+}
+
 pub(crate) fn run_command(state: &mut State, command: Command, tx: &mut Tx) {
     match command {
         Command::NewShell => open_tab(state, "shell", None, None),
@@ -841,13 +847,15 @@ pub(crate) fn run_command(state: &mut State, command: Command, tx: &mut Tx) {
         Command::ZoomReset => state.font_zoom = 0.0,
         Command::PrevTab => state.workspace.cycle_tab(-1),
         Command::NextTab => state.workspace.cycle_tab(1),
-        Command::PrevPrompt | Command::NextPrompt => {
+        Command::PrevPrompt => scroll(state, Scroll::Prompts(-1)),
+        Command::NextPrompt => scroll(state, Scroll::Prompts(1)),
+        Command::ScrollPageUp => scroll(state, Scroll::Pages(-1)),
+        Command::ScrollPageDown => scroll(state, Scroll::Pages(1)),
+        Command::ScrollToTop => scroll(state, Scroll::Top),
+        Command::ScrollToBottom => scroll(state, Scroll::Bottom),
+        Command::Clear => {
             if let Some(session) = state.session() {
-                session.jump_prompt(if command == Command::PrevPrompt {
-                    -1
-                } else {
-                    1
-                });
+                session.clear();
             }
         }
         Command::SelectAll => {

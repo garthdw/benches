@@ -31,7 +31,7 @@ use crate::grid::{
 };
 use crate::link::{Target, reported_directory};
 use crate::process::shell_directory;
-use crate::protocol::{Event, Msg, Visibility};
+use crate::protocol::{Event, Msg, Scroll, Visibility};
 use crate::search::Searcher;
 use crate::terminal_input::{
     KeyInput, LinkPreview, PointerPhase, TerminalInput, open_link, selection_text,
@@ -410,9 +410,26 @@ impl Actor {
                             self.emit(Event::Copied(text));
                         }
                     }
-                    Ok(Msg::PromptJump(delta)) => {
-                        terminal.scroll_viewport(ScrollViewport::DeltaPrompt(delta))?;
+                    Ok(Msg::Scroll(scroll)) => {
+                        terminal.scroll_viewport(match scroll {
+                            Scroll::Prompts(delta) => ScrollViewport::DeltaPrompt(delta),
+                            Scroll::Pages(delta) => {
+                                ScrollViewport::Delta(delta * isize::try_from(terminal.rows()?)?)
+                            }
+                            Scroll::Top => ScrollViewport::Top,
+                            Scroll::Bottom => ScrollViewport::Bottom,
+                        })?;
                         fade.show(Instant::now());
+                        // Scrolling moves another link, or none, under the pointer.
+                        self.update_hover(&mut input, &terminal, mods, publisher.borrow().visible());
+                        dirty = true;
+                    }
+                    Ok(Msg::Clear) => {
+                        if let Some(bytes) = input.clear(&mut terminal).log_err("clear")
+                            && !bytes.is_empty()
+                        {
+                            self.input.send(bytes).log_err("queue repaint");
+                        }
                         dirty = true;
                     }
                     Ok(Msg::SelectAll) => {

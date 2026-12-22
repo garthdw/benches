@@ -28,7 +28,11 @@ Press `⌘F` to find text in the scrollback. Benches highlights every match.
 
 ![Matches highlighted in scrollback](images/find.png)
 
-Press `⌘↑` and `⌘↓` to scroll to the previous and next prompt. Jumping between prompts, selecting a command's output and [command notifications](#notifications) need a shell that marks its prompts with OSC 133, as fish does. Other shells need an integration script that adds the marks, such as Ghostty's.
+Press `⌘↑` and `⌘↓` to scroll to the previous and next prompt, `⌘Page Up` and `⌘Page Down` to scroll by a page, and `⌘Home` and `⌘End` to go to the top and the bottom.
+
+Press `⌘K` to clear the screen and the scrollback. While a command runs, the line with the cursor stays. On the alternate screen, where programs such as Vim draw, it does nothing.
+
+Jumping between prompts, selecting a command's output and [command notifications](#notifications) need a shell that marks its prompts with OSC 133, as fish does. Other shells need an integration script that adds the marks, such as Ghostty's.
 
 ## Links and files
 
