@@ -177,7 +177,7 @@ pub struct Font {
     backend: Os,
     /// Indexed by `bold + 2 * italic`.
     faces: [Face; 4],
-    symbols: Face,
+    icons: IconFaces,
     pub cell_width: u32,
     pub cell_height: u32,
     pub line_thickness: u32,
@@ -247,40 +247,43 @@ const RUN_CACHE_LIMIT: usize = 4096;
 
 const SYMBOLS_FONT: &[u8] = include_bytes!("../assets/SymbolsNerdFont-Regular.ttf");
 
-fn has_icons(face: &Face) -> bool {
-    // A Powerline separator and a Font Awesome icon.
-    ['\u{E0B0}', '\u{F432}']
-        .into_iter()
-        .all(|character| Os::glyph(face, character).is_some())
+/// The faces besides the main font that draw private-use icons.
+struct IconFaces {
+    /// Preferred to the main font.
+    configured: Option<Face>,
+    /// Ghostty's other families, tried in order after the main font.
+    fallbacks: Vec<Face>,
+    /// The bundled Symbols Nerd Font.
+    bundled: Face,
 }
 
-/// The face for private-use icons: the configured family, else the first Ghostty fallback, else the
-/// main font, each only when it has the icons, else the bundled Symbols Nerd Font.
-fn icon_face(
-    backend: &Os,
-    main: &Face,
-    pixels: f64,
-    configured: Option<&str>,
-    fallbacks: &[String],
-) -> Result<Face> {
-    let with_icons = |family: &str| backend.installed_face(family, pixels).filter(has_icons);
-    if let Some(family) = configured {
-        if let Some(font) = with_icons(family) {
-            return Ok(font);
-        }
-        eprintln!(
-            "benches: symbols family {family} isn't installed or lacks icons; using the next choice"
-        );
+impl IconFaces {
+    fn new(
+        backend: &Os,
+        pixels: f64,
+        configured: Option<&str>,
+        fallbacks: &[String],
+    ) -> Result<Self> {
+        let installed = |family: &str| backend.installed_face(family, pixels);
+        Ok(Self {
+            configured: configured.and_then(|family| {
+                let face = installed(family);
+                if face.is_none() {
+                    eprintln!(
+                        "benches: symbols family {family} isn't installed; using the next choice"
+                    );
+                }
+                face
+            }),
+            fallbacks: fallbacks
+                .iter()
+                .filter_map(|family| installed(family))
+                .collect(),
+            bundled: backend
+                .embedded_face(SYMBOLS_FONT, pixels)
+                .context("the bundled symbols font couldn't be loaded")?,
+        })
     }
-    if let Some(font) = fallbacks.iter().find_map(|family| with_icons(family)) {
-        return Ok(font);
-    }
-    if has_icons(main) {
-        return Ok(main.clone());
-    }
-    backend
-        .embedded_face(SYMBOLS_FONT, pixels)
-        .context("the bundled symbols font couldn't be loaded")
 }
 
 /// Regular, bold, italic and bold italic faces of `family`, or `None` if it isn't installed.
@@ -381,7 +384,7 @@ impl Font {
         let half_line = f64::from(line_thickness) / 2.0;
         // Room for the second line of a double underline.
         let lowest_underline = cell_height.saturating_sub(3 * line_thickness);
-        let symbols = icon_face(&backend, regular, pixels, symbols_family, fallback_families)?;
+        let icons = IconFaces::new(&backend, pixels, symbols_family, fallback_families)?;
         Ok(Self {
             cell_width,
             cell_height,
@@ -406,7 +409,7 @@ impl Font {
             joins: RefCell::default(),
             ink: RefCell::default(),
             faces,
-            symbols,
+            icons,
             backend,
         })
     }
@@ -421,6 +424,19 @@ impl Font {
         self.metrics.icon_height_single = modifier.apply(self.metrics.icon_height_single);
     }
 
+    /// The first face with a glyph for a private-use `icon`: as in Ghostty, a main font with only
+    /// some icons draws those. The bundled face draws the placeholder for one that none has.
+    fn icon_face(&self, icon: char, style: FontStyle) -> &Face {
+        let main = [&self.faces[Self::face_index(style)], &self.faces[0]];
+        self.icons
+            .configured
+            .iter()
+            .chain(main)
+            .chain(&self.icons.fallbacks)
+            .find(|face| Os::glyph(face, icon).is_some())
+            .unwrap_or(&self.icons.bundled)
+    }
+
     /// Premultiplied RGBA for `text`, `cells * cell_width` by `cell_height` with the top row first.
     pub fn rasterize(
         &self,
@@ -429,12 +445,11 @@ impl Font {
         cells: u32,
         out: &mut Vec<u8>,
     ) -> Option<GlyphKind> {
-        // Constraints are sized for the chosen symbols face, and a system cascade needn't pick an
-        // installed icon font for private-use codepoints (CoreText never does).
-        let font = if text.chars().any(is_private_use) {
-            &self.symbols
-        } else {
-            &self.faces[Self::face_index(style)]
+        // A system cascade needn't pick an installed icon font for private-use codepoints (CoreText
+        // never does).
+        let font = match text.chars().find(|&character| is_private_use(character)) {
+            Some(icon) => self.icon_face(icon, style),
+            None => &self.faces[Self::face_index(style)],
         };
         let width = self.cell_width * cells;
         out.clear();
@@ -975,8 +990,33 @@ mod tests {
         assert_eq!(symbols_name(&font), "SymbolsNF");
     }
 
+    /// The font that draws a Font Awesome icon, which text fonts lack.
     fn symbols_name(font: &Font) -> String {
-        Os::postscript_name(&font.symbols)
+        Os::postscript_name(font.icon_face('\u{F432}', REGULAR))
+    }
+
+    #[test]
+    fn each_icon_comes_from_the_first_font_that_has_it() {
+        let font = Font::new(DEFAULT_FONT_FAMILY, 13.0, 2.0).unwrap();
+        let name = |icon, style| Os::postscript_name(font.icon_face(icon, style));
+        // Monaspace Neon has Powerline separators but no Font Awesome icons.
+        assert_eq!(name('\u{E0C6}', REGULAR), "MonaspaceNeon-Regular");
+        assert_eq!(name('\u{E0C6}', ITALIC), "MonaspaceNeon-Italic");
+        assert_eq!(name('\u{F432}', REGULAR), "SymbolsNF");
+        assert_eq!(name('\u{F432}', ITALIC), "SymbolsNF");
+    }
+
+    #[test]
+    fn a_configured_family_draws_the_icons_the_main_font_has_too() {
+        if !nerd_family_installed() {
+            return;
+        }
+        let font = Font::with_symbols(DEFAULT_FONT_FAMILY, 13.0, 2.0, Some(NERD_FAMILY), &[], &[])
+            .unwrap();
+        assert_eq!(
+            Os::postscript_name(font.icon_face('\u{E0C6}', REGULAR)),
+            "CaskaydiaMonoNFM-Regular"
+        );
     }
 
     /// CI doesn't have Caskaydia; tests that need it skip.

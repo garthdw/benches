@@ -79,7 +79,7 @@ pub enum ClipboardAccess {
 pub struct FontConfig {
     pub family: String,
     pub size: f64,
-    /// The face for private-use icons; `None` tries `fallback_families`, then the main font.
+    /// The first choice for private-use icons, before the main font and `fallback_families`.
     pub symbols_family: Option<String>,
     /// Ghostty's `font-family` lines after the first.
     pub fallback_families: Vec<String>,
@@ -276,8 +276,8 @@ struct FontFile {
     family: Option<String>,
     /// The font size in points. Falls back to Ghostty's `font-size`.
     size: Option<f64>,
-    /// The face for private-use icons; unset tries Ghostty's other `font-family` lines, then
-    /// the main font.
+    /// The first choice for private-use icons. An icon it lacks comes from the main font, then
+    /// Ghostty's other `font-family` lines, then the bundled Symbols Nerd Font.
     #[serde(rename = "symbols-family")]
     symbols_family: Option<String>,
     /// OpenType features in Ghostty's `font-feature` syntax, such as `-calt` or `ss01`; replaces
@@ -459,7 +459,7 @@ fn default_config_text() -> String {
          [font]\n\
          # family = {family}\n\
          # size = {size:?}\n\
-         # The face for private-use icons.\n\
+         # The first choice for private-use icons, before the main font.\n\
          # symbols-family = \"Symbols Nerd Font Mono\"\n\
          # OpenType features in Ghostty's `font-feature` syntax; unset uses Ghostty's.\n\
          # features = [\"-calt\", \"ss01\"]\n\
