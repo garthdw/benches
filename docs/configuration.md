@@ -127,6 +127,7 @@ For example, `editor-command = "nvim +{line} {path}"` opens a file in Neovim in 
 | `option-as-alt` | Ghostty's `macos-option-as-alt`, then `true` | Which Option keys act as Alt: `true` for both, `false` for neither, `"left"` or `"right"`. An Option key that isn't Alt types the characters that your keyboard layout gives it, such as `å` or `[`. macOS only. |
 | `mouse-hide-while-typing` | Ghostty's, then `false` | Whether typing hides the pointer over a terminal until you use it again. |
 | `scrollback-limit-lines` | Ghostty's, then `10000` | About how many lines above the screen each terminal keeps. More lines take more memory. |
+| `undo-timeout` | Ghostty's, then `5s` | How long you can [reopen a closed tab](projects-and-tabs.md#tabs), such as `5s` or `1m30s`. Its process runs until then, and may hold on to a port or a file. `0s` ends it at once. |
 | `selection-word-chars` | Ghostty's | The characters that a double-click's word stops at. |
 | `clipboard-read` | Ghostty's, then `ask` | Whether programs may read the clipboard with OSC 52: `allow`, `deny` or `ask`. |
 | `clipboard-write` | Ghostty's, then `allow` | Whether programs may set the clipboard with OSC 52: `allow`, `deny` or `ask`. |
