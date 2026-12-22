@@ -646,7 +646,10 @@ fn request_close(state: &mut State) {
 
 fn close_focused(state: &mut State) {
     match state.workspace.focused_tab() {
-        Some((Slot::Tab(_), _)) => state.workspace.close_tab(),
+        Some((Slot::Tab(_), tab)) => {
+            let session = tab.session.id();
+            state.workspace.close_tab(session);
+        }
         Some((Slot::Tray(index), _)) => state.workspace.remove_tray(index),
         Some((Slot::Overlay, tab)) => {
             let session = tab.session.id();
