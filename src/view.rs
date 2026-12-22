@@ -61,6 +61,10 @@ const RESIZE_GRIP: f32 = 6.0;
 /// The sidebar's top padding too, so the traffic lights clear the first project.
 pub(crate) const TAB_STRIP_HEIGHT: f32 = 36.0;
 pub(crate) const TAB_MAX_WIDTH: f32 = 220.0;
+/// Fits a status symbol, the start of a title, the progress bar and the close button.
+const TAB_MIN_WIDTH: f32 = 120.0;
+/// Kept free of tabs, as dragging a tab doesn't move the window.
+const WINDOW_DRAG_WIDTH: f32 = 40.0;
 const CONFIRM_MAX_WIDTH: f32 = 360.0;
 const CONFIRM_MAX_NAMES: usize = 6;
 /// The collapsed sidebar: narrower than the traffic lights, which sit above its tabs.
@@ -362,9 +366,8 @@ pub(crate) fn pill(
     active: bool,
     markers: impl IntoIterator<Item = El>,
 ) -> El {
-    let medium = active.then(|| Span::new(0, label.len()).weight(500.0));
-    let spans = medium.into_iter().collect();
-    reactive(theme, pill_spans(theme, key, label, active, markers, spans))
+    let text = pill_label(theme, label, active);
+    reactive(theme, pill_around(theme, key, label, active, markers, text))
 }
 
 /// A pill whose label is styled by `spans`.
@@ -376,17 +379,37 @@ pub(crate) fn pill_spans(
     markers: impl IntoIterator<Item = El>,
     spans: Vec<Span>,
 ) -> El {
+    let text = pill_text(theme, label, spans);
+    pill_around(theme, key, label, active, markers, text)
+}
+
+fn pill_label(theme: &tok::Theme, label: &str, active: bool) -> El {
+    let medium = active.then(|| Span::new(0, label.len()).weight(500.0));
+    pill_text(theme, label, medium.into_iter().collect())
+}
+
+fn pill_text(theme: &tok::Theme, label: &str, spans: Vec<Span>) -> El {
+    text(label.to_owned())
+        .color(theme.text)
+        .spans(spans)
+        .truncate()
+}
+
+/// A pill named `label` that shows it as `text`.
+fn pill_around(
+    theme: &tok::Theme,
+    key: String,
+    label: &str,
+    active: bool,
+    markers: impl IntoIterator<Item = El>,
+    text: El,
+) -> El {
     button(theme, key, label, active)
         .px(PILL_PADDING)
         .py(4.0)
         .radius(PILL_RADIUS)
         .children(markers)
-        .child(
-            text(label.to_owned())
-                .color(theme.text)
-                .spans(spans)
-                .truncate(),
-        )
+        .child(text)
 }
 
 /// A tooltip naming `command`, with its shortcut.
@@ -536,6 +559,7 @@ fn progress_bar(theme: &tok::Theme, accent: Color, tab: &Tab) -> Option<El> {
     };
     Some(
         row()
+            .key("progress")
             .w(PROGRESS_WIDTH)
             .h(4.0)
             .radius(2.0)
@@ -865,24 +889,17 @@ fn tab_menu(state: &State, index: usize) -> Option<PopupMenu> {
     Some(PopupMenu::new().items(split.into_iter().chain(to_new).chain([close])))
 }
 
-/// Shows over the right end of the tab under the pointer, so the tab keeps its width and the
-/// button stays under the pointer.
+/// Shows on the tab under the pointer, in room every tab keeps for it.
 fn tab_close(theme: &tok::Theme, index: usize, session: u64) -> El {
-    row()
-        .pin(None, Some(0.0), Some(4.0), Some(0.0))
-        .items_center()
+    reactive(theme, el())
+        .key(format!("tab-close-{index}"))
+        .role("button")
+        .label("Close tab")
+        .px(4.0)
+        .radius(4.0)
         .group_opacity(0.0, 1.0)
-        .child(
-            reactive(theme, el())
-                .key(format!("tab-close-{index}"))
-                .role("button")
-                .label("Close tab")
-                .px(4.0)
-                .radius(4.0)
-                .fill(theme.card)
-                .child(text("×").color(theme.text_secondary))
-                .on_press(move |state: &mut State| request_close_tab(state, session)),
-        )
+        .child(text("×").color(theme.text_secondary))
+        .on_press(move |state: &mut State| request_close_tab(state, session))
 }
 
 fn tab_strip(
@@ -904,7 +921,7 @@ fn tab_strip(
                 let active = index == project.active_tab;
                 let key = List::Tabs.key(index);
                 let label = tab.label();
-                let pill = pill(
+                let pill = pill_around(
                     theme,
                     key.clone(),
                     label,
@@ -918,12 +935,18 @@ fn tab_strip(
                     ]
                     .into_iter()
                     .flatten(),
-                )
-                .children(progress_bar(theme, accent, tab))
-                .hover_group()
-                .child(tab_close(theme, index, session))
-                .children(digit_hint(state, theme, List::Tabs, index))
-                .max_w(TAB_MAX_WIDTH);
+                    // A scrolling row gives what it holds its natural width, so a title that had
+                    // one would widen its tab.
+                    pill_label(theme, label, active).w(0.0).grow(1.0),
+                );
+                let pill = reactive(theme, pill)
+                    .children(progress_bar(theme, accent, tab))
+                    .pr(4.0)
+                    .hover_group()
+                    .child(tab_close(theme, index, session))
+                    .children(digit_hint(state, theme, List::Tabs, index))
+                    .grow(1.0)
+                    .min_w(TAB_MIN_WIDTH);
                 let tab = if !active && split.is_some_and(|split| split.contains(session)) {
                     pill.fill(theme.control_track)
                 } else {
@@ -986,7 +1009,8 @@ fn tab_strip(
     let tabs = row()
         .h_full()
         .shrink()
-        .child(scrolling_tabs("tabs", shown, tabs))
+        .grow(1.0)
+        .child(scrolling_tabs("tabs", shown, tabs).grow(1.0))
         .children(hidden_attention);
     let new_tab = state.workspace.project().map(|_| {
         let new_tab = pill(theme, "new-tab".to_owned(), "+", false, None);
@@ -1007,13 +1031,16 @@ fn tab_strip(
         .child(sidebar_toggle)
         .child(tabs)
         .children(new_tab)
-        .children(state.secure_input.enabled.then(|| {
-            row().grow(1.0).justify_end().child(
-                icon(&LOCK_ICON, 16.0)
-                    .label("Secure keyboard entry")
-                    .color(theme.text_secondary),
-            )
-        }))
+        .child(
+            row()
+                .w(WINDOW_DRAG_WIDTH)
+                .justify_end()
+                .children(state.secure_input.enabled.then(|| {
+                    icon(&LOCK_ICON, 16.0)
+                        .label("Secure keyboard entry")
+                        .color(theme.text_secondary)
+                })),
+        )
         .children(drag::drop_highlight(state, cx, Place::Strip))
 }
 
@@ -1980,6 +2007,32 @@ mod tests {
     }
 
     #[test]
+    fn tabs_share_the_strip_whatever_they_show() {
+        let mut runtime = workspace_runtime();
+        let widths = |runtime: &Runtime<State>| {
+            ["tab-0", "tab-1", "tab-2"].map(|key| drawn(runtime, key)[2].round())
+        };
+        let before = widths(&runtime);
+        assert_eq!(before, [before[0]; 3]);
+        let [left, _, width, _] = drawn(&runtime, "tab-strip");
+        let [x, _, button, _] = drawn(&runtime, "new-tab");
+        let free = left + width - x - button;
+        assert!((WINDOW_DRAG_WIDTH..80.0).contains(&free), "{free} is free");
+
+        runtime.update(|state, _| {
+            let tab = &mut state.workspace.projects[0].tabs[2];
+            tab.program_title = Some("a title that is far longer than any tab is wide ".repeat(9));
+            tab.program_state = Some(ProgramState::Working);
+        });
+        settle(&mut runtime);
+        assert_eq!(widths(&runtime), before);
+        let [bar, _, bar_width, _] = drawn(&runtime, "tab-2/progress");
+        let [close, _, close_width, _] = drawn(&runtime, "tab-close-2");
+        let [tab, _, tab_width, _] = drawn(&runtime, "tab-2");
+        assert!(bar + bar_width <= close && close + close_width <= tab + tab_width);
+    }
+
+    #[test]
     fn a_crowded_strip_keeps_its_buttons_and_the_active_tab_on_screen() {
         let mut runtime = crowded_runtime(NARROW);
         for key in ["sidebar-toggle", "new-tab", "tray-new"] {
@@ -1988,6 +2041,7 @@ mod tests {
         }
         assert!(in_view(&runtime, "tabs", "tab-14"));
         assert!(!in_view(&runtime, "tabs", "tab-0"));
+        assert_eq!(drawn(&runtime, "tab-14")[2], TAB_MIN_WIDTH);
 
         press_command(&mut runtime, Command::NextTab);
         settle(&mut runtime);
@@ -2000,7 +2054,7 @@ mod tests {
 
     #[test]
     fn narrowing_the_window_keeps_the_active_tab_on_screen() {
-        let mut runtime = crowded_runtime((1600.0, 300.0));
+        let mut runtime = crowded_runtime((2400.0, 300.0));
         assert!(in_view(&runtime, "tabs", "tab-0") && in_view(&runtime, "tabs", "tab-14"));
         runtime.set_viewport(NARROW, 2.0);
         settle(&mut runtime);
