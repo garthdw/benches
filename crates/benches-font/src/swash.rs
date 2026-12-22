@@ -367,6 +367,12 @@ impl FaceScaler<'_> {
         )
     }
 
+    /// Whether `draw` draws the glyph from a colour source.
+    fn has_colour(&mut self, glyph: u16) -> bool {
+        self.colr.as_ref().is_some_and(|colr| colr.has(glyph))
+            || self.render(&Render::new(COLOR_SOURCES), glyph).is_some()
+    }
+
     /// The glyph's ink in pixels, up from its origin, from the source `draw` draws it from: a
     /// colour glyph's upright and regular in every style.
     fn ink(&mut self, glyph: u16) -> Option<Bounds> {
@@ -958,6 +964,14 @@ impl Backend for Swash {
 
     fn line_width(line: &Line) -> f64 {
         line.width
+    }
+
+    fn has_colour(&self, line: &Line) -> bool {
+        let mut shared = self.shared.borrow_mut();
+        line.runs.iter().any(|(face, glyphs)| {
+            let mut scaler = shared.scaler(&face.data);
+            glyphs.iter().any(|glyph| scaler.has_colour(glyph.id))
+        })
     }
 
     fn with_canvas<R>(

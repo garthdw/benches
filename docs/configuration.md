@@ -65,7 +65,7 @@ The `[font]` table takes Ghostty's syntax, and each setting falls back to Ghostt
 |---------|---------|-------------|
 | `family` | `Monaspace Neon` | The font family. Falls back to Ghostty's first `font-family`. |
 | `size` | `18` | The size in points. |
-| `symbols-family` | Ghostty's other `font-family` lines, then the main font | The font for icons in the private use area, such as Nerd Font icons. |
+| `symbols-family` | None | The first choice of font for icons in the private use area, such as Nerd Font icons. An icon it lacks comes from the main font, then Ghostty's other `font-family` lines, then the bundled Symbols Nerd Font. |
 | `features` | None | OpenType features, such as `-calt` or `ss01`. This list replaces Ghostty's, and `[]` turns them all off. |
 | `shaping-break` | `["cursor"]` | Where to split ligatures. `cursor` shows the characters under the cursor, and `no-cursor` keeps the ligature. |
 | `adjust-icon-height` | None | The largest height of icons: a percentage such as `-10%`, or a change in pixels such as `-2`. |

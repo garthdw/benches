@@ -143,6 +143,8 @@ trait Backend {
     fn glyph_ink(&self, face: &Self::Face, glyph: u16) -> InkExtent;
     fn line(&self, face: &Self::Face, text: &str) -> Option<Self::Line>;
     fn line_width(line: &Self::Line) -> f64;
+    /// Whether any of the line's glyphs draws in colour.
+    fn has_colour(&self, line: &Self::Line) -> bool;
 
     /// `draw`'s result on a canvas drawing over `out`, which callers clear first, or `None` if
     /// `out` is smaller than `width` by `height` pixels.
@@ -175,7 +177,7 @@ pub struct Font {
     backend: Os,
     /// Indexed by `bold + 2 * italic`.
     faces: [Face; 4],
-    symbols: Face,
+    icons: IconFaces,
     pub cell_width: u32,
     pub cell_height: u32,
     pub line_thickness: u32,
@@ -245,40 +247,43 @@ const RUN_CACHE_LIMIT: usize = 4096;
 
 const SYMBOLS_FONT: &[u8] = include_bytes!("../assets/SymbolsNerdFont-Regular.ttf");
 
-fn has_icons(face: &Face) -> bool {
-    // A Powerline separator and a Font Awesome icon.
-    ['\u{E0B0}', '\u{F432}']
-        .into_iter()
-        .all(|character| Os::glyph(face, character).is_some())
+/// The faces besides the main font that draw private-use icons.
+struct IconFaces {
+    /// Preferred to the main font.
+    configured: Option<Face>,
+    /// Ghostty's other families, tried in order after the main font.
+    fallbacks: Vec<Face>,
+    /// The bundled Symbols Nerd Font.
+    bundled: Face,
 }
 
-/// The face for private-use icons: the configured family, else the first Ghostty fallback, else the
-/// main font, each only when it has the icons, else the bundled Symbols Nerd Font.
-fn icon_face(
-    backend: &Os,
-    main: &Face,
-    pixels: f64,
-    configured: Option<&str>,
-    fallbacks: &[String],
-) -> Result<Face> {
-    let with_icons = |family: &str| backend.installed_face(family, pixels).filter(has_icons);
-    if let Some(family) = configured {
-        if let Some(font) = with_icons(family) {
-            return Ok(font);
-        }
-        eprintln!(
-            "benches: symbols family {family} isn't installed or lacks icons; using the next choice"
-        );
+impl IconFaces {
+    fn new(
+        backend: &Os,
+        pixels: f64,
+        configured: Option<&str>,
+        fallbacks: &[String],
+    ) -> Result<Self> {
+        let installed = |family: &str| backend.installed_face(family, pixels);
+        Ok(Self {
+            configured: configured.and_then(|family| {
+                let face = installed(family);
+                if face.is_none() {
+                    eprintln!(
+                        "benches: symbols family {family} isn't installed; using the next choice"
+                    );
+                }
+                face
+            }),
+            fallbacks: fallbacks
+                .iter()
+                .filter_map(|family| installed(family))
+                .collect(),
+            bundled: backend
+                .embedded_face(SYMBOLS_FONT, pixels)
+                .context("the bundled symbols font couldn't be loaded")?,
+        })
     }
-    if let Some(font) = fallbacks.iter().find_map(|family| with_icons(family)) {
-        return Ok(font);
-    }
-    if has_icons(main) {
-        return Ok(main.clone());
-    }
-    backend
-        .embedded_face(SYMBOLS_FONT, pixels)
-        .context("the bundled symbols font couldn't be loaded")
 }
 
 /// Regular, bold, italic and bold italic faces of `family`, or `None` if it isn't installed.
@@ -371,15 +376,23 @@ impl Font {
         // Cell and icon metrics follow Ghostty's `Metrics.calc` in `src/font/Metrics.zig`
         // (MIT, © Mitchell Hashimoto, Ghostty contributors).
         let face_height = ascent + descent + leading;
-        let cell_height = face_height.ceil() as u32;
-        let cell_width = advance.ceil() as u32;
-        let baseline = (descent + leading / 2.0).round();
+        let cell_height = (face_height.round() as u32).max(1);
+        let cell_width = (advance.round() as u32).max(1);
+        let face_baseline = descent + leading / 2.0;
+        // Centres the face in the rounded cell.
+        let baseline = (face_baseline - (f64::from(cell_height) - face_height) / 2.0).round();
         let baseline_from_top = f64::from(cell_height) - baseline;
-        let line_thickness = (underline_thickness.round() as u32).max(1);
+        // Ghostty fits icons to the face's box, which can overhang the rounded cell. A bitmap here
+        // ends at its cells' edges and would clip them, so they fit the part of the box inside.
+        let icon_box_width = advance.min(f64::from(cell_width));
+        let icon_box_height = face_height.min(f64::from(cell_height));
+        let icon_box_y =
+            (baseline - face_baseline).clamp(0.0, f64::from(cell_height) - icon_box_height);
+        let line_thickness = (underline_thickness.ceil() as u32).max(1);
         let half_line = f64::from(line_thickness) / 2.0;
         // Room for the second line of a double underline.
         let lowest_underline = cell_height.saturating_sub(3 * line_thickness);
-        let symbols = icon_face(&backend, regular, pixels, symbols_family, fallback_families)?;
+        let icons = IconFaces::new(&backend, pixels, symbols_family, fallback_families)?;
         Ok(Self {
             cell_width,
             cell_height,
@@ -391,10 +404,10 @@ impl Font {
             metrics: Metrics {
                 cell_width: f64::from(cell_width),
                 cell_height: f64::from(cell_height),
-                face_width: advance,
-                face_height,
-                face_y: baseline - (leading / 2.0 + descent),
-                icon_height: face_height,
+                face_width: icon_box_width,
+                face_height: icon_box_height,
+                face_y: icon_box_y,
+                icon_height: icon_box_height,
                 icon_height_single: (2.0 * cap_height + face_height) / 3.0,
             },
             break_runs_at_cursor: true,
@@ -404,7 +417,7 @@ impl Font {
             joins: RefCell::default(),
             ink: RefCell::default(),
             faces,
-            symbols,
+            icons,
             backend,
         })
     }
@@ -419,6 +432,19 @@ impl Font {
         self.metrics.icon_height_single = modifier.apply(self.metrics.icon_height_single);
     }
 
+    /// The first face with a glyph for a private-use `icon`: as in Ghostty, a main font with only
+    /// some icons draws those. The bundled face draws the placeholder for one that none has.
+    fn icon_face(&self, icon: char, style: FontStyle) -> &Face {
+        let main = [&self.faces[Self::face_index(style)], &self.faces[0]];
+        self.icons
+            .configured
+            .iter()
+            .chain(main)
+            .chain(&self.icons.fallbacks)
+            .find(|face| Os::glyph(face, icon).is_some())
+            .unwrap_or(&self.icons.bundled)
+    }
+
     /// Premultiplied RGBA for `text`, `cells * cell_width` by `cell_height` with the top row first.
     pub fn rasterize(
         &self,
@@ -427,12 +453,11 @@ impl Font {
         cells: u32,
         out: &mut Vec<u8>,
     ) -> Option<GlyphKind> {
-        // Constraints are sized for the chosen symbols face, and a system cascade needn't pick an
-        // installed icon font for private-use codepoints (CoreText never does).
-        let font = if text.chars().any(is_private_use) {
-            &self.symbols
-        } else {
-            &self.faces[Self::face_index(style)]
+        // A system cascade needn't pick an installed icon font for private-use codepoints (CoreText
+        // never does).
+        let font = match text.chars().find(|&character| is_private_use(character)) {
+            Some(icon) => self.icon_face(icon, style),
+            None => &self.faces[Self::face_index(style)],
         };
         let width = self.cell_width * cells;
         out.clear();
@@ -446,10 +471,14 @@ impl Font {
             return Some(GlyphKind::Coverage);
         }
         let line = self.backend.line(font, text)?;
+        let constraint = if self.backend.has_colour(&line) {
+            Some(Constraint::EMOJI)
+        } else {
+            single.and_then(Constraint::of)
+        };
         self.backend
             .with_canvas(out, width, self.cell_height, |canvas| {
-                let placement = single
-                    .and_then(Constraint::of)
+                let placement = constraint
                     .and_then(|constraint| {
                         self.constrained(constraint, self.backend.line_ink(canvas, &line), cells)
                     })
@@ -482,10 +511,12 @@ impl Font {
 
     /// Centres a line in `width` pixels on the baseline, shrinking it to fit if it's wider.
     fn centred(&self, line_width: f64, width: u32) -> Placement {
-        let available = f64::from(width);
+        let width = f64::from(width);
+        // The face's own glyphs overhang a cell rounded down from their advance.
+        let overhang = (self.advance - f64::from(self.cell_width)).max(0.0);
+        let shrink = ((width + overhang) / line_width).min(1.0);
         // Fallback faces such as CJK are narrower than two terminal cells.
-        let centred = ((available - line_width) / 2.0).max(0.0);
-        let shrink = (available / line_width).min(1.0);
+        let centred = (width - line_width * shrink) / 2.0;
         Placement {
             offset: (centred, self.baseline),
             scale: (shrink, shrink),
@@ -775,6 +806,41 @@ mod tests {
     }
 
     #[test]
+    fn an_emoji_fills_its_cells_and_is_centred_in_them() {
+        let font = Font::new(DEFAULT_FONT_FAMILY, 13.0, 2.0).unwrap();
+        let metrics = font.metrics;
+        let expected = metrics.face_height.min(1.95 * metrics.face_width);
+        let mut pixels = Vec::new();
+        // One codepoint in and one outside `is_symbol`, a variation sequence, a skin tone, a ZWJ
+        // sequence and a flag.
+        for emoji in [
+            "\u{1F600}",
+            "\u{1F978}",
+            "\u{2764}\u{FE0F}",
+            "\u{1F44B}\u{1F3FD}",
+            "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}",
+            "\u{1F1F3}\u{1F1F1}",
+        ] {
+            assert_eq!(
+                font.rasterize(emoji, REGULAR, 2, &mut pixels),
+                Some(GlyphKind::Color)
+            );
+            let (first, last) = ink_columns(&font, &pixels, 2);
+            let size = (last + 1 - first).max(ink_height(&font, &pixels, 2)) as f64;
+            // The artwork leaves a margin inside the glyph's box.
+            assert!(
+                size >= 0.88 * expected && size <= expected + 2.0,
+                "{emoji} is {size} across, expected about {expected}"
+            );
+            let middle = (first + last + 1) as f64 / 2.0;
+            assert!(
+                (middle - f64::from(font.cell_width)).abs() <= 1.5,
+                "{emoji} is centred on column {middle}"
+            );
+        }
+    }
+
+    #[test]
     fn powerline_extra_squares_fill_the_cell_height_from_the_left_edge() {
         let font = Font::new(DEFAULT_FONT_FAMILY, 13.0, 2.0).unwrap();
         let mut pixels = Vec::new();
@@ -844,6 +910,41 @@ mod tests {
     }
 
     #[test]
+    fn icons_and_emoji_are_placed_inside_their_bitmap_at_every_size() {
+        for points in 8..=32 {
+            let font = Font::new(DEFAULT_FONT_FAMILY, f64::from(points), 2.0).unwrap();
+            for (constraint, icon) in ['\u{F418}', '\u{F07B}', '\u{F0E7}', '\u{E7A8}']
+                .map(|icon| (Constraint::of(icon).unwrap(), icon))
+                .into_iter()
+                .chain([(Constraint::EMOJI, '\u{1F600}')])
+            {
+                let face = font.icon_face(icon, REGULAR);
+                let line = font.backend.line(face, &icon.to_string()).unwrap();
+                for cells in 1..=2 {
+                    let (width, height) = (font.cell_width * cells, font.cell_height);
+                    let mut pixels = vec![0; (width * height * 4) as usize];
+                    let ink = font
+                        .backend
+                        .with_canvas(&mut pixels, width, height, |canvas| {
+                            font.backend.line_ink(canvas, &line)
+                        })
+                        .unwrap();
+                    let Placement { offset, scale, .. } =
+                        font.constrained(constraint, ink, cells).unwrap();
+                    let inside = |start: f64, size: f64, limit: u32| {
+                        start >= -1e-6 && start + size <= f64::from(limit) + 1e-6
+                    };
+                    assert!(
+                        inside(offset.0, ink.width * scale.0, width)
+                            && inside(offset.1, ink.height * scale.1, height),
+                        "{icon:?} in {cells} cells at {points}pt: {offset:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
     fn a_regular_icon_stays_within_its_cell() {
         let font = Font::new(DEFAULT_FONT_FAMILY, 13.0, 2.0).unwrap();
         let mut pixels = Vec::new();
@@ -864,6 +965,28 @@ mod tests {
             ink_height(&font, &pixels, 1),
             font.cell_height as usize,
             "a vertical line must leave no gap between rows"
+        );
+    }
+
+    #[test]
+    fn cells_and_lines_round_as_ghosttys_do() {
+        // 22.32 by 44.82 pixels, with 1.296 pixel lines.
+        let font = Font::new(DEFAULT_FONT_FAMILY, 18.0, 2.0).unwrap();
+        assert_eq!((font.cell_width, font.cell_height), (22, 45));
+        assert_eq!(font.line_thickness, 2);
+    }
+
+    #[test]
+    fn text_keeps_its_size_in_a_cell_rounded_narrower_than_its_advance() {
+        let font = Font::new(DEFAULT_FONT_FAMILY, 18.0, 2.0).unwrap();
+        for cells in 1..=2 {
+            let width = font.cell_width * cells;
+            let placement = font.centred(font.advance * f64::from(cells), width);
+            assert!((placement.scale.0 - 1.0).abs() < 0.01, "{cells} cells");
+        }
+        assert_eq!(
+            font.centred(font.advance, font.cell_width).scale,
+            (1.0, 1.0)
         );
     }
 
@@ -934,8 +1057,33 @@ mod tests {
         assert_eq!(symbols_name(&font), "SymbolsNF");
     }
 
+    /// The font that draws a Font Awesome icon, which text fonts lack.
     fn symbols_name(font: &Font) -> String {
-        Os::postscript_name(&font.symbols)
+        Os::postscript_name(font.icon_face('\u{F432}', REGULAR))
+    }
+
+    #[test]
+    fn each_icon_comes_from_the_first_font_that_has_it() {
+        let font = Font::new(DEFAULT_FONT_FAMILY, 13.0, 2.0).unwrap();
+        let name = |icon, style| Os::postscript_name(font.icon_face(icon, style));
+        // Monaspace Neon has Powerline separators but no Font Awesome icons.
+        assert_eq!(name('\u{E0C6}', REGULAR), "MonaspaceNeon-Regular");
+        assert_eq!(name('\u{E0C6}', ITALIC), "MonaspaceNeon-Italic");
+        assert_eq!(name('\u{F432}', REGULAR), "SymbolsNF");
+        assert_eq!(name('\u{F432}', ITALIC), "SymbolsNF");
+    }
+
+    #[test]
+    fn a_configured_family_draws_the_icons_the_main_font_has_too() {
+        if !nerd_family_installed() {
+            return;
+        }
+        let font = Font::with_symbols(DEFAULT_FONT_FAMILY, 13.0, 2.0, Some(NERD_FAMILY), &[], &[])
+            .unwrap();
+        assert_eq!(
+            Os::postscript_name(font.icon_face('\u{E0C6}', REGULAR)),
+            "CaskaydiaMonoNFM-Regular"
+        );
     }
 
     /// CI doesn't have Caskaydia; tests that need it skip.

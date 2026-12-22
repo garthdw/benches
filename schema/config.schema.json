@@ -55,7 +55,7 @@
           ]
         },
         "symbols-family": {
-          "description": "The face for private-use icons; unset tries Ghostty's other `font-family` lines, then\nthe main font.",
+          "description": "The first choice for private-use icons. An icon it lacks comes from the main font, then\nGhostty's other `font-family` lines, then the bundled Symbols Nerd Font.",
           "type": [
             "string",
             "null"
