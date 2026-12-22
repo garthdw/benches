@@ -382,6 +382,12 @@ impl Font {
         // Centres the face in the rounded cell.
         let baseline = (face_baseline - (f64::from(cell_height) - face_height) / 2.0).round();
         let baseline_from_top = f64::from(cell_height) - baseline;
+        // Ghostty fits icons to the face's box, which can overhang the rounded cell. A bitmap here
+        // ends at its cells' edges and would clip them, so they fit the part of the box inside.
+        let icon_box_width = advance.min(f64::from(cell_width));
+        let icon_box_height = face_height.min(f64::from(cell_height));
+        let icon_box_y =
+            (baseline - face_baseline).clamp(0.0, f64::from(cell_height) - icon_box_height);
         let line_thickness = (underline_thickness.ceil() as u32).max(1);
         let half_line = f64::from(line_thickness) / 2.0;
         // Room for the second line of a double underline.
@@ -398,10 +404,10 @@ impl Font {
             metrics: Metrics {
                 cell_width: f64::from(cell_width),
                 cell_height: f64::from(cell_height),
-                face_width: advance,
-                face_height,
-                face_y: baseline - face_baseline,
-                icon_height: face_height,
+                face_width: icon_box_width,
+                face_height: icon_box_height,
+                face_y: icon_box_y,
+                icon_height: icon_box_height,
                 icon_height_single: (2.0 * cap_height + face_height) / 3.0,
             },
             break_runs_at_cursor: true,
@@ -507,7 +513,7 @@ impl Font {
     fn centred(&self, line_width: f64, width: u32) -> Placement {
         let width = f64::from(width);
         // The face's own glyphs overhang a cell rounded down from their advance.
-        let overhang = (self.metrics.face_width - self.metrics.cell_width).max(0.0);
+        let overhang = (self.advance - f64::from(self.cell_width)).max(0.0);
         let shrink = ((width + overhang) / line_width).min(1.0);
         // Fallback faces such as CJK are narrower than two terminal cells.
         let centred = (width - line_width * shrink) / 2.0;
@@ -901,6 +907,41 @@ mod tests {
         };
         assert!(width(&roomy, 2) > width(&squeezed, 1) + 2);
         assert!(ink_height(&font, &roomy, 2) > ink_height(&font, &squeezed, 1) + 2);
+    }
+
+    #[test]
+    fn icons_and_emoji_are_placed_inside_their_bitmap_at_every_size() {
+        for points in 8..=32 {
+            let font = Font::new(DEFAULT_FONT_FAMILY, f64::from(points), 2.0).unwrap();
+            for (constraint, icon) in ['\u{F418}', '\u{F07B}', '\u{F0E7}', '\u{E7A8}']
+                .map(|icon| (Constraint::of(icon).unwrap(), icon))
+                .into_iter()
+                .chain([(Constraint::EMOJI, '\u{1F600}')])
+            {
+                let face = font.icon_face(icon, REGULAR);
+                let line = font.backend.line(face, &icon.to_string()).unwrap();
+                for cells in 1..=2 {
+                    let (width, height) = (font.cell_width * cells, font.cell_height);
+                    let mut pixels = vec![0; (width * height * 4) as usize];
+                    let ink = font
+                        .backend
+                        .with_canvas(&mut pixels, width, height, |canvas| {
+                            font.backend.line_ink(canvas, &line)
+                        })
+                        .unwrap();
+                    let Placement { offset, scale, .. } =
+                        font.constrained(constraint, ink, cells).unwrap();
+                    let inside = |start: f64, size: f64, limit: u32| {
+                        start >= -1e-6 && start + size <= f64::from(limit) + 1e-6
+                    };
+                    assert!(
+                        inside(offset.0, ink.width * scale.0, width)
+                            && inside(offset.1, ink.height * scale.1, height),
+                        "{icon:?} in {cells} cells at {points}pt: {offset:?}"
+                    );
+                }
+            }
+        }
     }
 
     #[test]
