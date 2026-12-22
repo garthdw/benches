@@ -1,0 +1,44 @@
+#!/usr/bin/env bash
+# Runs `just check` before a push whose commits touch a file the tests read, going by the `linux`
+# filter in `.github/test-paths.yml`. Turn it on with `git config core.hooksPath .githooks`.
+set -euo pipefail
+
+remote=$1
+
+# The filter's negated pattern names what to skip, and the others add files back. Git's glob
+# pathspecs match as the filter does but lack braces, which bash expands.
+skipped=(.)
+added=()
+set -f
+while read -r pattern; do
+  case $pattern in
+    !*) for glob in $(eval "echo ${pattern#!}"); do skipped+=(":(glob,exclude)$glob"); done ;;
+    *) added+=(":(glob)$pattern") ;;
+  esac
+done < <(sed -n "/^linux:/,/^\$/s/^  - //p" .github/test-paths.yml | tr -d "'")
+set +f
+
+# Following first parents with `-m` counts what a merge brings in.
+changed() {
+  git log -m --first-parent --format= --name-only "$commit" --not --remotes="$remote" -- "$@"
+}
+
+tested=
+while read -r _ commit _ _; do
+  # A deleted branch has an all-zero commit.
+  [[ $commit =~ [^0] ]] || continue
+  files=$(changed "${skipped[@]}" && changed "${added[@]}")
+  [ -n "$files" ] || continue
+  tested=1
+  [ "$commit" = "$(git rev-parse HEAD)" ] ||
+    echo "pre-push: checking the files on disk, which aren't at the pushed commit" >&2
+done
+[ -n "$tested" ] || exit 0
+
+[ -z "$(git status --porcelain)" ] ||
+  echo "pre-push: the checks include uncommitted changes" >&2
+
+# Git points these at this repository, and the tests run git in repositories of their own.
+unset $(git rev-parse --local-env-vars)
+echo "pre-push: running just check; git push --no-verify skips it" >&2
+just check </dev/null >&2
