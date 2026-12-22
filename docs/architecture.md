@@ -46,7 +46,7 @@ flowchart TB
 ```
 
 - **`session.rs`** holds the PTY, the process and the `Session` handle. The actor thread itself is in `actor.rs` (`Actor`, `ResizeDebounce`, `Titles`, `Publisher`).
-- **`clipboard.rs`** holds a clipboard read until the UI answers it. libghostty-vt doesn't say whether OSC 52 or OSC 5522 asked, so `HeldRead` keeps its busy reply and answers in the same protocol.
+- **`clipboard.rs`** holds a clipboard read until the UI answers it. libghostty-vt doesn't say whether OSC 52 or OSC 5522 asked, so `ClipboardRequest` works it out from its busy reply, and answers in the same protocol.
 - **`effects.rs`** holds `SessionEffects`, the terminal's one effect handler. It covers the terminal's replies to the program (queries, OSC 52) and what the program reports (title, folder, bell, notifications, progress, OSC 133 commands). The actor drains it after each write.
 - **`prompt_click.rs`** reads from the raw output how the shell wants to hear of a click at its prompt (`click_events` and `cl` in OSC 133), which libghostty-vt doesn't report. `TerminalInput::click_prompt` acts on it.
 - **Threads**: libghostty types are `!Send`, so a `Terminal` must stay on its actor thread. Everything else talks to it through `Msg` over a channel. `protocol.rs` holds `Msg`, `Event` and `Visibility`. The UI only sees immutable `Arc<Grid>` snapshots, swapped into a mutex slot, with a `generation` counter for change detection.

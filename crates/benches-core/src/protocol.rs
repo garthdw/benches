@@ -3,7 +3,7 @@ use std::process::ExitStatus;
 
 use libghostty_vt::key;
 
-use crate::clipboard::HeldRead;
+use crate::clipboard::ClipboardRequest;
 use crate::config::TerminalSettings;
 use crate::grid::Surface;
 use crate::terminal_input::{KeyInput, PointerInput, PointerPhase, WheelInput};
@@ -38,7 +38,7 @@ pub enum Msg {
     },
     /// The answer to `Event::ClipboardRead`; `None` is a refusal.
     ClipboardReply {
-        read: HeldRead,
+        read: ClipboardRequest,
         text: Option<String>,
     },
     Resize(Surface),
@@ -102,7 +102,7 @@ pub enum Event {
     /// A program wants the clipboard (OSC 52 `?` or 5522); the actor holds its reply until
     /// `Msg::ClipboardReply`.
     ClipboardRead {
-        read: HeldRead,
+        read: ClipboardRequest,
         ask: bool,
     },
     PasteRejected(String),

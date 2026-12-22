@@ -39,7 +39,7 @@ use crate::windows::{
 use crate::workspace::{Project, SavedWorkspace, Slot, Status, Tab, Workspace};
 use anyhow::Context;
 use benches_core::LogErr;
-use benches_core::clipboard::HeldRead;
+use benches_core::clipboard::ClipboardRequest;
 use benches_core::config::{self, OptionAsAlt, Side};
 use benches_core::grid::{ECHO_WAIT, Grid, Metrics, Surface};
 use benches_core::link::{Opener, opener};
@@ -592,7 +592,10 @@ pub(crate) enum Confirm {
     /// A program's OSC 52 write, held until the user agrees to replace the clipboard.
     ClipboardWrite { session: u64, text: String },
     /// A program's clipboard read; it stays blocked until this is answered, even when refused.
-    ClipboardRead { session: u64, read: HeldRead },
+    ClipboardRead {
+        session: u64,
+        read: ClipboardRequest,
+    },
     /// The session whose close waits, and the program it would end, where known.
     Close {
         session: u64,
@@ -675,7 +678,7 @@ fn asks_to_read(confirms: &[Confirm], session: u64) -> bool {
 }
 
 /// Hands the program its clipboard once the UI has read it.
-fn read_clipboard_for(tx: &mut Tx, session: u64, read: HeldRead) {
+fn read_clipboard_for(tx: &mut Tx, session: u64, read: ClipboardRequest) {
     tx.read_clipboard(
         move |state: &mut State, content: &ClipboardContent, _: &mut Tx| {
             answer_clipboard_read(state, session, read, Some(content.text().to_owned()));
@@ -701,7 +704,12 @@ pub(crate) fn dismiss_confirms(
     any
 }
 
-fn answer_clipboard_read(state: &State, session: u64, read: HeldRead, text: Option<String>) {
+fn answer_clipboard_read(
+    state: &State,
+    session: u64,
+    read: ClipboardRequest,
+    text: Option<String>,
+) {
     if let Some(session) = state.workspace.session_by_id(session) {
         session.clipboard_reply(read, text);
     }
@@ -1379,9 +1387,11 @@ mod tests {
     use crate::test_support::*;
     use crate::view::{DRAWER_HEIGHT, RAIL_WIDTH, SIDEBAR_WIDTH};
     use crate::workspace;
+    use benches_core::clipboard::Terminator;
     use benches_core::protocol::{Progress, ProgressKind};
     use benches_core::terminal_input::{Hover, LinkPreview};
     use benches_core::test_support::TEST_SURFACE;
+    use libghostty_vt::effect::ClipboardLocation;
     use rune::{
         Cursor, Env, KeyFallback, KeyModifierState, PhysicalInput, PhysicalKeyCode, PointerButton,
         Runtime, WheelEvent,
@@ -3263,7 +3273,10 @@ mod tests {
     fn pending_read(session: u64) -> Confirm {
         Confirm::ClipboardRead {
             session,
-            read: HeldRead::new(b"\x1b]52;c;\x1b\\"),
+            read: ClipboardRequest::Osc52 {
+                location: ClipboardLocation::Standard,
+                terminator: Terminator::StringTerminator,
+            },
         }
     }
 

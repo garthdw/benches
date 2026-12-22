@@ -22,7 +22,7 @@ use rune::Waker;
 
 use benches_core::LogErr;
 use benches_core::actor::{Actor, store, terminate};
-use benches_core::clipboard::HeldRead;
+use benches_core::clipboard::ClipboardRequest;
 use benches_core::config::Config;
 use benches_core::grid::{Grid, Surface, bundled_terminfo, terminfo_name};
 use benches_core::process::{inspect, shell_directory};
@@ -544,7 +544,7 @@ impl Session {
         self.send(Msg::SearchStep { older });
     }
 
-    pub fn clipboard_reply(&self, read: HeldRead, text: Option<String>) {
+    pub fn clipboard_reply(&self, read: ClipboardRequest, text: Option<String>) {
         self.send(Msg::ClipboardReply { read, text });
     }
 

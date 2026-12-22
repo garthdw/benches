@@ -14,7 +14,7 @@ use libghostty_vt::effect::{
 use libghostty_vt::report::{ColorScheme, SizeReportSize};
 
 use crate::LogErr;
-use crate::clipboard::HeldRead;
+use crate::clipboard::ClipboardRequest;
 use crate::config::{ClipboardAccess, TerminalSettings, Theme};
 use crate::protocol::{Event, ProgramState, Progress, ProgressKind};
 use crate::terminal_input::paste_text;
@@ -174,8 +174,11 @@ impl SessionEffects {
 
 impl effect::OnPtyWrite for SessionEffects {
     fn on_pty_write<'t>(&mut self, _: &'t Terminal<'_>, data: &'t [u8]) {
-        if let Some(ask) = self.holding_read.take() {
-            let read = HeldRead::new(data);
+        // A reply we can't read goes to the program, which would otherwise wait forever.
+        if let Some(ask) = self.holding_read.take()
+            && let Some(read) =
+                ClipboardRequest::from_busy_reply(data).log_err("hold a clipboard read")
+        {
             (self.reported.clipboard).push(Event::ClipboardRead { read, ask });
         } else {
             self.pty.send(data.to_vec()).log_err("queue PTY reply");

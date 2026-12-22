@@ -1,5 +1,6 @@
 use std::path::PathBuf;
 
+use libghostty_vt::effect::ClipboardLocation;
 use rune::TextEdit;
 
 use crate::app::{Confirm, State};
@@ -10,7 +11,7 @@ use crate::session::Session;
 use crate::split::Edge;
 use crate::windows::ReloadToast;
 use crate::workspace::{Project, Status, Tab};
-use benches_core::clipboard::HeldRead;
+use benches_core::clipboard::{ClipboardRequest, Terminator};
 use benches_core::grid::{Grid, GridBuilder, Presentation, new_terminal};
 use benches_core::protocol::{ProgramState, Progress, ProgressKind};
 use benches_core::search::Searcher;
@@ -405,7 +406,10 @@ pub(crate) const SCENES: &[Scene] = &[
         let session = state.session().map_or(0, Session::id);
         state.confirms.push(Confirm::ClipboardRead {
             session,
-            read: HeldRead::new(b"\x1b]52;c;\x1b\\"),
+            read: ClipboardRequest::Osc52 {
+                location: ClipboardLocation::Standard,
+                terminator: Terminator::StringTerminator,
+            },
         });
     }),
     ("config-error", |state| {
