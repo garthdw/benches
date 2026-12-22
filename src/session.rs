@@ -11,7 +11,6 @@ use std::time::{Duration, Instant};
 
 use anyhow::Result;
 use crossbeam_channel::{Receiver, Sender, bounded, unbounded};
-use libghostty_vt::effect::ClipboardLocation;
 use libghostty_vt::key;
 use nix::errno::Errno;
 use nix::fcntl::{FcntlArg, OFlag, fcntl};
@@ -23,6 +22,7 @@ use rune::Waker;
 
 use benches_core::LogErr;
 use benches_core::actor::{Actor, store, terminate};
+use benches_core::clipboard::ClipboardRequest;
 use benches_core::config::Config;
 use benches_core::grid::{Grid, Surface, bundled_terminfo, terminfo_name};
 use benches_core::process::{inspect, shell_directory};
@@ -544,8 +544,8 @@ impl Session {
         self.send(Msg::SearchStep { older });
     }
 
-    pub fn clipboard_reply(&self, location: ClipboardLocation, text: Option<String>) {
-        self.send(Msg::ClipboardReply { location, text });
+    pub fn clipboard_reply(&self, read: ClipboardRequest, text: Option<String>) {
+        self.send(Msg::ClipboardReply { read, text });
     }
 
     /// Ends the process but keeps its last screen.
@@ -875,42 +875,48 @@ mod tests {
     }
 
     #[test]
-    fn a_clipboard_read_is_answered_once_the_ui_replies() {
-        // The tty echoes what `cat` is sent, so the reply shows on the grid.
-        let session = Session::spawn(
-            Some(r#"sh -c 'printf "\\033]52;c;?\\007"; cat'"#),
-            Path::new("/tmp"),
-            &default_config(),
-            true,
-            Arc::new(|| {}),
-        )
-        .unwrap();
-        let location = wait_until(
-            Duration::from_secs(5),
-            || "the read never reached the UI".to_owned(),
-            || match session.next_event() {
-                Some(Event::ClipboardRead {
-                    location,
-                    ask: true,
-                }) => Some(location),
-                _ => None,
-            },
-        );
-        session.clipboard_reply(location, Some("hi".to_owned()));
-        wait_until(
-            Duration::from_secs(5),
-            || {
-                format!(
-                    "the reply never reached the program: {:#?}",
-                    session.grid().lines()
-                )
-            },
-            || {
-                (session.grid().lines().iter())
-                    .any(|line| line.contains("]52;c;aGk="))
-                    .then_some(())
-            },
-        );
+    fn a_clipboard_read_is_answered_in_its_own_protocol_once_the_ui_replies() {
+        for (read, want) in [
+            (r"\\033]52;c;?\\007", "]52;c;aGk="),
+            (
+                r"\\033]5522;type=read:id=r;dGV4dC9wbGFpbg==\\007",
+                "]5522;type=read:status=DATA:id=r:mime=dGV4dC9wbGFpbg==;aGk=",
+            ),
+        ] {
+            // The tty echoes what `cat` is sent, so the reply shows on the grid.
+            let session = Session::spawn(
+                Some(&format!(r#"sh -c 'printf "{read}"; cat'"#)),
+                Path::new("/tmp"),
+                &default_config(),
+                true,
+                Arc::new(|| {}),
+            )
+            .unwrap();
+            let held = wait_until(
+                Duration::from_secs(5),
+                || format!("{read} never reached the UI"),
+                || match session.next_event() {
+                    Some(Event::ClipboardRead { read, ask: true }) => Some(read),
+                    _ => None,
+                },
+            );
+            session.clipboard_reply(held, Some("hi".to_owned()));
+            wait_until(
+                Duration::from_secs(5),
+                || {
+                    format!(
+                        "the reply to {read} never reached the program: {:#?}",
+                        session.grid().lines()
+                    )
+                },
+                || {
+                    let echoed: String = (session.grid().lines().iter())
+                        .map(|line| line.trim_end())
+                        .collect();
+                    echoed.contains(want).then_some(())
+                },
+            );
+        }
     }
 
     #[test]

@@ -1,9 +1,9 @@
 use std::path::PathBuf;
 use std::process::ExitStatus;
 
-use libghostty_vt::effect::ClipboardLocation;
 use libghostty_vt::key;
 
+use crate::clipboard::ClipboardRequest;
 use crate::config::TerminalSettings;
 use crate::grid::Surface;
 use crate::terminal_input::{KeyInput, PointerInput, PointerPhase, WheelInput};
@@ -36,10 +36,9 @@ pub enum Msg {
     SearchStep {
         older: bool,
     },
-    /// The answer to `Event::ClipboardRead`; `None` is a refusal, which the program sees as an
-    /// empty clipboard.
+    /// The answer to `Event::ClipboardRead`; `None` is a refusal.
     ClipboardReply {
-        location: ClipboardLocation,
+        read: ClipboardRequest,
         text: Option<String>,
     },
     Resize(Surface),
@@ -100,10 +99,10 @@ pub enum Event {
         text: String,
         ask: bool,
     },
-    /// A program wants the clipboard (OSC 52 `?`); the actor holds its reply until
+    /// A program wants the clipboard (OSC 52 `?` or 5522); the actor holds its reply until
     /// `Msg::ClipboardReply`.
     ClipboardRead {
-        location: ClipboardLocation,
+        read: ClipboardRequest,
         ask: bool,
     },
     PasteRejected(String),
