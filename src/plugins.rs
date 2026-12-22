@@ -722,17 +722,20 @@ fn spawn_call<T: Send + 'static>(
     }))
 }
 
-pub(crate) fn context(state: &State) -> Context {
-    let info = |project: &Project| ProjectInfo {
+pub(crate) fn project_info(project: &Project) -> ProjectInfo {
+    ProjectInfo {
         root: project.root.clone(),
         name: project.name.clone(),
-    };
+    }
+}
+
+pub(crate) fn context(state: &State) -> Context {
     Context {
-        project: state.workspace.project().map(info),
+        project: state.workspace.project().map(project_info),
         cwd: state.session().and_then(Session::cwd),
         working_directory: state.config.working_directory.clone(),
         platform: std::env::consts::OS.to_owned(),
-        projects: state.workspace.projects.iter().map(info).collect(),
+        projects: state.workspace.projects.iter().map(project_info).collect(),
     }
 }
 
@@ -847,7 +850,6 @@ mod tests {
     use std::path::Path;
 
     use benches_core::config::{Config, Paths};
-    use benches_core::test_support::stub_plugin;
     use rune::{Key, Mods, Runtime};
 
     use super::*;
@@ -988,10 +990,7 @@ esac"#;
 
     /// The stub plugin, loaded from the folder that holds it.
     fn stub() -> (tempfile::TempDir, Vec<Plugin>) {
-        let dir = stub_plugin(MANIFEST, SCRIPT);
-        let (plugins, errors) = plugins::discover(&[dir.path().to_owned()], &[]);
-        assert!(errors.is_empty(), "{errors:?}");
-        (dir, plugins)
+        load_stub(MANIFEST, SCRIPT)
     }
 
     fn last_request(dir: &tempfile::TempDir) -> Request {
@@ -1197,9 +1196,7 @@ esac"#;
         let manifest = MANIFEST.replace("exec = \"run\"", "exec = \"run\"\nmode = \"persistent\"");
         let body = SCRIPT.strip_prefix("read -r line\n").unwrap();
         let script = format!("echo $$ >> pids\nwhile read -r line; do\n{body}\ndone");
-        let dir = stub_plugin(&manifest, &script);
-        let (plugins, errors) = plugins::discover(&[dir.path().to_owned()], &[]);
-        assert!(errors.is_empty(), "{errors:?}");
+        let (dir, plugins) = load_stub(&manifest, &script);
         let mut runtime = palette_runtime();
         runtime.state.fleet.set_plugins(plugins);
         type_and_enter(&mut runtime, "stub feature");
@@ -1339,9 +1336,7 @@ query=$(printf '%s' "$line" | sed 's/.*"query":"\([^"]*\)".*/\1/')
 echo "$query" >> queries
 printf '{{"id":%s,"subjects":[{{"folder":{{"path":"/dev"}}}},{{"folder":{{"path":"/dev/%s-a"}}}},{{"folder":{{"path":"/dev/%s-b"}}}}]}}\n' "$id" "$query" "$query""#
         );
-        let dir = stub_plugin(manifest, &script);
-        let (mut plugins, errors) = plugins::discover(&[dir.path().to_owned()], &[]);
-        assert!(errors.is_empty(), "{errors:?}");
+        let (dir, mut plugins) = load_stub(manifest, &script);
         (dir, plugins.remove(0))
     }
 

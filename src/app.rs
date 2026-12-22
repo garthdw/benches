@@ -3558,15 +3558,6 @@ mod tests {
         assert_eq!(main.shell_request, None);
     }
 
-    fn drag_item(runtime: &mut Runtime<State>, key: &str, to: (f32, f32)) {
-        let (x, y) = runtime.find(key).unwrap();
-        runtime.pointer_down(x, y);
-        runtime.pointer_move((x + to.0) / 2.0, (y + to.1) / 2.0);
-        runtime.pointer_move(to.0, to.1);
-        runtime.pointer_up(to.0, to.1);
-        runtime.frame(2.0 / 60.0);
-    }
-
     #[test]
     fn dragging_the_sidebar_edge_resizes_it_within_bounds() {
         let mut runtime = workspace_runtime();

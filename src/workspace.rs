@@ -174,6 +174,14 @@ impl Project {
             .chain(&mut self.overlay)
     }
 
+    /// Has the project's tabs and panels wake the window `waker` wakes.
+    pub(crate) fn retarget(&self, waker: &rune::Waker) {
+        for retarget in self.tabs().filter_map(|tab| tab.retarget.as_ref()) {
+            retarget.set(waker.clone());
+        }
+        self.dock.retarget(waker);
+    }
+
     pub fn drawer_tab(&self) -> Option<&Tab> {
         self.tray.get(self.drawer).filter(|_| self.drawer_open)
     }
@@ -286,7 +294,7 @@ impl Workspace {
         self.projects.get(self.active)
     }
 
-    fn project_mut(&mut self) -> Option<&mut Project> {
+    pub(crate) fn project_mut(&mut self) -> Option<&mut Project> {
         self.projects.get_mut(self.active)
     }
 

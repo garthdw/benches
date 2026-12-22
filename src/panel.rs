@@ -11,7 +11,7 @@ use benches_core::plugins::{self, PanelFeed, Plugin};
 use benches_core::process::Cancel;
 use benches_plugin::{
     Answer, Context, Effect, Enter, Method, PanelButton, PanelRow, PanelSection, PanelView,
-    ProjectInfo, Request, Response, Tone,
+    Request, Response, Tone,
 };
 use rune::{
     Color, Cx, El, GrowthSpec, Key, KeyEvent, Mods, ScrollSpec, Tx, Waker, col, el, row, text, tok,
@@ -20,12 +20,13 @@ use serde_json::Value;
 
 use crate::app::State;
 use crate::palette::{show_error, spawn_waking};
-use crate::plugins::{context, run_effects};
+use crate::plugins::{context, project_info, run_effects};
 use crate::session::Retarget;
 use crate::view::{
     TAB_MAX_WIDTH, TAB_STRIP_HEIGHT, danger, pill, reactive, resize_grip, sidebar_metrics, success,
     warning,
 };
+use crate::workspace::Project;
 
 pub(crate) const DOCK_WIDTH: f32 = 320.0;
 const DOCK_WIDTHS: (f32, f32) = (240.0, 1200.0);
@@ -175,47 +176,30 @@ impl OpenPanel {
         rows.find(|(_, row)| row.key == name.key)
     }
 
-    fn select(&mut self, name: &RowName) {
-        self.selected = Some(name.clone());
-        self.place_selected();
-    }
-
-    fn place_selected(&mut self) {
-        let found = self.selected.as_ref().and_then(|name| self.find(name));
-        if let Some((at, _)) = found {
-            self.selected_at = at;
-        }
-    }
-
     /// The row before or after the selected one, or after the place it went from, and the last or
     /// first without one.
     fn next(&self, back: bool) -> Option<RowName> {
-        let mut rows = self.rows();
-        let selected = self.selected.as_ref();
-        let at = selected.and_then(|name| rows.iter().position(|row| row == name));
-        let gap = || {
-            let name = selected?;
-            let start = rows.iter().position(|row| row.section == name.section)?;
-            let count = (rows.iter().filter(|row| row.section == name.section)).count();
-            Some(start + self.selected_at.min(count))
-        };
-        let last = rows.len().checked_sub(1)?;
-        let next = match (back, at, gap()) {
-            (true, at, gap) if let Some(at) = at.or(gap) => at.checked_sub(1)?,
-            (true, ..) => last,
-            (false, Some(at), _) => at + 1,
-            // The row after the gap is in its place.
-            (false, None, gap) => gap.unwrap_or(0).min(last),
-        };
-        (next <= last).then(|| rows.swap_remove(next))
-    }
-
-    /// The rows' names in order.
-    fn rows(&self) -> Vec<RowName> {
         let sections = self.view.iter().flat_map(|view| &view.sections);
-        sections
-            .flat_map(|section| section.rows.iter().map(|row| RowName::of(section, row)))
-            .collect()
+        let rows: Vec<_> = sections
+            .flat_map(|section| section.rows.iter().map(move |row| (section, row)))
+            .collect();
+        let last = rows.len().checked_sub(1)?;
+        let place = self.selected.as_ref().and_then(|name| {
+            let is_in = |(section, _): &(&PanelSection, &PanelRow)| section.id == name.section;
+            let start = rows.iter().position(is_in)?;
+            let count = rows.iter().copied().filter(is_in).count();
+            Some((name, start + self.selected_at.min(count)))
+        });
+        let next = match place {
+            None if back => last,
+            None => 0,
+            Some((_, at)) if back => at.checked_sub(1)?,
+            Some((name, at)) if self.find(name).is_some() => at + 1,
+            // The row after one that went is in its place.
+            Some((_, at)) => at.min(last),
+        };
+        rows.get(next)
+            .map(|(section, row)| RowName::of(section, row))
     }
 
     /// Takes what the plugin answered and pushed, adding the effects it asked for to `effects`.
@@ -241,7 +225,10 @@ impl OpenPanel {
             let change = feed.update(&mut self.view);
             if change.changed {
                 self.lines = lines(self.view.as_ref());
-                self.place_selected();
+                let found = self.selected.as_ref().and_then(|name| self.find(name));
+                if let Some((at, _)) = found {
+                    self.selected_at = at;
+                }
                 self.error = None;
             }
             changed |= change.changed || change.error.is_some() || change.ended.is_some();
@@ -263,7 +250,7 @@ impl OpenPanel {
     }
 
     fn answered(&mut self, response: Result<Response>, effects: &mut Vec<Effect>) {
-        let error = match response.map(|response| response.answer) {
+        self.error = match response.map(|response| response.answer) {
             Ok(Answer::Effects(answered)) => {
                 effects.extend(answered);
                 None
@@ -274,7 +261,6 @@ impl OpenPanel {
             }
             Err(error) => Some(format!("{error:#}")),
         };
-        self.error = error;
     }
 }
 
@@ -317,8 +303,7 @@ fn shown(state: &State) -> Option<&OpenPanel> {
 }
 
 fn shown_mut(state: &mut State) -> Option<&mut OpenPanel> {
-    let active = state.workspace.active;
-    (state.workspace.projects.get_mut(active)?.dock).shown_mut()
+    state.workspace.project_mut()?.dock.shown_mut()
 }
 
 fn focus(state: &State, tx: &mut Tx) {
@@ -329,8 +314,7 @@ fn focus(state: &State, tx: &mut Tx) {
 
 /// Shows the panel at `index` of the active project's dock, with the keys.
 fn show(state: &mut State, index: usize, tx: &mut Tx) {
-    let active = state.workspace.active;
-    if let Some(project) = state.workspace.projects.get_mut(active)
+    if let Some(project) = state.workspace.project_mut()
         && index < project.dock.panels.len()
     {
         project.dock.shown = index;
@@ -358,19 +342,20 @@ pub(crate) fn cycle_focus(state: &mut State, tx: &mut Tx) {
 /// Closes the active project's panel `toggle` names if it shows, else shows it with the keys,
 /// opening it first if it isn't.
 pub(crate) fn toggle_panel(state: &mut State, toggle: &PanelToggle, tx: &mut Tx) {
-    let active = state.workspace.active;
-    let Some(project) = state.workspace.projects.get_mut(active) else {
+    let Some(project) = state.workspace.project() else {
         return show_error(state, &anyhow!("No project to show {} for", toggle.title));
     };
-    match project.dock.position(toggle) {
-        Some(index) if index == project.dock.shown => project.dock.close(index),
+    let dock = &project.dock;
+    match dock.position(toggle) {
+        Some(index) if index == dock.shown => close_shown(state),
         Some(index) => show(state, index, tx),
-        None => match open(state, toggle, active) {
+        None => match open(state, toggle, project) {
             Ok(panel) => {
-                let panels = &mut state.workspace.projects[active].dock.panels;
-                panels.push(panel);
-                let last = panels.len() - 1;
-                show(state, last, tx);
+                let index = dock.panels.len();
+                if let Some(project) = state.workspace.project_mut() {
+                    project.dock.panels.push(panel);
+                }
+                show(state, index, tx);
             }
             Err(error) => show_error(state, &error),
         },
@@ -378,8 +363,7 @@ pub(crate) fn toggle_panel(state: &mut State, toggle: &PanelToggle, tx: &mut Tx)
 }
 
 fn close_shown(state: &mut State) {
-    let active = state.workspace.active;
-    if let Some(project) = state.workspace.projects.get_mut(active) {
+    if let Some(project) = state.workspace.project_mut() {
         project.dock.close(project.dock.shown);
     }
 }
@@ -396,23 +380,13 @@ fn reopen_shown(state: &mut State, tx: &mut Tx) {
 /// Opens the panel at `index` of project `project`'s dock again, in its place, or closes it if
 /// its plugin no longer has it.
 fn reopen(state: &mut State, project: usize, index: usize) {
-    let panel = |state: &State| {
-        Some(
-            state
-                .workspace
-                .projects
-                .get(project)?
-                .dock
-                .panels
-                .get(index)?
-                .toggle
-                .clone(),
-        )
-    };
-    let Some(toggle) = panel(state) else {
+    let Some(owner) = state.workspace.projects.get(project) else {
         return;
     };
-    let opened = open(state, &toggle, project).log_err("reopen a plugin's panel");
+    let Some(old) = owner.dock.panels.get(index) else {
+        return;
+    };
+    let opened = open(state, &old.toggle, owner).log_err("reopen a plugin's panel");
     let dock = &mut state.workspace.projects[project].dock;
     match opened {
         Some(mut opened) => {
@@ -425,12 +399,9 @@ fn reopen(state: &mut State, project: usize, index: usize) {
     }
 }
 
-/// Asks the plugin, off the UI thread, to open a panel for project `project`, waking the window
+/// Asks the plugin, off the UI thread, to open a panel for `project`, waking the window
 /// with each view it pushes.
-fn open(state: &State, toggle: &PanelToggle, project: usize) -> Result<OpenPanel> {
-    let Some(project) = state.workspace.projects.get(project) else {
-        bail!("No project to show {} for", toggle.title);
-    };
+fn open(state: &State, toggle: &PanelToggle, project: &Project) -> Result<OpenPanel> {
     let plugins = state.fleet.plugins();
     let declared = plugins.iter().enumerate().find_map(|(index, plugin)| {
         let mut panels = panels_of(plugin);
@@ -447,10 +418,7 @@ fn open(state: &State, toggle: &PanelToggle, project: usize) -> Result<OpenPanel
     let request = Request {
         method: Method::Open,
         context: Context {
-            project: Some(ProjectInfo {
-                root: project.root.clone(),
-                name: project.name.clone(),
-            }),
+            project: Some(project_info(project)),
             cwd: (project.active_tab()).and_then(|tab| tab.session.cwd()),
             ..context(state)
         },
@@ -563,11 +531,12 @@ fn select(state: &mut State, name: &RowName, tx: &mut Tx) -> bool {
     let Some(panel) = shown_mut(state) else {
         return false;
     };
-    let Some((_, row)) = panel.find(name) else {
+    let Some((at, row)) = panel.find(name) else {
         return false;
     };
     let does = row.select.clone().map(|select| (select, row.data.clone()));
-    panel.select(name);
+    panel.selected = Some(name.clone());
+    panel.selected_at = at;
     let Some((select, data)) = does else {
         return false;
     };
@@ -624,10 +593,10 @@ pub(crate) fn dock(state: &State, cx: &Cx<State>, theme: &tok::Theme) -> Option<
     let (_, sidebar_width, _) = sidebar_metrics(state);
     let room = cx.window_size().0 - sidebar_width - TERMINALS_MIN_WIDTH;
     let width = state.dock_width.min(room).max(DOCK_WIDTHS.0);
-    let view = panel.view.as_ref();
-    let status = view
-        .and_then(|view| view.status.clone())
-        .or_else(|| (view.is_none() && panel.ended.is_none()).then(|| "Loading…".to_owned()));
+    let status = match &panel.view {
+        Some(view) => view.status.clone(),
+        None => panel.ended.is_none().then(|| "Loading…".to_owned()),
+    };
     let status = status.map(|status| {
         note("panel-status").child(text(status).color(theme.text_secondary).truncate())
     });
@@ -852,7 +821,6 @@ fn tone_color(theme: &tok::Theme, tone: Tone) -> Color {
 mod tests {
     use std::time::Duration;
 
-    use benches_core::test_support::stub_plugin;
     use rune::Runtime;
 
     use super::*;
@@ -936,9 +904,7 @@ done"#;
 
     /// `runtime` with the stub plugin loaded.
     fn stub_in(runtime: Runtime<State>) -> (tempfile::TempDir, Runtime<State>) {
-        let dir = stub_plugin(MANIFEST, SCRIPT);
-        let (plugins, errors) = plugins::discover(&[dir.path().to_owned()], &[]);
-        assert!(errors.is_empty(), "{errors:?}");
+        let (dir, plugins) = load_stub(MANIFEST, SCRIPT);
         runtime.state.fleet.set_plugins(plugins);
         (dir, runtime)
     }
@@ -1195,10 +1161,7 @@ done"#;
         assert_eq!(dock_width(&runtime), Some(DOCK_WIDTH));
         let mut drag = |by: f32| {
             let (x, y) = runtime.find("dock-resize").unwrap();
-            runtime.pointer_down(x, y);
-            runtime.pointer_move(x + by / 2.0, y);
-            runtime.pointer_move(x + by, y);
-            runtime.pointer_up(x + by, y);
+            drag_item(&mut runtime, "dock-resize", (x + by, y));
             settle(&mut runtime);
             dock_width(&runtime).unwrap()
         };
@@ -1321,8 +1284,7 @@ done"#;
     fn the_command_centre_offers_a_toggle_for_each_panel_that_applies() {
         let manifest =
             MANIFEST.replace("title = \"Log\"", "title = \"Log\"\nfiles = [\"nothing\"]");
-        let dir = stub_plugin(&manifest, SCRIPT);
-        let (plugins, _) = plugins::discover(&[dir.path().to_owned()], &[]);
+        let (_dir, plugins) = load_stub(&manifest, SCRIPT);
         let state = workspace_state();
         let here = Here {
             workspace: &state.workspace,

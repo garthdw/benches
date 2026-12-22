@@ -4,6 +4,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use benches_core::config::Config;
+use benches_core::plugins::{self, Plugin};
 pub(crate) use benches_core::test_support::{wait_for_pid, wait_for_pid_exit, wait_until};
 use rune::{Chord, ChordKey, ChordMod, Env, Key, KeyEvent, KeyPlatform, Mods, Runtime, Waker};
 
@@ -61,6 +62,15 @@ pub(crate) fn click(runtime: &mut Runtime<State>, key: &str) {
     runtime.pointer_down(x, y);
     runtime.pointer_up(x, y);
     runtime.frame(1.0 / 60.0);
+}
+
+pub(crate) fn drag_item(runtime: &mut Runtime<State>, key: &str, to: (f32, f32)) {
+    let (x, y) = runtime.find(key).unwrap();
+    runtime.pointer_down(x, y);
+    runtime.pointer_move((x + to.0) / 2.0, (y + to.1) / 2.0);
+    runtime.pointer_move(to.0, to.1);
+    runtime.pointer_up(to.0, to.1);
+    runtime.frame(2.0 / 60.0);
 }
 
 pub(crate) fn hover(runtime: &mut Runtime<State>, key: &str) {
@@ -181,6 +191,14 @@ pub(crate) fn second_window(fleet: &Fleet, window: WindowId) -> Runtime<State> {
     };
     state.fleet.register(window, Arc::new(|| {}));
     runtime_with(state)
+}
+
+/// `benches_core::test_support::stub_plugin`, loaded from the folder that holds it.
+pub(crate) fn load_stub(manifest: &str, script: &str) -> (tempfile::TempDir, Vec<Plugin>) {
+    let directory = benches_core::test_support::stub_plugin(manifest, script);
+    let (plugins, errors) = plugins::discover(&[directory.path().to_owned()], &[]);
+    assert!(errors.is_empty(), "{errors:?}");
+    (directory, plugins)
 }
 
 /// Stands in for the login shell, so no real `wt` runs. It records its arguments and runs `body`.
