@@ -2,7 +2,7 @@
 //! into a window of their own. Rune carries the drag between windows, so each window says what a
 //! drop on it does, and the window that has the item lets go of it.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use rune::{Cursor, Cx, DragPayload, El, PayloadDragOutcome, PayloadHover, PointerEvent, Tx, tok};
@@ -32,6 +32,8 @@ pub(crate) enum Item {
 pub(crate) struct Carried {
     pub(crate) item: Item,
     pub(crate) label: String,
+    /// The folder a tab's shell was in when the drag began.
+    folder: Option<PathBuf>,
 }
 
 /// A drag that started in this window.
@@ -49,8 +51,10 @@ pub(crate) enum Place {
     Split(u64, Edge),
     /// Shows the tab alone in the shown project.
     Strip,
-    /// Takes the tab into the project for its own folder.
-    Sidebar,
+    /// Moves the tab to the project at this place in the sidebar.
+    Project(usize),
+    /// Opens a project for the tab's folder.
+    NewProject,
     /// Takes the project in.
     Window,
     /// Gives the project a window of its own.
@@ -70,6 +74,11 @@ pub(crate) struct DropAreas {
     strip: [f32; 4],
     pub(crate) projects: Rc<[Span]>,
     pub(crate) tabs: Rc<[Span]>,
+    /// The folder the sidebar offers to open a project for, while a tab from a folder without one
+    /// is dragged over this window.
+    pub(crate) new_project: Option<PathBuf>,
+    /// Where the zone that offers it starts, once drawn. Projects scroll under it.
+    new_project_top: Option<f32>,
     /// Each terminal shown, by session.
     panes: Vec<(u64, [f32; 4])>,
 }
@@ -91,11 +100,16 @@ impl DropAreas {
             strip: cx.layout("tab-strip").unwrap_or_default(),
             projects: List::Projects.spans(cx, state.workspace.projects.len()),
             tabs: List::Tabs.spans(cx, tabs),
+            new_project: (sidebar_width > 0.0)
+                .then(|| new_project_folder(state, cx))
+                .flatten(),
+            new_project_top: cx.window_layout(NEW_PROJECT).map(|[_, top, ..]| top),
             panes,
         }
     }
 
-    fn place(&self, state: &State, item: &Item, point: [f32; 2]) -> Option<Place> {
+    fn place(&self, state: &State, carried: &Carried, point: [f32; 2]) -> Option<Place> {
+        let item = &carried.item;
         let grab = state.dragging.as_ref().map(|dragging| dragging.grab);
         match (item, grab) {
             (Item::Project(_), None) => Some(Place::Window),
@@ -107,10 +121,35 @@ impl DropAreas {
                 let reorder = Reorder::new(List::Projects, index, point[1] - grab, &self.projects)?;
                 Some(Place::Reorder(reorder))
             }
+            (Item::Tab(session) | Item::Pane(session), _) if self.over_sidebar(point) => {
+                self.project_place(state, *session, carried.folder.as_deref()?, point[1])
+            }
             (Item::Tab(session) | Item::Pane(session), _) => self
                 .split(state, *session, point)
-                .or_else(|| self.beside_panes(state, item, *session, grab, point)),
+                .or_else(|| self.on_strip(state, item, *session, grab, point)),
         }
+    }
+
+    /// Whether `point` is in the sidebar below its title bar, which a drag along the tab strip may
+    /// stray into.
+    fn over_sidebar(&self, [x, y]: [f32; 2]) -> bool {
+        let [_, top, _, height] = self.strip;
+        x < self.sidebar_width && y >= top + height
+    }
+
+    /// Where a tab let go in the sidebar at `y` goes: the project there, else the one for its
+    /// `folder`, unless it is in that project already.
+    fn project_place(&self, state: &State, session: u64, folder: &Path, y: f32) -> Option<Place> {
+        let pointed = if self.new_project_top.is_some_and(|top| y >= top) {
+            None
+        } else {
+            self.projects.iter().position(|span| y < span.end())
+        };
+        let Some(index) = pointed.or_else(|| state.workspace.project_index(folder)) else {
+            return self.new_project.is_some().then_some(Place::NewProject);
+        };
+        let home = state.workspace.locate(session).map(|(home, _)| home);
+        (home != Some(index)).then_some(Place::Project(index))
     }
 
     /// The pane at `point` that the tab running `dragged` would split, and its nearest edge.
@@ -123,7 +162,7 @@ impl DropAreas {
         Some(Place::Split(pane, edge))
     }
 
-    fn beside_panes(
+    fn on_strip(
         &self,
         state: &State,
         item: &Item,
@@ -132,7 +171,6 @@ impl DropAreas {
         point: [f32; 2],
     ) -> Option<Place> {
         match (item, grab) {
-            (_, None) if point[0] < self.sidebar_width => Some(Place::Sidebar),
             (_, None) => Some(Place::Strip),
             (Item::Pane(_), Some(_)) => Edge::nearest(point, self.strip).map(|_| Place::Strip),
             (_, Some([grab, _])) => {
@@ -148,10 +186,14 @@ impl DropAreas {
 pub(crate) fn draggable(source: El, item: Item, label: &str) -> El {
     let label = label.to_owned();
     source
-        .on_drag_payload(move |_: &State| {
+        .on_drag_payload(move |state: &State| {
             Some(DragPayload::new(Carried {
                 item: item.clone(),
                 label: label.clone(),
+                folder: match item {
+                    Item::Project(_) => None,
+                    Item::Tab(session) | Item::Pane(session) => state.workspace.tab_folder(session),
+                },
             }))
         })
         .drag_preview_opacity(0.0)
@@ -179,18 +221,32 @@ pub(crate) fn drop_target(
             move |state: &mut State, hover: &PayloadHover, tx: &mut Tx| {
                 let carried = hover.payload().downcast_ref::<Carried>();
                 state.drop_place = carried.zip(hover.point()).and_then(|(carried, point)| {
-                    hover_areas.place(state, &carried.item, [point.window_x, point.window_y])
+                    hover_areas.place(state, carried, [point.window_x, point.window_y])
                 });
                 tx.animated();
             },
         )
         .on_payload_drop_as(
             move |state: &mut State, carried: &Carried, point: PointerEvent, tx: &mut Tx| {
-                drop_item(state, &areas, &carried.item, point, tx);
+                drop_item(state, &areas, carried, point, tx);
             },
         )
         .children(drop_highlight(state, cx, Place::Window))
         .children(dragged_label(state, cx, theme))
+}
+
+/// The element that takes a dragged tab into a project of its own.
+pub(crate) const NEW_PROJECT: &str = "new-project";
+
+fn new_project_folder(state: &State, cx: &Cx<State>) -> Option<PathBuf> {
+    let drag = cx.active_app_drag()?;
+    drag.pointer()?;
+    let folder = (drag.payload().downcast_ref::<Carried>()?.folder).clone()?;
+    state
+        .workspace
+        .project_index(&folder)
+        .is_none()
+        .then_some(folder)
 }
 
 /// Covers what would take the dragged item, if that is `place`.
@@ -221,16 +277,22 @@ fn dragged_label(state: &State, cx: &Cx<State>, theme: &tok::Theme) -> Option<El
     )
 }
 
-fn drop_item(state: &mut State, areas: &DropAreas, item: &Item, point: PointerEvent, tx: &mut Tx) {
+fn drop_item(
+    state: &mut State,
+    areas: &DropAreas,
+    carried: &Carried,
+    point: PointerEvent,
+    tx: &mut Tx,
+) {
     let point = [point.window_x, point.window_y];
-    let Some(place) = areas.place(state, item, point) else {
+    let Some(place) = areas.place(state, carried, point) else {
         return;
     };
     if state.dragging.is_none() {
-        take_in(state, item, place);
+        take_in(state, carried, place);
         return;
     }
-    match (place, item) {
+    match (place, &carried.item) {
         (Place::Reorder(reorder), _) => reorder.drop(state, tx),
         (Place::NewWindow, Item::Project(root)) => {
             if let Some(index) = state.workspace.project_index(root) {
@@ -245,6 +307,12 @@ fn drop_item(state: &mut State, areas: &DropAreas, item: &Item, point: PointerEv
                 tx.instant();
             }
         }
+        (Place::Project(_) | Place::NewProject, Item::Tab(session) | Item::Pane(session)) => {
+            if let Some(root) = joined_root(state, carried, place) {
+                state.workspace.move_tab_to_project(*session, root);
+                tx.instant();
+            }
+        }
         (Place::Strip, Item::Pane(session)) => {
             if let Some((_, Slot::Tab(index))) = state.workspace.locate(*session) {
                 state.workspace.unsplit_tab(index);
@@ -256,22 +324,30 @@ fn drop_item(state: &mut State, areas: &DropAreas, item: &Item, point: PointerEv
     }
 }
 
-/// Asks the window `item` is in to send it here.
-fn take_in(state: &mut State, item: &Item, place: Place) {
-    if let (Place::Split(pane, edge), Item::Tab(session) | Item::Pane(session)) = (place, item) {
+/// The folder of the project that a tab dropped at `place` joins.
+fn joined_root(state: &State, carried: &Carried, place: Place) -> Option<PathBuf> {
+    match place {
+        Place::Split(..) | Place::Strip => state.active_root(),
+        Place::Project(index) => (state.workspace.projects.get(index)).map(|it| it.root.clone()),
+        Place::NewProject => carried.folder.clone(),
+        Place::Reorder(_) | Place::Window | Place::NewWindow => None,
+    }
+}
+
+/// Asks the window the dragged item is in to send it here.
+fn take_in(state: &mut State, carried: &Carried, place: Place) {
+    if let (Place::Split(pane, edge), Item::Tab(session) | Item::Pane(session)) =
+        (place, &carried.item)
+    {
         state.arriving = Some(Arriving {
             session: *session,
             pane,
             edge,
         });
     }
-    let root = match place {
-        Place::Split(..) | Place::Strip => state.active_root(),
-        _ => None,
-    };
     state.fleet.ask_for_dropped(Destination {
         window: state.window,
-        root,
+        root: joined_root(state, carried, place),
     });
 }
 

@@ -10,7 +10,7 @@ use rune::{Chord, ChordKey, ChordMod, Env, Key, KeyEvent, KeyPlatform, Mods, Run
 
 use crate::app::{State, on_key, poll};
 use crate::keymap::Command;
-use crate::scenes::show_workspace_scene;
+use crate::scenes::{show_crowded_scene, show_workspace_scene};
 use crate::view::view;
 use crate::windows::{Fleet, WindowId};
 use crate::workspace::{Project, Workspace};
@@ -43,6 +43,14 @@ pub(crate) fn workspace_state() -> State {
 
 pub(crate) fn workspace_runtime() -> Runtime<State> {
     runtime_with(workspace_state())
+}
+
+pub(crate) fn crowded_runtime(size: (f32, f32)) -> Runtime<State> {
+    let mut state = State::default();
+    show_crowded_scene(&mut state);
+    let mut runtime = runtime_sized(state, size);
+    settle(&mut runtime);
+    runtime
 }
 
 pub(crate) fn palette_runtime() -> Runtime<State> {

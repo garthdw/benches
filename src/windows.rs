@@ -43,7 +43,7 @@ struct Windows {
 /// Where an item dragged into another window goes.
 pub(crate) struct Destination {
     pub(crate) window: WindowId,
-    /// The folder of the project it joins there, unless it stays with its own.
+    /// The folder of the project a tab joins there, or opens if there is none.
     pub(crate) root: Option<PathBuf>,
 }
 
@@ -479,21 +479,16 @@ fn hand_to(state: &State, window: WindowId, project: Project) {
     }
 }
 
-/// Takes the tab running `session` out of this window, in a project for the same folder. A
-/// project's only tab takes the project along.
+/// Takes the tab running `session` out of this window, as `Workspace::detach_tab` does.
 fn release_tab(state: &mut State, session: u64) -> Option<Project> {
-    let (index, Slot::Tab(tab)) = state.workspace.locate(session)? else {
+    let (index, Slot::Tab(_)) = state.workspace.locate(session)? else {
         return None;
     };
-    let project = state.workspace.projects.get(index)?;
-    if project.tabs.len() < 2 {
+    if state.workspace.projects.get(index)?.tabs.len() == 1 {
         return release_project(state, index);
     }
-    let root = project.root.clone();
     release_confirms(state, &[session]);
-    state.workspace.select_project(index);
-    let tab = state.workspace.take_tab(tab)?;
-    Some(Project::new(root, vec![tab]))
+    state.workspace.detach_tab(session)
 }
 
 /// Takes project `index` out of this window.

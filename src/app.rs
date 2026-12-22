@@ -3928,11 +3928,15 @@ mod tests {
         into.frame(4.0 / 60.0);
     }
 
+    fn pick_up(runtime: &mut Runtime<State>, key: &str) {
+        let (x, y) = runtime.find(key).unwrap();
+        runtime.pointer_down(x, y);
+        runtime.pointer_move(x + 20.0, y + 10.0);
+        runtime.frame(1.0 / 60.0);
+    }
+
     fn carry_into(from: &mut Runtime<State>, key: &str, into: &mut Runtime<State>, to: (f32, f32)) {
-        let (x, y) = from.find(key).unwrap();
-        from.pointer_down(x, y);
-        from.pointer_move(x + 20.0, y + 10.0);
-        from.frame(1.0 / 60.0);
+        pick_up(from, key);
         from.pointer_leave();
         from.frame(2.0 / 60.0);
         into.pointer_move(to.0, to.1);
@@ -3952,6 +3956,8 @@ mod tests {
     }
 
     const STRIP: (f32, f32) = (SIDEBAR_WIDTH + 500.0, 18.0);
+    /// Below the projects in the sidebar.
+    const BLANK_SIDEBAR: (f32, f32) = (60.0, 400.0);
 
     #[test]
     fn a_tab_dropped_on_another_windows_strip_joins_the_project_shown_there() {
@@ -3990,10 +3996,182 @@ mod tests {
     fn a_tab_dropped_on_another_windows_sidebar_keeps_its_own_folder() {
         let (mut main, mut second) = two_windows();
         let (moved, root) = (sessions(&main)[1], main.state.active_root());
-        drag_between(&mut main, "tab-1", &mut second, (60.0, 400.0));
+        drag_between(&mut main, "tab-1", &mut second, BLANK_SIDEBAR);
         assert_eq!(second.state.workspace.projects.len(), 2);
         assert_eq!(second.state.active_root(), root);
         assert_eq!(second.state.session().map(Session::id), Some(moved));
+    }
+
+    #[test]
+    fn a_tab_dropped_on_a_project_in_another_windows_sidebar_joins_it() {
+        let (mut main, mut second) = two_windows();
+        let (moved, there) = (sessions(&main)[1], sessions(&second)[0]);
+        let onto = second.find("project-0").unwrap();
+        drag_between(&mut main, "tab-1", &mut second, onto);
+        assert_eq!(second.state.workspace.projects.len(), 1);
+        assert_eq!(sessions(&second), [there, moved]);
+    }
+
+    fn roots(runtime: &Runtime<State>) -> Vec<&Path> {
+        let projects = &runtime.state.workspace.projects;
+        projects.iter().map(|it| it.root.as_path()).collect()
+    }
+
+    #[test]
+    fn a_tab_dropped_on_a_project_in_the_sidebar_joins_it() {
+        let mut runtime = workspace_runtime();
+        let before = sessions(&runtime);
+        let root = runtime.state.active_root();
+        let onto = runtime.find("project-1").unwrap();
+        drag_item(&mut runtime, "tab-1", onto);
+        assert_eq!(sessions(&runtime), [before[0], before[2]]);
+        let workspace = &runtime.state.workspace;
+        assert_eq!((workspace.active, workspace.projects[1].tabs.len()), (1, 3));
+        let moved = workspace.active_tab().unwrap();
+        assert_eq!(moved.session.id(), before[1]);
+        assert_eq!(moved.cwd, root, "it restarts where it was");
+        assert_eq!(shown(&runtime), [before[1]]);
+    }
+
+    #[test]
+    fn a_pane_dropped_on_a_project_in_the_sidebar_leaves_its_split() {
+        let mut runtime = workspace_runtime();
+        let before = sessions(&runtime);
+        drag_item(&mut runtime, "tab-2", (930.0, 320.0));
+        settle(&mut runtime);
+        let onto = runtime.find("project-1").unwrap();
+        drag_grip(&mut runtime, before[2], onto);
+        let workspace = &runtime.state.workspace;
+        assert!(workspace.projects[0].splits.is_empty());
+        assert_eq!(workspace.active, 1);
+        assert_eq!(runtime.state.session().map(Session::id), Some(before[2]));
+    }
+
+    #[test]
+    fn a_projects_last_tab_dropped_on_another_closes_the_project() {
+        let mut runtime = workspace_runtime();
+        let site = runtime.state.workspace.projects[1].root.clone();
+        runtime.state.workspace.projects[0].tabs.truncate(1);
+        let moved = sessions(&runtime)[0];
+        runtime.frame(1.0 / 60.0);
+        let onto = runtime.find("project-1").unwrap();
+        drag_item(&mut runtime, "tab-0", onto);
+        assert_eq!(roots(&runtime), [site]);
+        assert_eq!(runtime.state.session().map(Session::id), Some(moved));
+    }
+
+    /// Starts dragging `key`, and answers where the zone that opens a project shows, if it does.
+    fn new_project_zone(runtime: &mut Runtime<State>, key: &str) -> Option<(f32, f32)> {
+        pick_up(runtime, key);
+        settle(runtime);
+        runtime.find("new-project")
+    }
+
+    #[test]
+    fn a_tab_from_a_folder_without_a_project_is_offered_a_new_one() {
+        let mut runtime = workspace_runtime();
+        let moved = sessions(&runtime)[1];
+        runtime.state.workspace.projects[0].tabs[1].cwd = Some("/usr/bin".into());
+        assert!(runtime.find("new-project").is_none());
+        let zone = new_project_zone(&mut runtime, "tab-1").unwrap();
+        let [_, last_top, _, last_height] = runtime.presented("project-1").unwrap().0;
+        let [_, zone_top, ..] = runtime.presented("new-project").unwrap().0;
+        assert!(zone_top >= last_top + last_height, "covers the projects");
+        runtime.pointer_move(zone.0, zone.1);
+        settle(&mut runtime);
+        assert!(runtime.find("drop-highlight").is_some());
+        runtime.pointer_up(zone.0, zone.1);
+        settle(&mut runtime);
+        assert!(runtime.find("new-project").is_none());
+        let opened = runtime.state.workspace.project().unwrap();
+        assert_eq!(
+            (opened.name.as_str(), opened.root.as_path()),
+            ("bin", Path::new("/usr/bin"))
+        );
+        assert_eq!(runtime.state.workspace.projects.len(), 3);
+        assert_eq!(runtime.state.session().map(Session::id), Some(moved));
+    }
+
+    #[test]
+    fn a_crowded_sidebar_keeps_the_new_project_zone_in_view() {
+        let mut runtime = crowded_runtime((700.0, 300.0));
+        let projects = runtime.state.workspace.projects.len();
+        let tab = runtime.state.workspace.projects[0].active_tab;
+        runtime.state.workspace.projects[0].tabs[tab].cwd = Some("/usr/bin".into());
+        let zone = new_project_zone(&mut runtime, &format!("tab-{tab}")).unwrap();
+        assert!(zone.1 < 300.0, "{zone:?}");
+        let last = runtime.presented("project-13").unwrap().0;
+        assert!(last[1] > zone.1, "{last:?} is scrolled out of view");
+        runtime.pointer_move(zone.0, zone.1);
+        settle(&mut runtime);
+        runtime.pointer_up(zone.0, zone.1);
+        settle(&mut runtime);
+        assert_eq!(runtime.state.workspace.projects.len(), projects + 1);
+        assert_eq!(runtime.state.active_root(), Some("/usr/bin".into()));
+    }
+
+    #[test]
+    fn a_tab_whose_folder_has_a_project_is_offered_no_new_one() {
+        let mut runtime = workspace_runtime();
+        assert_eq!(new_project_zone(&mut runtime, "tab-1"), None);
+    }
+
+    #[test]
+    fn a_tab_dropped_below_the_projects_joins_the_one_open_for_its_folder() {
+        let mut runtime = workspace_runtime();
+        let moved = sessions(&runtime)[1];
+        let site = runtime.state.workspace.projects[1].root.clone();
+        runtime.state.workspace.projects[0].tabs[1].cwd = Some(site);
+        drag_item(&mut runtime, "tab-1", BLANK_SIDEBAR);
+        let workspace = &runtime.state.workspace;
+        assert_eq!((workspace.projects.len(), workspace.active), (2, 1));
+        assert_eq!(runtime.state.session().map(Session::id), Some(moved));
+    }
+
+    #[test]
+    fn a_tab_stays_when_dropped_on_its_own_project_or_in_its_folder() {
+        let mut runtime = workspace_runtime();
+        let before = sessions(&runtime);
+        let own = runtime.find("project-0").unwrap();
+        for to in [own, BLANK_SIDEBAR] {
+            drag_item(&mut runtime, "tab-1", to);
+            assert_eq!(sessions(&runtime), before);
+            assert_eq!(runtime.state.workspace.projects.len(), 2);
+        }
+    }
+
+    #[test]
+    fn a_tab_dragged_along_the_strip_past_its_start_is_only_reordered() {
+        let mut runtime = workspace_runtime();
+        let before = sessions(&runtime);
+        drag_item(&mut runtime, "tab-1", (60.0, STRIP.1));
+        assert_eq!(sessions(&runtime), [before[1], before[0], before[2]]);
+        assert_eq!(runtime.state.workspace.projects.len(), 2);
+    }
+
+    #[test]
+    fn a_dropped_tab_goes_by_the_folder_its_shell_changed_to() {
+        let link_home = tempfile::tempdir().unwrap();
+        let root = link_home.path().join("project");
+        std::os::unix::fs::symlink("/usr", &root).unwrap();
+        let mut state = State::default();
+        let staying = state.spawn_tab("staying", Some("sleep 100"), &root);
+        let leaving = state.spawn_tab("leaving", Some("cd /usr/bin && sleep 100"), &root);
+        let moved = leaving.session.id();
+        (state.workspace).add_project(Project::new(root.clone(), vec![staying, leaving]));
+        let mut runtime = runtime_with(state);
+        frame_until(&mut runtime, "the shells in their folders", |runtime| {
+            let tabs = &runtime.state.workspace.projects[0].tabs;
+            let at = |tab: &Tab, path: &str| tab.session.cwd() == Some(path.into());
+            at(&tabs[0], "/usr") && at(&tabs[1], "/usr/bin")
+        });
+        drag_item(&mut runtime, "tab-0", BLANK_SIDEBAR);
+        assert_eq!(roots(&runtime), [&root], "a symlink to its folder");
+        let zone = new_project_zone(&mut runtime, "tab-1").unwrap();
+        runtime.pointer_up(zone.0, zone.1);
+        settle(&mut runtime);
+        assert_eq!(roots(&runtime), [&root, Path::new("/usr/bin")]);
+        assert_eq!(runtime.state.session().map(Session::id), Some(moved));
     }
 
     #[test]

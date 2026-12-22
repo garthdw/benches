@@ -86,7 +86,7 @@ flowchart TB
 
 - Each window has its own `State` and `Workspace`, so selection, hidden sessions and sizing stay per window. `Fleet` (in `windows.rs`) hands a `Project` to another window's inbox, which takes it in `poll` and retargets each tab's `Retarget` waker.
 - A tab torn off alone travels in a `Project` for the same folder, and `Workspace::adopt_project` joins projects that share one. Closing a torn-off window merges its projects back into the main window. Closing the main window quits. Torn-off windows aren't restored: the layout saved at quit lists their projects after the main window's.
-- **`drag.rs`**: tabs, projects and the grips of split panes are Rune payload drags, which carry an `Item` (a session or folder, never the `Project`) across windows. Each window's root is one drop target. `DropAreas::place` answers what a drop at a point does, for the highlight and the drop alike.
+- **`drag.rs`**: tabs, projects and the grips of split panes are Rune payload drags, which carry an `Item` (a session or folder, never the `Project`) across windows. Each window's root is one drop target. `DropAreas::place` answers what a drop at a point does, for the highlight and the drop alike. The payload, `Carried`, includes the folder of a tab's shell, looked up once as the drag begins, because another window can't ask the session.
 - A drop from another window leaves a `Destination` in `Fleet`. The window that has the item, told that the drag ended, sends it there. An element with `on_drag_payload` never gets `on_drag`.
 
 ## Input and links

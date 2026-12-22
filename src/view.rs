@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use libghostty_vt::color::Rgb;
@@ -64,6 +64,7 @@ const CONFIRM_MAX_NAMES: usize = 6;
 /// The collapsed sidebar: narrower than the traffic lights, which sit above its tabs.
 pub(crate) const RAIL_WIDTH: f32 = 44.0;
 const RAIL_TAB: f32 = 32.0;
+const PILL_RADIUS: f32 = 6.0;
 static SIDEBAR_ICON: Icon = Icon {
     name: "sidebar",
     view: 24.0,
@@ -370,7 +371,7 @@ pub(crate) fn pill_spans(
     button(theme, key, label, active)
         .px(PILL_PADDING)
         .py(4.0)
-        .radius(6.0)
+        .radius(PILL_RADIUS)
         .children(marker)
         .child(
             text(label.to_owned())
@@ -567,7 +568,7 @@ fn sidebar(
                 reactive(theme, button(theme, key, &project.name, active))
                     .size(RAIL_TAB, RAIL_TAB)
                     .center()
-                    .radius(8.0)
+                    .radius(sidebar_radius(rail))
                     .child(text(initials).color(theme.text))
                     .children(marker)
             } else {
@@ -594,7 +595,11 @@ fn sidebar(
             let project_tab = project_tab
                 .help(&project.name)
                 .help_row(abbreviate_home(&project.root))
-                .children(digit_hint(state, theme, List::Projects, index));
+                .children(digit_hint(state, theme, List::Projects, index))
+                .children(
+                    drag::drop_highlight(state, cx, Place::Project(index))
+                        .map(|highlight| highlight.radius(sidebar_radius(rail))),
+                );
             let project_tab =
                 List::Projects.place(project_tab, state, theme, index, &areas.projects);
             let item = Item::Project(project.root.clone());
@@ -634,10 +639,16 @@ fn sidebar(
                     });
                 })
         });
-    let list = col()
-        .key("projects")
-        .w_full()
-        .grow(1.0)
+    let new_project = (areas.new_project.as_deref())
+        .map(|folder| new_project_zone(state, cx, theme, folder, rail));
+    let list = col().key("projects").w_full();
+    // Only as tall as its projects while the zone shows, so that the zone follows the last one.
+    let list = if new_project.is_some() {
+        list.shrink()
+    } else {
+        list.grow(1.0)
+    };
+    let list = list
         .min_h(0.0)
         .gap(2.0)
         // Inside the list, which would clip the digits that stick out of its items.
@@ -662,13 +673,50 @@ fn sidebar(
         .child(
             reveal_shown(list, Some(List::Projects.key(state.workspace.active))).children(projects),
         )
-        .children(drag::drop_highlight(state, cx, Place::Sidebar))
+        .children(new_project.map(|zone| el().w_full().px(sidebar_padding).child(zone)))
         .children((!state.sidebar_hidden).then(|| {
             resize_grip("sidebar-resize", state.sidebar_width, |state, width, dx| {
                 state.sidebar_width = clamp_sidebar(width + dx);
             })
             .pin(None, Some(0.0), Some(0.0), Some(0.0))
         }))
+}
+
+/// The corners of what the sidebar lists.
+fn sidebar_radius(rail: bool) -> f32 {
+    if rail { 8.0 } else { PILL_RADIUS }
+}
+
+/// Where a dragged tab is dropped to open a project for `folder`.
+fn new_project_zone(
+    state: &State,
+    cx: &Cx<State>,
+    theme: &tok::Theme,
+    folder: &Path,
+    rail: bool,
+) -> El {
+    let highlight = drag::drop_highlight(state, cx, Place::NewProject);
+    let border = if highlight.is_some() {
+        cx.accent()
+    } else {
+        theme.text_secondary
+    };
+    let radius = sidebar_radius(rail);
+    let zone = if rail {
+        let zone = col().size(RAIL_TAB, RAIL_TAB).center();
+        zone.child(text("+").color(theme.text))
+    } else {
+        let zone = col().w_full().px(PILL_PADDING).py(8.0).gap(2.0);
+        let name = text(Project::name_of(folder)).color(theme.text_secondary);
+        let title = text("New project").color(theme.text);
+        zone.child(title).child(name.truncate())
+    };
+    zone.key(drag::NEW_PROJECT)
+        .label("New project")
+        .radius(radius)
+        .border(1.0, border)
+        .border_dash(4.0, 3.0)
+        .children(highlight.map(|highlight| highlight.radius(radius)))
 }
 
 /// A strip along an edge that resizes what it borders, now `width` wide: `resize` takes the
@@ -1587,9 +1635,9 @@ pub(crate) fn window_title(workspace: &Workspace) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::scenes::{add_scene_tray, show_crowded_scene};
+    use crate::scenes::add_scene_tray;
     use crate::test_support::{
-        press_command, runtime_sized, runtime_with, settle, workspace_runtime, workspace_state,
+        crowded_runtime, press_command, runtime_with, settle, workspace_runtime, workspace_state,
     };
     use rune::{ElementInfo, Runtime};
 
@@ -1690,14 +1738,6 @@ mod tests {
     }
 
     const NARROW: (f32, f32) = (620.0, 300.0);
-
-    fn crowded_runtime(size: (f32, f32)) -> Runtime<State> {
-        let mut state = State::default();
-        show_crowded_scene(&mut state);
-        let mut runtime = runtime_sized(state, size);
-        settle(&mut runtime);
-        runtime
-    }
 
     fn drawn(runtime: &Runtime<State>, key: &str) -> [f32; 4] {
         runtime.presented(key).unwrap().0
