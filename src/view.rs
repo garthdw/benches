@@ -6,9 +6,9 @@ use libghostty_vt::mouse;
 use rune::color::srgb_decode;
 use rune::tok;
 use rune::{
-    Anim, Color, Cursor, Cx, Drag, El, Icon, ImePurpose, IntoTextStr, Phase, PointerButton,
-    PointerEvent, PopupItem, PopupMenu, PressActivation, ScrollSpec, Span, SystemMaterial,
-    Transition, Tx, WheelEvent, WindowBackdrop, col, effect, el, icon, row, text,
+    Anim, AnimRate, Color, Cursor, Cx, Drag, El, Icon, ImePurpose, IntoTextStr, LoopSpec, Phase,
+    PointerButton, PointerEvent, PopupItem, PopupMenu, PressActivation, ScrollSpec, Span,
+    SystemMaterial, Transition, Tx, WheelEvent, WindowBackdrop, col, effect, el, icon, row, text,
 };
 
 use crate::app::{
@@ -497,14 +497,30 @@ fn chip_key(index: usize) -> String {
 }
 
 const PROGRESS_WIDTH: f32 = 28.0;
+/// The part of the bar that slides along it while the program can't tell how far it is.
+const PROGRESS_SEGMENT_WIDTH: f32 = 10.0;
 
 fn progress_bar(theme: &tok::Theme, accent: Color, progress: Option<Progress>) -> Option<El> {
     let progress = progress?;
-    let (color, width) = match progress.kind {
-        ProgressKind::Normal => (accent, f32::from(progress.percent)),
-        ProgressKind::Error => (danger(), f32::from(progress.percent)),
-        ProgressKind::Paused => (warning(), f32::from(progress.percent)),
-        ProgressKind::Indeterminate => (theme.text_secondary, 100.0),
+    let filled = |color| {
+        el().w(PROGRESS_WIDTH * f32::from(progress.percent) / 100.0)
+            .fill(color)
+    };
+    let fill = match progress.kind {
+        ProgressKind::Normal => filled(accent),
+        ProgressKind::Error => filled(danger()),
+        ProgressKind::Paused => filled(warning()),
+        ProgressKind::Indeterminate => {
+            let past_the_end = PROGRESS_WIDTH / PROGRESS_SEGMENT_WIDTH;
+            el().key("progress-segment")
+                .w(PROGRESS_SEGMENT_WIDTH)
+                .radius(2.0)
+                .fill(theme.text_secondary)
+                .looping(
+                    LoopSpec::slide(1.4, [-1.0, 0.0], [past_the_end, 0.0])
+                        .fps(AnimRate::DEFAULT_ICON_FPS),
+                )
+        }
     };
     Some(
         row()
@@ -513,7 +529,7 @@ fn progress_bar(theme: &tok::Theme, accent: Color, progress: Option<Progress>) -
             .radius(2.0)
             .clip_rounded(2.0)
             .fill(rune::color::oklcha(0.5, 0.0, 0.0, 0.3))
-            .child(el().w(PROGRESS_WIDTH * width / 100.0).h_full().fill(color)),
+            .child(fill.h_full()),
     )
 }
 
@@ -1735,6 +1751,21 @@ mod tests {
         state.workspace.projects[1].name = long.to_owned();
         let runtime = runtime_with(state);
         assert_eq!(help_by_text(&runtime, long), None);
+    }
+
+    #[test]
+    fn progress_of_unknown_length_slides_along_its_bar() {
+        let mut state = workspace_state();
+        state.workspace.projects[0].tabs[0].progress = Some(Progress {
+            kind: ProgressKind::Indeterminate,
+            percent: 0,
+        });
+        let mut runtime = runtime_with(state);
+        runtime.frame(0.3);
+        let before = drawn(&runtime, "progress-segment");
+        runtime.frame(0.3);
+        let after = drawn(&runtime, "progress-segment");
+        assert!(after[0] > before[0], "{before:?} then {after:?}");
     }
 
     const NARROW: (f32, f32) = (620.0, 300.0);

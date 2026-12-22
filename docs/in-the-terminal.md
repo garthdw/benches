@@ -61,7 +61,7 @@ Click the notification to show the tab. The tab you're typing in posts none, unl
 
 To also mark a tab when a long command finishes in it, set [`notify-on-command-finish`](configuration.md#terminal) to `unfocused`. [`notify-on-command-finish-after`](configuration.md#terminal) sets how long counts as long.
 
-Programs can also show progress in their tab with OSC 9;4.
+Programs can also show progress in their tab with OSC 9;4. When a program doesn't say how far along it is, a short segment slides along the bar.
 
 ## Held keys
 
