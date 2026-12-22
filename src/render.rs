@@ -71,12 +71,12 @@ fn color(rgb: [u8; 3], alpha: f32, srgb_blend: bool) -> [f32; 4] {
     [red, green, blue, alpha]
 }
 
-/// Cell `index` of a run shaped together, for a cell that differs from standing alone. Cells
-/// are the same when their glyphs are, wherever the run sits, so the signature alone is the key.
+/// Cell `index` of a run shaped together, or the ink spilled into it. Cells are the same when
+/// their glyphs are, wherever the run sits, so the signature alone is the key.
 #[derive(Clone)]
 struct ShapedCell {
     run: Rc<str>,
-    index: u16,
+    index: i32,
     signature: u64,
 }
 
@@ -98,7 +98,10 @@ impl std::hash::Hash for ShapedCell {
 enum GlyphText {
     Character(char),
     Cluster(Arc<str>),
+    /// A cell that differs from standing alone.
     Shaped(ShapedCell),
+    /// Drawn over a cell for the neighbours that reach into it.
+    Spill(ShapedCell),
     Underline(TiledUnderline),
 }
 
@@ -129,7 +132,8 @@ const STALE_AFTER: u64 = 4;
 enum JobText {
     Character(char),
     Cluster(String),
-    Shaped { run: String, index: u16 },
+    Shaped { run: String, index: i32 },
+    Spill { run: String, index: i32 },
     Underline(TiledUnderline),
 }
 
@@ -139,6 +143,10 @@ impl From<&GlyphText> for JobText {
             GlyphText::Character(character) => Self::Character(*character),
             GlyphText::Cluster(cluster) => Self::Cluster(cluster.to_string()),
             GlyphText::Shaped(cell) => Self::Shaped {
+                run: cell.run.to_string(),
+                index: cell.index,
+            },
+            GlyphText::Spill(cell) => Self::Spill {
                 run: cell.run.to_string(),
                 index: cell.index,
             },
@@ -177,9 +185,8 @@ fn rasterize(
             font.rasterize(character.encode_utf8(&mut utf8), style, cells, out)
         }
         JobText::Cluster(cluster) => font.rasterize(cluster, style, cells, out),
-        JobText::Shaped { run, index } => {
-            font.rasterize_shaped(run, style, usize::from(*index), out)
-        }
+        JobText::Shaped { run, index } => font.rasterize_shaped(run, style, *index, out),
+        JobText::Spill { run, index } => font.rasterize_spill(run, style, *index, out),
         JobText::Underline(underline) => {
             font.rasterize_underline(*underline, out);
             Some(GlyphKind::Coverage)
@@ -714,8 +721,7 @@ fn lock_edges(left: f32, top: f32, width: f32, height: f32, thickness: f32) -> [
 struct Run {
     start: usize,
     end: usize,
-    /// `None` for a lone cell, which has nothing to shape with.
-    shaped: Option<Rc<ShapedRun>>,
+    shaped: Rc<ShapedRun>,
 }
 
 fn joins_run(cell: &Cell, font: &Font) -> bool {
@@ -762,10 +768,8 @@ fn find_run(
     while end - start > 1 && grid.cells[end - 1].character == ' ' {
         end -= 1;
     }
-    if end - start > 1 {
-        text.clear();
-        text.extend(grid.cells[start..end].iter().map(|cell| cell.character));
-    }
+    text.clear();
+    text.extend(grid.cells[start..end].iter().map(|cell| cell.character));
     let style = FontStyle {
         bold: first.bold,
         italic: first.italic,
@@ -773,7 +777,7 @@ fn find_run(
     Run {
         start,
         end,
-        shaped: (end - start > 1).then(|| font.shaped_cells(text, style)),
+        shaped: font.shaped_cells(text, style),
     }
 }
 
@@ -978,7 +982,7 @@ fn build_quads(
                 if row_text_end.0 != index / cols {
                     row_text_end = (index / cols, text_end(grid, index));
                 }
-                run = Some(find_run(
+                let found = run.insert(find_run(
                     grid,
                     index,
                     row_text_end.1,
@@ -986,17 +990,40 @@ fn build_quads(
                     font,
                     &mut run_text,
                 ));
+                for spill in &found.shaped.spills {
+                    let Some(target) = index
+                        .checked_add_signed(spill.cell as isize)
+                        .filter(|target| target / cols == index / cols)
+                    else {
+                        continue;
+                    };
+                    let key = GlyphKey {
+                        text: GlyphText::Spill(ShapedCell {
+                            run: found.shaped.text.clone(),
+                            index: spill.cell,
+                            signature: spill.signature,
+                        }),
+                        style: FontStyle {
+                            bold: cell.bold,
+                            italic: cell.italic,
+                        },
+                        cells: 1,
+                    };
+                    if let Some(glyph) = lookup(key) {
+                        let [left, top, ..] = cell_rect(target);
+                        quads.push(textured(glyph, left, top, 1.0, cell.fg));
+                    }
+                }
             }
             let shaped = run
                 .as_ref()
                 .filter(|run| (run.start..run.end).contains(&index))
                 .and_then(|run| {
-                    let shaped = run.shaped.as_ref()?;
-                    let signature = shaped.signature(index - run.start)?;
+                    let signature = run.shaped.signature(index - run.start)?;
                     Some(GlyphKey {
                         text: GlyphText::Shaped(ShapedCell {
-                            run: shaped.text.clone(),
-                            index: (index - run.start) as u16,
+                            run: run.shaped.text.clone(),
+                            index: (index - run.start) as i32,
                             signature,
                         }),
                         style: FontStyle {
@@ -2293,11 +2320,11 @@ mod tests {
     }
 
     /// The run cells `build_quads` asks the atlas for, as `(run, index)`.
-    fn shaped_keys(bytes: &[u8], features: &[&str]) -> Vec<(String, u16)> {
+    fn shaped_keys(bytes: &[u8], features: &[&str]) -> Vec<(String, i32)> {
         shaped_keys_in(bytes, 8, features)
     }
 
-    fn shaped_keys_in(bytes: &[u8], cols: u16, features: &[&str]) -> Vec<(String, u16)> {
+    fn shaped_keys_in(bytes: &[u8], cols: u16, features: &[&str]) -> Vec<(String, i32)> {
         shaped_keys_with(bytes, cols, features, true)
     }
 
@@ -2306,7 +2333,7 @@ mod tests {
         cols: u16,
         features: &[&str],
         break_at_cursor: bool,
-    ) -> Vec<(String, u16)> {
+    ) -> Vec<(String, i32)> {
         let features: Vec<String> = features
             .iter()
             .map(|feature| (*feature).to_owned())
@@ -2349,10 +2376,55 @@ mod tests {
         assert!(shaped_keys(b"a != b\x1b[2;1H", &["-liga"]).is_empty());
     }
 
+    /// Where the row's spilled ink is drawn, by column, and in which colour.
+    fn spills(bytes: &[u8], cols: u16) -> Vec<(usize, [f32; 4])> {
+        let font = Font::new(benches_font::DEFAULT_FONT_FAMILY, 18.0, 2.0).unwrap();
+        let grid = Grid::from_vt(bytes, cols, 2).unwrap();
+        let metrics = metrics(&font, 0.0, 2.0);
+        let mut quads = Vec::new();
+        build_quads(
+            &grid,
+            [0.0, 0.0, 800.0, 600.0],
+            metrics,
+            &font,
+            true,
+            1.0,
+            [ATLAS_SIZE; 2],
+            &mut quads,
+            |key| {
+                let spill = matches!(key.text, GlyphText::Spill(_));
+                (spill.then(|| fake_glyph([0, 0])), 0)
+            },
+        );
+        quads
+            .iter()
+            .filter(|quad| quad.mode == MODE_COVERAGE)
+            .map(|quad| {
+                let column = quad.rect[0] / f32::from(metrics.cell_width);
+                (column.round() as usize, quad.color)
+            })
+            .collect()
+    }
+
     #[test]
-    fn a_space_a_widened_glyph_spills_into_is_drawn() {
-        let keys = shaped_keys_in(b"both modes\x1b[2;1H", 12, &[]);
-        assert!(keys.contains(&("both modes".to_owned(), 4)), "{keys:?}");
+    fn a_letter_reaching_out_of_its_cell_is_drawn_over_the_next_in_its_own_colour() {
+        let columns = |bytes: &[u8]| -> Vec<usize> {
+            spills(bytes, 12)
+                .into_iter()
+                .map(|(column, _)| column)
+                .collect()
+        };
+        assert_eq!(columns(b"both modes\x1b[2;1H"), [4]);
+        assert_eq!(columns(b"\x1b[3mof\x1b[0m\x1b[2;1H"), [2]);
+        assert_eq!(columns(b"\x1b[3mf\x1b[0mx\x1b[2;1H"), [1]);
+        let red = spills(b"\x1b[3;38;2;255;0;0mf\x1b[0mx\x1b[2;1H", 12);
+        assert_eq!(red, [(1, color([255, 0, 0], 1.0, true))]);
+    }
+
+    #[test]
+    fn ink_past_either_end_of_a_row_is_not_drawn_on_another_row() {
+        assert!(spills(b"\x1b[3mof\x1b[0m\x1b[2;1H", 2).is_empty());
+        assert!(spills(b"\r\n\x1b[3mA\x1b[0m\x1b[1;1H", 4).is_empty());
     }
 
     #[test]
