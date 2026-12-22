@@ -25,6 +25,8 @@ Each tab runs one process: your shell, or the command that the `tabs` setting gi
 
 To select a tab by its place, hold `⌘` to number the tabs, then press a digit. `⇧⌘[` and `⇧⌘]` select the previous and next tab.
 
+When the tabs don't fit across the window, the tab strip scrolls. Turn the mouse wheel over it, or swipe sideways, to see the other tabs. Selecting a tab brings it into view. A dot at the edge of the strip points to a tab out of view that wants your attention. The sidebar and the drawer's bar scroll in the same way.
+
 A tab that you aren't looking at keeps running, but costs nothing to draw. When a command finishes in it, the tab can [show a mark or a notification](in-the-terminal.md#notifications).
 
 ## The drawer
