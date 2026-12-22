@@ -85,12 +85,6 @@ static LOCK_ICON: Icon = Icon {
     body: r#"<rect x="5" y="11" width="14" height="9.5" rx="2" fill="currentColor"/><path d="M8 11V8a4 4 0 0 1 8 0v3" fill="none" stroke="currentColor" stroke-width="1.8"/>"#,
 };
 
-static HALF_MOON_ICON: Icon = Icon {
-    name: "half-moon",
-    view: 24.0,
-    body: r#"<circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 3a9 9 0 0 0 0 18z" fill="currentColor"/>"#,
-};
-
 static ASTERISK_ICON: Icon = Icon {
     name: "asterisk",
     view: 24.0,
@@ -405,7 +399,7 @@ fn command_help(state: &State, button: El, command: Command) -> El {
 fn attention_dot(accent: Color, attention: Attention) -> Option<El> {
     match attention {
         Attention::None => None,
-        Attention::Alert => Some(dot(accent)),
+        Attention::Alert => Some(dot(accent).key("attention")),
     }
 }
 
@@ -514,8 +508,12 @@ const PROGRESS_WIDTH: f32 = 28.0;
 /// The part of the bar that slides along it while the program can't tell how far it is.
 const PROGRESS_SEGMENT_WIDTH: f32 = 10.0;
 
-fn progress_bar(theme: &tok::Theme, accent: Color, progress: Option<Progress>) -> Option<El> {
-    let progress = progress?;
+fn progress_bar(theme: &tok::Theme, accent: Color, tab: &Tab) -> Option<El> {
+    let working = (tab.program_state == Some(ProgramState::Working)).then_some(Progress {
+        kind: ProgressKind::Indeterminate,
+        percent: 0,
+    });
+    let progress = tab.progress.or(working)?;
     let filled = |color| {
         el().w(PROGRESS_WIDTH * f32::from(progress.percent) / 100.0)
             .fill(color)
@@ -577,16 +575,20 @@ fn in_background(tab: &Tab) -> bool {
     tab.session.visibility() != Visibility::Shown
 }
 
-/// What the tab's program says it is doing. Programs such as Claude Code leave this symbol out of
-/// their titles for terminals that take their status.
+/// What the tab's program says it is doing, unless it is working, which `progress_bar` shows.
+/// Programs such as Claude Code leave this symbol out of their titles for terminals that take
+/// their status.
 fn program_state_icon(theme: &tok::Theme, tab: &Tab) -> Option<El> {
-    let symbol = |shape, key, color| icon(shape, PROGRAM_STATE_SIZE).key(key).color(color);
+    let symbol = |key, color| {
+        icon(&ASTERISK_ICON, PROGRAM_STATE_SIZE)
+            .key(key)
+            .color(color)
+    };
     Some(match tab.program_state? {
-        ProgramState::Working => symbol(&HALF_MOON_ICON, "state-working", theme.text)
-            .looping(LoopSpec::rotation(2.0).fps(AnimRate::DEFAULT_ICON_FPS)),
-        ProgramState::Idle => symbol(&ASTERISK_ICON, "state-idle", theme.text),
+        ProgramState::Working => return None,
+        ProgramState::Idle => symbol("state-idle", theme.text),
         ProgramState::Done => {
-            let done = symbol(&ASTERISK_ICON, "state-done", theme.text);
+            let done = symbol("state-done", theme.text);
             if just_changed(tab) && in_background(tab) {
                 done.sequence(Sequence::new(POP).release())
             } else {
@@ -594,7 +596,7 @@ fn program_state_icon(theme: &tok::Theme, tab: &Tab) -> Option<El> {
             }
         }
         ProgramState::Blocked => {
-            let blocked = symbol(&ASTERISK_ICON, "state-blocked", warning());
+            let blocked = symbol("state-blocked", warning());
             if in_background(tab) {
                 let pulse = Sequence::new(PULSE).repeating();
                 blocked.sequence(pulse.fps(AnimRate::DEFAULT_ICON_FPS))
@@ -603,7 +605,7 @@ fn program_state_icon(theme: &tok::Theme, tab: &Tab) -> Option<El> {
             }
         }
         ProgramState::Error => {
-            let error = symbol(&ASTERISK_ICON, "state-error", danger());
+            let error = symbol("state-error", danger());
             if just_changed(tab) {
                 error.sequence(Sequence::new(SHAKE).release())
             } else {
@@ -889,13 +891,15 @@ fn tab_strip(
                     active,
                     [
                         state_change_backdrop(accent, tab),
-                        attention_dot(accent, tab.session.attention()),
+                        // The pulsing asterisk of a program that waits already asks for attention.
+                        attention_dot(accent, tab.session.attention())
+                            .filter(|_| tab.program_state != Some(ProgramState::Blocked)),
                         program_state_icon(theme, tab),
                     ]
                     .into_iter()
                     .flatten(),
                 )
-                .children(progress_bar(theme, accent, tab.progress))
+                .children(progress_bar(theme, accent, tab))
                 .children(digit_hint(state, theme, List::Tabs, index))
                 .max_w(TAB_MAX_WIDTH);
                 let tab = if !active && split.is_some_and(|split| split.contains(session)) {
@@ -1287,7 +1291,7 @@ fn tray_bar(
                 .into_iter()
                 .flatten(),
             )
-            .children(progress_bar(theme, accent, tab.progress))
+            .children(progress_bar(theme, accent, tab))
             .max_w(TAB_MAX_WIDTH)
             .on_press(move |state: &mut State| state.workspace.toggle_drawer(index))
             .on_secondary_press(move |_: &mut State, _, tx: &mut Tx| {
@@ -1889,8 +1893,29 @@ mod tests {
         ] {
             runtime.update(|app, _| app.workspace.projects[0].tabs[0].program_state = state);
             settle(&mut runtime);
-            let icons = ["state-working", "state-done"].map(|key| runtime.presented(key).is_some());
-            assert_eq!(icons, shown, "{state:?}");
+            let drawn =
+                ["progress-segment", "state-done"].map(|key| runtime.presented(key).is_some());
+            assert_eq!(drawn, shown, "{state:?}");
+        }
+    }
+
+    #[test]
+    fn a_waiting_tab_has_an_asterisk_in_place_of_the_attention_dot() {
+        let mut runtime = workspace_runtime();
+        for (state, shown) in [
+            (Some(ProgramState::Done), [true, false]),
+            (Some(ProgramState::Blocked), [false, true]),
+        ] {
+            runtime.update(|app, _| {
+                let tab = &mut app.workspace.projects[0].tabs[1];
+                tab.program_state = state;
+                tab.session.alert();
+            });
+            settle(&mut runtime);
+            let tab = List::Tabs.key(1);
+            let drawn = ["attention", "state-blocked"]
+                .map(|key| runtime.presented(&format!("{tab}/{key}")).is_some());
+            assert_eq!(drawn, shown, "{state:?}");
         }
     }
 

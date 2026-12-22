@@ -63,11 +63,10 @@ To also mark a tab when a long command finishes in it, set [`notify-on-command-f
 
 Programs can also show progress in their tab with OSC 9;4. When a program doesn't say how far along it is, a short segment slides along the bar.
 
-When a program such as Claude Code reports its status with OSC 7501, its tab shows a symbol before the title:
+When a program such as Claude Code reports its status with OSC 7501, its tab shows the sliding bar while the program works, and otherwise a symbol before the title:
 
 | Symbol | Meaning |
 | --- | --- |
-| Turning half moon | It's working. |
 | Asterisk | It's idle or done. |
 | Yellow asterisk | It's waiting for you. |
 | Red asterisk | It failed. |
