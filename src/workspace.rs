@@ -1,6 +1,7 @@
 use std::os::unix::process::ExitStatusExt;
 use std::path::PathBuf;
 use std::process::ExitStatus;
+use std::time::Instant;
 
 use serde::{Deserialize, Serialize};
 
@@ -27,6 +28,8 @@ pub struct Tab {
     pub program_title: Option<String>,
     pub progress: Option<Progress>,
     pub program_state: Option<ProgramState>,
+    /// When the program last reported another state, so that the change animates once.
+    pub state_changed: Option<Instant>,
     /// What a restart runs; `None` is the launch shell.
     pub command: Option<String>,
     /// Where the process started, so a restart runs there again.
@@ -52,6 +55,7 @@ impl Tab {
             program_title: None,
             progress: None,
             program_state: None,
+            state_changed: None,
             command: None,
             cwd: None,
             session,

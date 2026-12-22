@@ -2,7 +2,7 @@ use std::cell::Cell;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use libghostty_vt::effect::ClipboardLocation;
 use libghostty_vt::key::Mods as VtMods;
@@ -1005,6 +1005,7 @@ pub(crate) fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
                 }
                 Event::ProgramState(state) => {
                     tab.program_state = state;
+                    tab.state_changed = Some(Instant::now());
                     changed = true;
                 }
                 Event::Notify { title, body } => notices.push((tab.session.id(), title, body)),

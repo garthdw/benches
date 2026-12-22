@@ -1,14 +1,16 @@
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::time::Duration;
 
 use libghostty_vt::color::Rgb;
 use libghostty_vt::mouse;
 use rune::color::srgb_decode;
 use rune::tok;
 use rune::{
-    Anim, AnimRate, Color, Cursor, Cx, Drag, El, Icon, ImePurpose, IntoTextStr, LoopSpec, Phase,
-    PointerButton, PointerEvent, PopupItem, PopupMenu, PressActivation, ScrollSpec, Span,
-    SystemMaterial, Transition, Tx, WheelEvent, WindowBackdrop, col, effect, el, icon, row, text,
+    Anim, AnimRate, Beat, Color, Cursor, Cx, Drag, El, Icon, ImePurpose, IntoTextStr, LoopSpec,
+    Phase, PointerButton, PointerEvent, PopupItem, PopupMenu, PressActivation, ScrollSpec,
+    Sequence, Span, SystemMaterial, Transition, Tx, WheelEvent, WindowBackdrop, col, effect, el,
+    icon, row, text,
 };
 
 use crate::app::{
@@ -30,7 +32,7 @@ use crate::windows::{
 };
 use crate::workspace::{Project, Slot, Status, Tab, Workspace};
 use benches_core::config::{OptionAsAlt, Side};
-use benches_core::protocol::{ProgramState, Progress, ProgressKind};
+use benches_core::protocol::{ProgramState, Progress, ProgressKind, Visibility};
 use benches_core::terminal_input::{Hover, PointerPhase, WheelInput};
 use benches_plugin::abbreviate_home;
 
@@ -546,22 +548,88 @@ fn progress_bar(theme: &tok::Theme, accent: Color, progress: Option<Progress>) -
 }
 
 const PROGRAM_STATE_SIZE: f32 = 11.0;
+/// How long after a change its animation may start. An animation plays whenever its element
+/// appears, so without this, showing another project would replay its tabs' old changes.
+const STATE_CHANGE: Duration = Duration::from_secs(1);
+
+const POP: &[Beat] = &[
+    Beat::new(0.0).scale(0.4).rotate(-1.6),
+    Beat::new(0.2).scale(1.4),
+    Beat::new(0.4),
+];
+const SHAKE: &[Beat] = &[
+    Beat::new(0.0),
+    Beat::new(0.07).translate(-2.5, 0.0),
+    Beat::new(0.16).translate(2.5, 0.0),
+    Beat::new(0.25).translate(-1.5, 0.0),
+    Beat::new(0.34).translate(1.5, 0.0),
+    Beat::new(0.42),
+];
+const PULSE: &[Beat] = &[Beat::new(0.0), Beat::new(0.8).opacity(0.3), Beat::new(1.6)];
+const FLASH: &[Beat] = &[Beat::new(0.0), Beat::new(0.8).opacity(0.0)];
+
+fn just_changed(tab: &Tab) -> bool {
+    tab.state_changed
+        .is_some_and(|changed| changed.elapsed() < STATE_CHANGE)
+}
+
+fn in_background(tab: &Tab) -> bool {
+    tab.session.visibility() != Visibility::Shown
+}
 
 /// What the tab's program says it is doing. Programs such as Claude Code leave this symbol out of
 /// their titles for terminals that take their status.
-fn program_state_icon(theme: &tok::Theme, state: Option<ProgramState>) -> Option<El> {
-    let (shape, color) = match state? {
-        ProgramState::Working => (&HALF_MOON_ICON, theme.text),
-        ProgramState::Idle | ProgramState::Done => (&ASTERISK_ICON, theme.text),
-        ProgramState::Blocked => (&ASTERISK_ICON, warning()),
-        ProgramState::Error => (&ASTERISK_ICON, danger()),
-    };
-    let symbol = icon(shape, PROGRAM_STATE_SIZE).key(shape.name).color(color);
-    Some(if state == Some(ProgramState::Working) {
-        symbol.looping(LoopSpec::rotation(2.0).fps(AnimRate::DEFAULT_ICON_FPS))
-    } else {
-        symbol
+fn program_state_icon(theme: &tok::Theme, tab: &Tab) -> Option<El> {
+    let symbol = |shape, key, color| icon(shape, PROGRAM_STATE_SIZE).key(key).color(color);
+    Some(match tab.program_state? {
+        ProgramState::Working => symbol(&HALF_MOON_ICON, "state-working", theme.text)
+            .looping(LoopSpec::rotation(2.0).fps(AnimRate::DEFAULT_ICON_FPS)),
+        ProgramState::Idle => symbol(&ASTERISK_ICON, "state-idle", theme.text),
+        ProgramState::Done => {
+            let done = symbol(&ASTERISK_ICON, "state-done", theme.text);
+            if just_changed(tab) && in_background(tab) {
+                done.sequence(Sequence::new(POP).release())
+            } else {
+                done
+            }
+        }
+        ProgramState::Blocked => {
+            let blocked = symbol(&ASTERISK_ICON, "state-blocked", warning());
+            if in_background(tab) {
+                let pulse = Sequence::new(PULSE).repeating();
+                blocked.sequence(pulse.fps(AnimRate::DEFAULT_ICON_FPS))
+            } else {
+                blocked
+            }
+        }
+        ProgramState::Error => {
+            let error = symbol(&ASTERISK_ICON, "state-error", danger());
+            if just_changed(tab) {
+                error.sequence(Sequence::new(SHAKE).release())
+            } else {
+                error
+            }
+        }
     })
+}
+
+/// Draws the eye to a tab whose program has just finished or failed, behind its label.
+fn state_change_backdrop(accent: Color, tab: &Tab) -> Option<El> {
+    let light = |key, color: Color| el().key(key).w_full().h_full().fill(color.alpha(0.35));
+    let light = match tab.program_state? {
+        _ if !just_changed(tab) => return None,
+        ProgramState::Done if in_background(tab) => light("done-sweep", accent)
+            .looping(LoopSpec::slide(0.7, [-1.0, 0.0], [1.0, 0.0]))
+            .loop_times(1),
+        ProgramState::Error => light("error-flash", danger()).sequence(Sequence::new(FLASH)),
+        _ => return None,
+    };
+    Some(
+        row()
+            .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+            .clip_rounded(PILL_RADIUS)
+            .child(light),
+    )
 }
 
 fn status_dot(theme: &tok::Theme, tab: &Tab) -> El {
@@ -820,8 +888,9 @@ fn tab_strip(
                     label,
                     active,
                     [
+                        state_change_backdrop(accent, tab),
                         attention_dot(accent, tab.session.attention()),
-                        program_state_icon(theme, tab.program_state),
+                        program_state_icon(theme, tab),
                     ]
                     .into_iter()
                     .flatten(),
@@ -1211,8 +1280,9 @@ fn tray_bar(
                 tab.label(),
                 open,
                 [
+                    state_change_backdrop(accent, tab),
                     Some(status_dot(theme, tab)),
-                    program_state_icon(theme, tab.program_state),
+                    program_state_icon(theme, tab),
                 ]
                 .into_iter()
                 .flatten(),
@@ -1819,9 +1889,32 @@ mod tests {
         ] {
             runtime.update(|app, _| app.workspace.projects[0].tabs[0].program_state = state);
             settle(&mut runtime);
-            let icons = ["half-moon", "asterisk"].map(|key| runtime.presented(key).is_some());
+            let icons = ["state-working", "state-done"].map(|key| runtime.presented(key).is_some());
             assert_eq!(icons, shown, "{state:?}");
         }
+    }
+
+    #[test]
+    fn only_a_recent_change_animates_and_finishing_only_in_the_background() {
+        use std::time::Instant;
+        let shown = |state, background: bool, changed: Option<Instant>| {
+            let mut runtime = workspace_runtime();
+            runtime.update(|app, _| {
+                let tab = &mut app.workspace.projects[0].tabs[usize::from(background)];
+                tab.program_state = Some(state);
+                tab.state_changed = changed;
+            });
+            runtime.frame(0.1);
+            ["done-sweep", "error-flash"].map(|key| runtime.presented(key).is_some())
+        };
+        let now = Some(Instant::now() + STATE_CHANGE);
+        assert_eq!(shown(ProgramState::Done, true, now), [true, false]);
+        assert_eq!(shown(ProgramState::Done, false, now), [false, false]);
+        assert_eq!(shown(ProgramState::Error, true, now), [false, true]);
+        assert_eq!(shown(ProgramState::Error, false, now), [false, true]);
+        let old = Instant::now().checked_sub(STATE_CHANGE);
+        assert_eq!(shown(ProgramState::Done, true, old), [false, false]);
+        assert_eq!(shown(ProgramState::Error, true, old), [false, false]);
     }
 
     const NARROW: (f32, f32) = (620.0, 300.0);
