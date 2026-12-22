@@ -572,16 +572,11 @@ impl Config {
         let ghostty_families = ghostty_values(&ghostty, "font-family");
         let ghostty_size = ghostty_value("font-size")
             .and_then(|size| size.parse::<f64>().log_err("ghostty font-size"));
+        let ghostty_flag =
+            |key: &str| ghostty_value(key).and_then(|value| value.parse::<bool>().log_err(key));
         let clipboard = |setting: Option<ClipboardAccess>, key: &str, default| {
             setting
-                .or_else(|| {
-                    ghostty_value(key).and_then(|value| {
-                        ClipboardAccess::deserialize(
-                            IntoDeserializer::<ValueError>::into_deserializer(value.as_str()),
-                        )
-                        .log_err(key)
-                    })
-                })
+                .or_else(|| parse_name(&ghostty_value(key)?).log_err(key))
                 .unwrap_or(default)
         };
         let themes = file
@@ -659,10 +654,7 @@ impl Config {
             ),
             auto_secure_input: file
                 .auto_secure_input
-                .or_else(|| {
-                    ghostty_value("macos-auto-secure-input")
-                        .and_then(|value| value.parse().log_err("macos-auto-secure-input"))
-                })
+                .or_else(|| ghostty_flag("macos-auto-secure-input"))
                 .unwrap_or(defaults.auto_secure_input),
             command_finish_after: command_finish_after(
                 file.notify_on_command_finish
@@ -802,6 +794,11 @@ fn ghostty_values<'a>(text: &'a str, key: &str) -> Vec<&'a str> {
         }
     }
     values
+}
+
+/// One of an enum's names, as `config.toml` spells it.
+fn parse_name<'a, T: Deserialize<'a>>(name: &'a str) -> Result<T, ValueError> {
+    T::deserialize(name.into_deserializer())
 }
 
 /// Ghostty's word boundaries always include U+0000, which fills an empty cell.
