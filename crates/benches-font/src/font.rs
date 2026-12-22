@@ -615,7 +615,8 @@ impl Font {
     }
 
     /// Which cells of `run` (see `joins_run`) come out differently from standing alone, such as
-    /// the cells of a ligature. The rest can be drawn as plain cells, so the atlas stores nothing for them.
+    /// the cells of a ligature, or a space that a widened glyph beside it reaches into. The rest
+    /// can be drawn as plain cells, so the atlas stores nothing for them.
     pub fn shaped_cells(&self, run: &str, style: FontStyle) -> Rc<ShapedRun> {
         let face = Self::face_index(style);
         if let Some(cells) = self.runs.borrow()[face].get(run) {
@@ -666,23 +667,21 @@ impl Font {
         let mut hasher = Fnv::default();
         face.hash(&mut hasher);
         let mut hashers = vec![hasher; length];
-        for placed in &self.placed(face, &shaped) {
+        let mut drawn_shaped = differs.clone();
+        for (index, placed) in self.placed(face, &shaped).iter().enumerate() {
+            let reshaped = differs.get(index) == Some(&true);
             let cells = self.cells_reached(placed);
-            for (cell, hasher) in hashers
-                .iter_mut()
-                .enumerate()
-                .take(cells.end)
-                .skip(cells.start)
-            {
+            for cell in cells.start..cells.end.min(length) {
                 let origin = cell as f64 * f64::from(self.cell_width);
                 let offset = ((placed.glyph.x - origin) * 8.0).round() as i32;
-                (placed.glyph.id, offset).hash(hasher);
+                (placed.glyph.id, offset).hash(&mut hashers[cell]);
+                drawn_shaped[cell] |= reshaped;
             }
         }
-        let signatures = differs
+        let signatures = drawn_shaped
             .iter()
             .zip(&hashers)
-            .map(|(&differs, hasher)| if differs { hasher.finish() | 1 } else { 0 })
+            .map(|(&shaped, hasher)| if shaped { hasher.finish() | 1 } else { 0 })
             .collect();
         ShapedRun { text, signatures }
     }
@@ -1336,6 +1335,22 @@ mod tests {
         }
         let long = dots("abcdefghijklmnopqrstuvwxyz...");
         assert_eq!(&long[26..], &dots("...")[..]);
+    }
+
+    #[test]
+    fn a_glyph_widened_into_a_neighbour_keeps_the_ink_it_spills() {
+        // Monaspace's texture healing widens `m` and `w` into a space or narrow letter beside them.
+        let font = with_features(&[]);
+        for text in ["both modes", "so we not", "a m b", "im", "mi"] {
+            let (whole, plain) = (cells(&font, text), alone(&font, text, REGULAR));
+            for (index, differs) in differing(&font, text).into_iter().enumerate() {
+                assert!(
+                    differs || whole[index] == plain[index],
+                    "cell {index} of {text:?}"
+                );
+            }
+        }
+        assert!(differing(&font, "both modes")[4]);
     }
 
     #[test]
