@@ -123,6 +123,7 @@ For example, `editor-command = "nvim +{line} {path}"` opens a file in Neovim in 
 |---------|---------|-------------|
 | `cursor-style` | Ghostty's, then `block` | The cursor's shape: `block`, `bar`, `underline` or `block_hollow`. Programs, and many shells' settings, can ask for another. |
 | `cursor-style-blink` | Ghostty's, then `false` | Whether the cursor blinks, until a program says otherwise. |
+| `cursor-click-to-move` | Ghostty's, then `true` | Whether a click at the shell's prompt [moves its cursor](in-the-terminal.md#selection) there. |
 | `option-as-alt` | Ghostty's `macos-option-as-alt`, then `true` | Which Option keys act as Alt: `true` for both, `false` for neither, `"left"` or `"right"`. An Option key that isn't Alt types the characters that your keyboard layout gives it, such as `å` or `[`. macOS only. |
 | `mouse-hide-while-typing` | Ghostty's, then `false` | Whether typing hides the pointer over a terminal until you use it again. |
 | `scrollback-limit-lines` | Ghostty's, then `10000` | About how many lines above the screen each terminal keeps. More lines take more memory. |

@@ -67,6 +67,8 @@ pub struct Config {
     /// `cursor-style-blink`: whether that cursor blinks.
     pub cursor_blink: bool,
     pub option_as_alt: OptionAsAlt,
+    /// `cursor-click-to-move`: move the shell's cursor to a click at its prompt.
+    pub click_to_move: bool,
     /// `mouse-hide-while-typing`: hide the pointer over a terminal from a key until it moves.
     pub hide_pointer_while_typing: bool,
     /// `scrollback-limit-lines`: how many lines above the screen a terminal keeps.
@@ -228,6 +230,7 @@ impl Default for Config {
             selection_word_chars: word_chars(DEFAULT_SELECTION_WORD_CHARS),
             cursor_style: CursorShape::Block,
             cursor_blink: false,
+            click_to_move: true,
             option_as_alt: OptionAsAlt::Both(true),
             hide_pointer_while_typing: false,
             scrollback_lines: DEFAULT_SCROLLBACK_LINES,
@@ -321,6 +324,10 @@ struct File {
     /// then false.
     #[serde(rename = "cursor-style-blink")]
     cursor_style_blink: Option<bool>,
+    /// Whether a click at a shell's prompt moves its cursor there. Falls back to Ghostty's
+    /// setting, then true.
+    #[serde(rename = "cursor-click-to-move")]
+    cursor_click_to_move: Option<bool>,
     /// Which Option keys act as Alt on macOS, rather than type characters such as `å`: `true` for
     /// both, `false` for neither, `"left"` or `"right"`. Falls back to Ghostty's
     /// `macos-option-as-alt`, then true.
@@ -541,6 +548,8 @@ fn default_config_text() -> String {
          # blinks, until a program asks for another; unset uses Ghostty's, then \"block\" and false.\n\
          # cursor-style = \"bar\"\n\
          # cursor-style-blink = true\n\
+         # Move the shell's cursor to a click at its prompt; unset uses Ghostty's, then true.\n\
+         # cursor-click-to-move = false\n\
          # Which Option keys act as Alt (macOS): true, false, \"left\" or \"right\"; the others type\n\
          # characters. Unset uses Ghostty's `macos-option-as-alt`, then true.\n\
          # option-as-alt = \"left\"\n\
@@ -587,6 +596,7 @@ pub struct TerminalSettings {
     pub selection_word_chars: Vec<char>,
     pub cursor_style: CursorShape,
     pub cursor_blink: bool,
+    pub click_to_move: bool,
     pub scrollback_lines: usize,
     /// How long a progress report lasts without an update.
     pub progress_timeout: Duration,
@@ -645,6 +655,7 @@ impl Config {
             selection_word_chars: self.selection_word_chars.clone(),
             cursor_style: self.cursor_style,
             cursor_blink: self.cursor_blink,
+            click_to_move: self.click_to_move,
             scrollback_lines: self.scrollback_lines,
             progress_timeout: self.progress_timeout,
         }
@@ -775,6 +786,10 @@ impl Config {
                 .cursor_style_blink
                 .or_else(|| ghostty_flag("cursor-style-blink"))
                 .unwrap_or(defaults.cursor_blink),
+            click_to_move: file
+                .cursor_click_to_move
+                .or_else(|| ghostty_flag("cursor-click-to-move"))
+                .unwrap_or(defaults.click_to_move),
             option_as_alt: file
                 .option_as_alt
                 .or_else(|| {
@@ -1484,6 +1499,7 @@ mod tests {
             (
                 config.cursor_style,
                 config.cursor_blink,
+                config.click_to_move,
                 config.option_as_alt,
                 config.hide_pointer_while_typing,
                 config.scrollback_lines,
@@ -1492,12 +1508,14 @@ mod tests {
         let defaults = (
             CursorShape::Block,
             false,
+            true,
             OptionAsAlt::Both(true),
             false,
             10_000,
         );
         assert_eq!(load(None, None), defaults);
         let ghostty = "cursor-style = block_hollow\ncursor-style-blink = true\n\
+                       cursor-click-to-move = false\n\
                        macos-option-as-alt = left\nmouse-hide-while-typing = true\n\
                        scrollback-limit-lines = 500\n";
         assert_eq!(
@@ -1505,12 +1523,14 @@ mod tests {
             (
                 CursorShape::BlockHollow,
                 true,
+                false,
                 OptionAsAlt::One(Side::Left),
                 true,
                 500
             )
         );
         let config = "cursor-style = \"bar\"\ncursor-style-blink = false\n\
+                      cursor-click-to-move = true\n\
                       option-as-alt = \"right\"\nmouse-hide-while-typing = false\n\
                       scrollback-limit-lines = 20\n";
         assert_eq!(
@@ -1518,12 +1538,14 @@ mod tests {
             (
                 CursorShape::Bar,
                 false,
+                true,
                 OptionAsAlt::One(Side::Right),
                 false,
                 20
             )
         );
         let invalid = "cursor-style = beam\ncursor-style-blink = maybe\n\
+                       cursor-click-to-move = 0\n\
                        macos-option-as-alt = both\nmouse-hide-while-typing = 1\n\
                        scrollback-limit-lines = lots\n";
         assert_eq!(load(None, Some(invalid)), defaults);
@@ -1535,6 +1557,7 @@ mod tests {
             (
                 CursorShape::Block,
                 false,
+                true,
                 OptionAsAlt::Both(false),
                 false,
                 usize::MAX

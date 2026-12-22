@@ -174,6 +174,13 @@
       ],
       "description": "Whether programs may set the clipboard through OSC 52: `allow` (the default), `deny` or\n`ask`. Falls back to Ghostty's setting."
     },
+    "cursor-click-to-move": {
+      "description": "Whether a click at a shell's prompt moves its cursor there. Falls back to Ghostty's\nsetting, then true.",
+      "type": [
+        "boolean",
+        "null"
+      ]
+    },
     "cursor-style": {
       "anyOf": [
         {
