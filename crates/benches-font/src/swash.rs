@@ -22,7 +22,8 @@ use unicode_segmentation::UnicodeSegmentation;
 use crate::colr::ColrV1;
 use crate::constraint::Bounds;
 use crate::{
-    Backend, FaceMetrics, Fnv, FnvMap, Font, FontFeature, FontStyle, Glyph, InkExtent, Placement,
+    Backend, FaceMetrics, Fnv, FnvMap, Font, FontFamily, FontFeature, FontStyle, Glyph, InkExtent,
+    Placement,
 };
 
 /// Fonts found through fontique, shaped by harfrust and drawn by swash.
@@ -545,23 +546,30 @@ fn fallback_family(
         .find(|&id| try_family(shared, id))
 }
 
-/// Every family in `last_resort_rank` order, as the collection iterates in a random order.
-/// A family is monospace when the `post` table of any of its fonts says it has a fixed pitch:
-/// any, as a family's fonts, and so its default, come in the scan's random order too. Its own
-/// source cache maps each file once, and unmaps them all once sorted.
-fn last_resort_order(collection: &mut Collection) -> Box<[FamilyId]> {
+/// Every family, in the collection's random order, and whether it is monospace: whether the
+/// `post` table of any of its fonts says it has a fixed pitch. Any, as a family's fonts, and so
+/// its default, come in the scan's random order too. Its own source cache maps each file once,
+/// and unmaps them all at the end.
+fn families(collection: &mut Collection) -> Vec<(FamilyInfo, bool)> {
     let mut sources = SourceCache::default();
     let ids: Vec<FamilyId> = collection.family_ids().collect();
-    let mut families: Vec<_> = ids
-        .into_iter()
+    ids.into_iter()
         .filter_map(|id| {
             let family = collection.family(id)?;
             let monospace = family.fonts().iter().any(|font| {
                 FontFile::load(font, Some(&mut sources))
                     .is_some_and(|file| file.swash().metrics(&[]).is_monospace)
             });
-            Some((last_resort_rank(monospace, family.name()), id))
+            Some((family, monospace))
         })
+        .collect()
+}
+
+/// Every family in `last_resort_rank` order.
+fn last_resort_order(collection: &mut Collection) -> Box<[FamilyId]> {
+    let mut families: Vec<_> = families(collection)
+        .into_iter()
+        .map(|(family, monospace)| (last_resort_rank(monospace, family.name()), family.id()))
         .collect();
     families.sort_unstable();
     families.into_iter().map(|(_, id)| id).collect()
@@ -807,6 +815,16 @@ impl Backend for Swash {
             }),
             rescanned: Cell::new(false),
         }
+    }
+
+    fn families() -> Vec<FontFamily> {
+        families(&mut SystemFonts::scan().collection)
+            .into_iter()
+            .map(|(family, monospace)| FontFamily {
+                name: family.name().to_owned(),
+                monospace,
+            })
+            .collect()
     }
 
     /// A family installed since the last scan is found after one rescan per backend, as each

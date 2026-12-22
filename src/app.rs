@@ -34,7 +34,8 @@ use crate::view::{
 use crate::windows::{
     Fleet, MAIN_WINDOW, ReloadToast, WindowId, adopt_config, adopt_projects,
     move_tab_to_new_window, move_to_main_window, move_to_new_window, on_close, on_close_request,
-    on_quit, on_quit_request, poll_appearance, poll_reload_toast, quit_waits, reload_config,
+    on_quit, on_quit_request, open_settings, poll_appearance, poll_reload_toast, quit_waits,
+    reload_config,
 };
 use crate::workspace::{Project, SavedWorkspace, Slot, Status, Tab, Workspace};
 use anyhow::Context;
@@ -547,12 +548,10 @@ pub(crate) fn answer_full_disk_access(state: &mut State, open_settings: bool) {
     save_layout(state).log_err("save layout");
 }
 
-/// Written to a temporary file and renamed into place, so a crash never leaves half a file.
 pub(crate) fn save_layout(state: &State) -> anyhow::Result<()> {
     let Some(paths) = &state.paths else {
         return Ok(());
     };
-    let path = paths.state();
     let mut layout = state.workspace.snapshot(state.sidebar_hidden);
     layout.full_disk_access_asked = state.full_disk_access_asked;
     layout.sidebar_width = Some(state.sidebar_width).filter(|width| *width != SIDEBAR_WIDTH);
@@ -561,12 +560,7 @@ pub(crate) fn save_layout(state: &State) -> anyhow::Result<()> {
         return Ok(());
     };
     let json = serde_json::to_string_pretty(&layout)?;
-    std::fs::create_dir_all(&paths.state_dir)
-        .with_context(|| format!("create {}", paths.state_dir.display()))?;
-    let temporary = path.with_extension("json.tmp");
-    std::fs::write(&temporary, json).with_context(|| format!("write {}", temporary.display()))?;
-    std::fs::rename(&temporary, &path).with_context(|| format!("replace {}", path.display()))?;
-    Ok(())
+    config::replace_file(&paths.state(), &json)
 }
 
 pub(crate) fn tray_action(state: &mut State, index: usize, picked: Option<&str>) {
@@ -870,6 +864,7 @@ pub(crate) fn run_command(state: &mut State, command: Command, tx: &mut Tx) {
                 session.select_last_output();
             }
         }
+        Command::Settings => open_settings(state),
         Command::ReloadConfig => reload_config(state, tx),
     }
 }
@@ -1251,20 +1246,25 @@ pub(crate) fn on_ime(state: &mut State, ime: &Ime, tx: &mut Tx) -> bool {
     }
 }
 
-/// In the app menu, after About. The palette's chord reaches `on_key` first, so it reloads once.
-fn reload_menu_item(config: &config::Config) -> MenuItem<State> {
-    let item = MenuItem::new("Reload Config", |state: &mut State, tx: &mut Tx| {
-        reload_config(state, tx);
+/// In the app menu, after About. A chord reaches `on_key` first, so its command runs once.
+fn menu_items(config: &config::Config) -> [MenuItem<State>; 2] {
+    [
+        (Command::Settings, "Settings…"),
+        (Command::ReloadConfig, "Reload Config"),
+    ]
+    .map(|(command, title)| {
+        let run = move |state: &mut State, tx: &mut Tx| run_command(state, command, tx);
+        let item = MenuItem::with_action(title, run)
+            .id(command.id())
+            .keys_first();
+        let shortcut = command
+            .chord(config)
+            .and_then(|chord| chord.to_string().parse().log_err("menu shortcut"));
+        match shortcut {
+            Some(shortcut) => item.key_equivalent(shortcut),
+            None => item,
+        }
     })
-    .id("reload-config")
-    .keys_first();
-    let shortcut = Command::ReloadConfig
-        .chord(config)
-        .and_then(|chord| chord.to_string().parse().log_err("reload config shortcut"));
-    match shortcut {
-        Some(shortcut) => item.key_equivalent(shortcut),
-        None => item,
-    }
 }
 
 /// A new window's size in points, unless `--window-size` sets the main window's.
@@ -1291,6 +1291,7 @@ pub(crate) fn window_app(
         ..AppSpec::new("Benches", size, State::default, view)
     };
     let init_fleet = fleet.clone();
+    let [settings_item, reload_item] = menu_items(config);
     let app = App::new(spec)
         .init(move || {
             let mut state = State {
@@ -1329,7 +1330,8 @@ pub(crate) fn window_app(
                 tx.live_only();
             }
         })
-        .menu_item(reload_menu_item(config))
+        .menu_item(settings_item)
+        .menu_item(reload_item)
         .on_placement(|state, placement, _| {
             state.placement = Some(placement);
             false
@@ -1349,7 +1351,7 @@ pub(crate) fn window_app(
     let handle = app.handle();
     fleet.on_config(window, {
         let handle = handle.clone();
-        move |config| match handle.set_menu([reload_menu_item(config)]) {
+        move |config| match handle.set_menu(menu_items(config)) {
             // Only macOS shows the menu.
             Ok(()) | Err(rune::MenuError::Unsupported) => {}
             Err(error) => eprintln!("benches: update the menu: {error}"),

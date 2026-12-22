@@ -83,7 +83,11 @@ The host is in `benches-core`, so it stays free of Rune; only the glue for the c
 
 **Ranking**: prefix rows first, such as `wt` and `wts`; plugin commands fuzzy-ranked with `COMMANDS`; row actions as ⌘↵ hints.
 
-**Discovery**: bundled plugins first (`Benches.app/Contents/Resources/plugins`, or `PREFIX/share/benches/plugins` on Linux beside terminfo, through `dirs.rs`; a debug build reads the source tree's `plugins/`), then `~/.config/benches/plugins/*`. A bundled plugin's executable sits beside the app's (`Contents/MacOS`, `PREFIX/bin`), where code belongs in a signed bundle. A user plugin with the same name overrides a bundled one. `plugins.disabled = ["worktrunk"]` in the config turns one off, and Reload Config rescans.
+**Discovery**: bundled plugins first (`Benches.app/Contents/Resources/plugins`, or `PREFIX/share/benches/plugins` on Linux beside terminfo, through `dirs.rs`; a debug build reads the source tree's `plugins/`), then `~/.config/benches/plugins/*`. A bundled plugin's executable sits beside the app's (`Contents/MacOS`, `PREFIX/bin`), where code belongs in a signed bundle. A user plugin with the same name overrides a bundled one. `enabled = false` in `[plugins.worktrunk]` turns one off, as does the older `plugins.disabled = ["worktrunk"]`, and Reload Config rescans.
+
+**Shortcuts**: the config's `[keys]` table takes `plugin:command`. Benches checks the chord but not that the command exists, as one config can serve machines with different plugins.
+
+**Settings**: a manifest's `[[setting]]` tables declare what `[plugins.<name>]` may hold beside `enabled`, so one description gives the settings window its controls and the plugin its defaults. `Config` keeps the values unchecked, as it's read before the plugins are. `Plugin::configure` checks them on each load, and `invoke` and `open_panel` add them to the request. A change loads the plugins again, so a persistent plugin never needs to hear of new values.
 
 **Trust**: plugins run with the user's privileges, like their shell config. Arguments go in as argv, never spliced into a script, as `login_args` does. No sandbox, and [Write a plugin](../plugins/write-a-plugin.md) says so.
 
@@ -111,7 +115,6 @@ If a hot-path hook (per frame, per keystroke, output filters) is ever needed, WA
 
 ## Open questions
 
-- Keybindings for plugin commands: should the config's `[keys]` table, which takes only Benches' commands, take `plugin:command` too?
 - Project-local plugins (`.benches/plugins` in a repo) would need a trust prompt.
 - Hooks beyond the command centre (tab lifecycle, sidebar badges, notifications) are out of scope; subjects and effects could extend to them.
 - Should `!` shell history and the jump command become built-in plugins? Both stay native, and the jump command is a built-in folder provider beside the plugins' ones, whose folders plugins' row actions extend.

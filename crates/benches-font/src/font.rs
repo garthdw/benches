@@ -36,6 +36,23 @@ pub struct FontStyle {
     pub italic: bool,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FontFamily {
+    pub name: String,
+    /// Whether the font says so. Some that are, such as many Nerd Fonts, don't.
+    pub monospace: bool,
+}
+
+/// The font families a user can name, monospaced ones first, then by name. It reads every font,
+/// so call it off the main thread.
+pub fn installed_families() -> Vec<FontFamily> {
+    let mut families = Os::families();
+    // The system keeps those whose names start with a dot to itself.
+    families.retain(|family| !family.name.starts_with('.'));
+    families.sort_by_cached_key(|family| (!family.monospace, family.name.to_lowercase()));
+    families
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum GlyphKind {
     Coverage,
@@ -122,6 +139,8 @@ trait Backend {
 
     fn new() -> Self;
 
+    /// Every font family on the system now, in any order.
+    fn families() -> Vec<FontFamily>;
     /// `None` when `family` isn't installed, rather than whatever the system substitutes.
     fn installed_face(&self, family: &str, pixels: f64) -> Option<Self::Face>;
     /// The system's generic monospace family, the last choice when neither the configured family
@@ -1035,6 +1054,19 @@ mod tests {
 
     fn face_names(font: &Font) -> Vec<String> {
         font.faces.iter().map(Os::postscript_name).collect()
+    }
+
+    #[test]
+    fn the_installed_families_are_ones_that_load_with_monospaced_ones_first() {
+        let families = installed_families();
+        let default = (families.iter()).find(|family| family.name == DEFAULT_FONT_FAMILY);
+        assert!(default.unwrap().monospace);
+        assert!(families.is_sorted_by_key(|family| !family.monospace));
+        let backend = Os::new();
+        for FontFamily { name, .. } in &families {
+            assert!(!name.starts_with('.'), "{name}");
+            assert!(backend.installed_face(name, 26.0).is_some(), "{name}");
+        }
     }
 
     #[test]

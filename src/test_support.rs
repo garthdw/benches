@@ -65,8 +65,8 @@ pub(crate) fn press(runtime: &mut Runtime<State>, key: Key, mods: Mods) {
     runtime.frame(1.0 / 60.0);
 }
 
-pub(crate) fn click(runtime: &mut Runtime<State>, key: &str) {
-    let (x, y) = runtime.find(key).unwrap();
+pub(crate) fn click<S>(runtime: &mut Runtime<S>, key: &str) {
+    let (x, y) = runtime.find(key).unwrap_or_else(|| panic!("no {key}"));
     runtime.pointer_down(x, y);
     runtime.pointer_up(x, y);
     runtime.frame(1.0 / 60.0);
@@ -87,7 +87,7 @@ pub(crate) fn hover(runtime: &mut Runtime<State>, key: &str) {
     runtime.frame(1.0 / 60.0);
 }
 
-pub(crate) fn settle(runtime: &mut Runtime<State>) {
+pub(crate) fn settle<S>(runtime: &mut Runtime<S>) {
     for frame in 2..120 {
         runtime.frame(frame as f64 / 60.0);
     }

@@ -1,13 +1,32 @@
 ---
 title: Configuration
-description: The config file, how it falls back to Ghostty's, and every setting in it.
+description: The settings window, the config file, how it falls back to Ghostty's, and every setting in it.
 page_type: reference
 weight: 70
 ---
 
 # Configuration
 
-Benches works without a config file. To create one, with every setting commented out, run:
+Benches works without a config file. To change a setting, choose **Settings…**, or press `⌘,`.
+
+## The settings window
+
+The window writes each change to the config file at once, or half a second after the last change to a number, and every open window takes it. The rest of the file, comments included, stays as you wrote it.
+
+- A text field saves when you press `↵` or leave it. If Benches can't use the value, the reason shows under the setting's name, and the file stays as it was.
+- A number also changes with its **−** and **+** buttons, or with `↑` and `↓` while you edit it. One outside its range becomes the nearest that fits.
+- `↺` takes the setting out of the file, so that its default or Ghostty's value applies again.
+- **From Ghostty** marks a value that comes from [Ghostty's config](#ghosttys-settings).
+- **Family** and **Icon font** list the installed fonts, monospaced ones first. Type to find one. Look for a font that doesn't declare its fixed width, such as many Nerd Fonts, among the others.
+- **Keybinds** lists the commands of Benches and of its [plugins](plugins/_index.md). To change a shortcut, click it, then press the new one. `⌫` takes the shortcut away, and `Esc` cancels.
+- **Theme** colours the terminals and the window around them. It lists Ghostty's themes and those in `~/.config/benches/themes`. Type to find one. To have a theme for each system appearance, turn on **Separate light and dark themes**.
+- Each plugin has a page, where you can turn it off, and change the settings and shortcuts that it has.
+
+The tabs that a new project opens with are only in the file. To edit it, choose **Open config file**.
+
+## The config file
+
+To create the file, with every setting commented out, run:
 
 ```sh
 benches config init
@@ -15,7 +34,7 @@ benches config init
 
 In the macOS app, the command is `/Applications/Benches.app/Contents/MacOS/Benches`. See [Command line](command-line.md).
 
-The file is `~/.config/benches/config.toml`, or `$XDG_CONFIG_HOME/benches/config.toml`. Its first line points at `config.schema.json` beside it, so editors with a TOML language server complete and check the settings. To apply a change, choose **Reload config**, or press `⇧⌘,`. Once Benches has applied it and loaded the plugins again, a toast says so. If the file has an error, a banner shows it and the old settings stay.
+The file is `~/.config/benches/config.toml`, or `$XDG_CONFIG_HOME/benches/config.toml`. Its first line points at `config.schema.json` beside it, so editors with a TOML language server complete and check the settings. After you edit the file, choose **Reload config**, or press `⇧⌘,`. Once Benches has applied it and loaded the plugins again, a toast says so. If the file has an error, a banner shows it and the old settings stay.
 
 ## Ghostty's settings
 
@@ -52,7 +71,7 @@ title = "shell"
 
 | Setting | Default | Description |
 |---------|---------|-------------|
-| `theme` | Ghostty's | A Ghostty theme name, or an absolute path. With `light:X,dark:Y`, Benches follows the system's light or dark appearance, and switches when it changes. Benches looks for themes in `~/.config/benches/themes`, then in Ghostty's theme folders. |
+| `theme` | Ghostty's | The colours of the terminals and the window around them: the name of a theme in Ghostty's format, or an absolute path. With `light:X,dark:Y`, Benches follows the system's light or dark appearance, and switches when it changes. Without one of the two, that appearance has the built-in theme. Benches looks for themes in `~/.config/benches/themes`, then in Ghostty's theme folders. |
 | `background-opacity` | Ghostty's, then `1` | How opaque the window's background is, from 0 to 1. Backgrounds that programs set stay opaque. |
 | `background-blur` | Ghostty's, then `false` | Whether to blur what shows through a translucent background, on macOS and on Wayland compositors that offer blur. |
 | `font` | Ghostty's | The terminal font, in a `[font]` table. |
@@ -83,6 +102,19 @@ The `[font]` table takes Ghostty's syntax, and each setting falls back to Ghostt
 |---------|---------|-------------|
 | `disabled` | `[]` | The names of [plugins](plugins/_index.md) to leave out, such as `worktrunk` or `places`. |
 
+Each plugin can have a table of its own, such as `[plugins.worktrunk]`:
+
+| Setting | Default | Description |
+|---------|---------|-------------|
+| `enabled` | `true` | Whether to load the plugin. This goes before `disabled`. |
+
+```toml
+[plugins.worktrunk]
+enabled = false
+```
+
+The table also holds the plugin's own [settings](plugins/reference.md#settings), if it has any. A banner names a setting that the plugin doesn't have or whose value it can't take, and the plugin uses the default.
+
 ## Keyboard shortcuts
 
 | Setting | Default | Description |
@@ -96,7 +128,10 @@ Each line of the `[keys]` table names a command by its [id](keyboard-shortcuts.m
 toggle_drawer = "mod+shift+d"
 find = "ctrl+alt+f"
 toggle_git = ""
+"worktrunk:open" = "mod+shift+o"
 ```
+
+For a plugin's command, write the plugin's name, a colon and the command's `id`, in quotes, as in the last line. The shortcut does nothing where the command centre doesn't offer the command.
 
 A shortcut is a key after the modifiers to hold, joined with `+`:
 

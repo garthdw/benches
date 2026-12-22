@@ -95,7 +95,7 @@ pub(crate) fn dark_chrome(background: Rgb) -> bool {
 }
 
 /// Rune's colours with the surfaces in the terminal background's hue, so the window reads as one.
-fn chrome_theme(background: Rgb) -> tok::Theme {
+pub(crate) fn chrome_theme(background: Rgb) -> tok::Theme {
     let bg = background_color(background);
     let [lightness, green_red, blue_yellow, _] = bg.to_oklab();
     let dark = dark_chrome(background);

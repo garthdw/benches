@@ -9,7 +9,7 @@ weight: 60
 
 On Linux, Benches' shortcuts add Shift to the Ctrl chord, so that plain Ctrl chords such as Ctrl+C reach the terminal. These keys never reach the program in the terminal.
 
-To change a command's shortcut, or give one to a command without any, use the [`[keys]` table](configuration.md#keyboard-shortcuts) of the config file.
+To change a command's shortcut, or give one to a command without any, open **Settings…** and choose **Keybinds**, or use the [`[keys]` table](configuration.md#keyboard-shortcuts) of the config file. The commands of [plugins](plugins/_index.md) can have shortcuts too.
 
 ## Commands
 
@@ -40,6 +40,7 @@ Each of these is also a row in the [command centre](command-centre.md).
 | Zoom in | `⌘=` | `Ctrl+Shift+=` |
 | Zoom out | `⌘-` | `Ctrl+Shift+-` |
 | Reset zoom | `⌘0` | `Ctrl+Shift+0` |
+| Settings… | `⌘,` | `Ctrl+Alt+,` |
 | Reload config | `⇧⌘,` | `Ctrl+Shift+,` |
 
 `⇞` and `⇟` are Page Up and Page Down, and `↖` and `↘` are Home and End. On a Mac keyboard without these keys, hold `fn` with an arrow key: `fn↑` and `fn↓` for Page Up and Page Down, and `fn←` and `fn→` for Home and End.
@@ -122,4 +123,5 @@ The `[keys]` table and [plugins](plugins/reference.md) name Benches' commands by
 | `clear` | Clear screen and scrollback |
 | `select_all` | Select all |
 | `select_last_output` | Select last command output |
+| `settings` | Settings… |
 | `reload_config` | Reload config |

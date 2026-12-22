@@ -18,9 +18,9 @@ Benches comes with two plugins. Each appears once you install the program that i
 | `worktrunk` | [Worktrunk](https://github.com/max-sixty/worktrunk)'s `wt` | `wts` and `wt BRANCH`, to [open or create a worktree](../command-centre.md#open-or-create-a-worktree), and the worktrees of a folder on `⌘↵`. |
 | `places` | [zoxide](https://github.com/ajeetdsouza/zoxide) | The folders that zoxide and [`to`](https://github.com/joehillen/to-fish) bookmarks know for what you type, to [open as a project](../command-centre.md#open-a-folder). |
 
-To turn one off, list its name in [`plugins.disabled`](../configuration.md#plugins).
+To turn one off, use its page in the [settings window](../configuration.md#the-settings-window), or its [table](../configuration.md#plugins) in the config file.
 
-Benches looks for plugins, and the programs that they need, when it starts. After you install a program, add or change a plugin, or change `plugins.disabled`, choose **Reload config**, or press `⇧⌘,`, to look again. A toast says when they've loaded.
+Benches looks for plugins, and the programs that they need, when it starts. After you install a program, add or change a plugin, or edit `[plugins]` in the config file, choose **Reload config**, or press `⇧⌘,`, to look again. A toast says when they've loaded.
 
 ## Trust
 

@@ -13,6 +13,7 @@ mod row_icons;
 mod scenes;
 mod secure_input;
 mod session;
+mod settings;
 mod split;
 #[cfg(test)]
 mod test_support;
@@ -157,6 +158,11 @@ fn main() {
             writeln!(std::io::stdout(), "benches {}", env!("CARGO_PKG_VERSION"))
                 .context("print version"),
         );
+        return;
+    }
+    #[cfg(debug_assertions)]
+    if args.first().is_some_and(|name| name == "settings") {
+        settings::settings_app(config::Paths::from_env(), Fleet::default(), MAIN_WINDOW).run();
         return;
     }
     let command = match args.split_first() {

@@ -9,14 +9,17 @@ use objc2_core_graphics::{
     CGBitmapContextCreate, CGColorSpace, CGContext, CGImageAlphaInfo, CGImageByteOrderInfo,
 };
 use objc2_core_text::{
-    CTFont, CTFontDescriptor, CTFontManagerCreateFontDescriptorFromData, CTFontOrientation,
-    CTFontSymbolicTraits, CTFontTableOptions, CTLine, CTRun, kCTFontAttributeName,
-    kCTFontFeatureSettingsAttribute, kCTFontOpenTypeFeatureTag, kCTFontOpenTypeFeatureValue,
-    kCTFontTableSbix, kCTForegroundColorFromContextAttributeName,
+    CTFont, CTFontDescriptor, CTFontManagerCopyAvailableFontFamilyNames,
+    CTFontManagerCreateFontDescriptorFromData, CTFontOrientation, CTFontSymbolicTraits,
+    CTFontTableOptions, CTLine, CTRun, kCTFontAttributeName, kCTFontFeatureSettingsAttribute,
+    kCTFontOpenTypeFeatureTag, kCTFontOpenTypeFeatureValue, kCTFontTableSbix,
+    kCTForegroundColorFromContextAttributeName,
 };
 
 use crate::constraint::Bounds;
-use crate::{Backend, FaceMetrics, FontFeature, FontStyle, Glyph, InkExtent, Placement};
+use crate::{
+    Backend, FaceMetrics, FontFamily, FontFeature, FontStyle, Glyph, InkExtent, Placement,
+};
 
 pub(crate) struct CoreText {
     color_space: Option<CFRetained<CGColorSpace>>,
@@ -71,6 +74,25 @@ impl Backend for CoreText {
         Self {
             color_space: CGColorSpace::new_device_rgb(),
         }
+    }
+
+    fn families() -> Vec<FontFamily> {
+        // SAFETY: a plain getter, whose array holds the names as `CFString`s.
+        let names = unsafe { CTFontManagerCopyAvailableFontFamilyNames() };
+        let names = unsafe { names.cast_unchecked::<CFString>() };
+        let backend = Self::new();
+        (names.iter())
+            .filter_map(|name| {
+                let name = name.to_string();
+                let face = backend.installed_face(&name, 12.0)?;
+                // SAFETY: a plain getter on a live font.
+                let traits = unsafe { face.symbolic_traits() };
+                Some(FontFamily {
+                    name,
+                    monospace: traits.contains(CTFontSymbolicTraits::TraitMonoSpace),
+                })
+            })
+            .collect()
     }
 
     fn installed_face(&self, family: &str, pixels: f64) -> Option<Self::Face> {

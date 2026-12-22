@@ -2,6 +2,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use anyhow::Result;
+use benches_core::config::expand_home;
 use benches_core::process::{Cancel, login_args, run};
 use benches_plugin::{abbreviate_home, strip_escapes};
 
@@ -43,11 +44,9 @@ fn parse_output(output: &str) -> Option<PathBuf> {
         .rev()
         .map(str::trim)
         .filter(|line| *line != START)
-        .map(|line| match (line.strip_prefix("~"), &home) {
-            (Some(rest), Some(home)) if rest.is_empty() || rest.starts_with('/') => {
-                home.join(rest.trim_start_matches('/'))
-            }
-            _ => PathBuf::from(line),
+        .map(|line| match &home {
+            Some(home) => expand_home(line, home),
+            None => PathBuf::from(line),
         })
         .find(|path| path.is_absolute() && path.is_dir())
 }

@@ -329,6 +329,85 @@
         }
       ]
     },
+    "SettingContribution": {
+      "additionalProperties": false,
+      "description": "A setting that the user gives in the plugin's table of `config.toml`, `[plugins.<name>]`, or\non its page of the settings window. Every request carries its value.",
+      "properties": {
+        "choices": {
+          "default": [],
+          "description": "What a `choice` may be.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "default": {
+          "description": "What applies until the user sets it."
+        },
+        "description": {
+          "description": "What it does, shown under the title.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "key": {
+          "description": "The setting's name in the plugin's table.",
+          "type": "string"
+        },
+        "max": {
+          "description": "The most an `integer` may be.",
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "min": {
+          "description": "The least an `integer` may be.",
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "title": {
+          "type": "string"
+        },
+        "type": {
+          "$ref": "#/$defs/SettingKind"
+        }
+      },
+      "required": [
+        "key",
+        "title",
+        "type",
+        "default"
+      ],
+      "type": "object"
+    },
+    "SettingKind": {
+      "oneOf": [
+        {
+          "enum": [
+            "bool",
+            "string",
+            "integer"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "choice",
+          "description": "One of `choices`.",
+          "type": "string"
+        },
+        {
+          "const": "list",
+          "description": "A list of strings.",
+          "type": "string"
+        }
+      ]
+    },
     "SubjectKind": {
       "description": "The rows a row action applies to.",
       "oneOf": [
@@ -414,6 +493,12 @@
     "row_action": {
       "items": {
         "$ref": "#/$defs/RowActionContribution"
+      },
+      "type": "array"
+    },
+    "setting": {
+      "items": {
+        "$ref": "#/$defs/SettingContribution"
       },
       "type": "array"
     },

@@ -3,13 +3,13 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, anyhow, bail, ensure};
 use libghostty_vt::color::Rgb;
 use libghostty_vt::terminal::CursorStyle;
 use schemars::JsonSchema;
-use serde::Deserialize;
-use serde::de::IntoDeserializer;
-use serde::de::value::Error as ValueError;
+use serde::de::value::{Error as ValueError, StrDeserializer};
+use serde::de::{DeserializeOwned, IntoDeserializer};
+use serde::{Deserialize, Serialize};
 
 use crate::LogErr;
 use crate::grid::{DEFAULT_BG, DEFAULT_FG, DEFAULT_SCROLLBACK_LINES};
@@ -77,8 +77,12 @@ pub struct Config {
     pub hide_pointer_while_typing: bool,
     /// `scrollback-limit-lines`: how many lines above the screen a terminal keeps.
     pub scrollback_lines: usize,
-    /// `plugins.disabled`: the names of command palette plugins to leave out.
+    /// The names of command palette plugins to leave out: those `plugins.disabled` lists or whose
+    /// own table turns them off.
     pub disabled_plugins: Vec<String>,
+    /// What each plugin's table gives its settings, by the plugin's name. The plugin's manifest
+    /// says which it has.
+    pub plugin_settings: BTreeMap<String, BTreeMap<String, serde_json::Value>>,
     /// `[keys]`: the chord for a command, by the command's id; a blank one takes its shortcut
     /// away. The app checks these, as it knows the commands and the chords.
     pub keys: BTreeMap<String, String>,
@@ -87,7 +91,7 @@ pub struct Config {
 }
 
 /// Ghostty's `clipboard-read` and `clipboard-write` values.
-#[derive(Clone, Copy, Debug, Deserialize, JsonSchema, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, JsonSchema, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum ClipboardAccess {
     Allow,
@@ -96,7 +100,7 @@ pub enum ClipboardAccess {
 }
 
 /// Ghostty's `cursor-style` values.
-#[derive(Clone, Copy, Debug, Deserialize, JsonSchema, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, JsonSchema, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum CursorShape {
     Block,
@@ -118,14 +122,14 @@ impl From<CursorShape> for CursorStyle {
 
 /// Ghostty's `macos-option-as-alt` values: which Option keys act as Alt, rather than type the
 /// characters that macOS gives them.
-#[derive(Clone, Copy, Debug, Deserialize, JsonSchema, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, JsonSchema, PartialEq, Eq)]
 #[serde(untagged)]
 pub enum OptionAsAlt {
     Both(bool),
     One(Side),
 }
 
-#[derive(Clone, Copy, Debug, Deserialize, JsonSchema, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, JsonSchema, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum Side {
     Left,
@@ -240,9 +244,149 @@ impl Default for Config {
             hide_pointer_while_typing: false,
             scrollback_lines: DEFAULT_SCROLLBACK_LINES,
             disabled_plugins: Vec::new(),
+            plugin_settings: BTreeMap::new(),
             keys: BTreeMap::new(),
             progress_timeout: PROGRESS_TIMEOUT,
         }
+    }
+}
+
+/// How Ghostty's lines for a key come together.
+enum Merge {
+    Last,
+    /// The later ones are fallbacks.
+    First,
+    All,
+}
+
+/// The settings that fall back to Ghostty's config, each with its key there.
+const GHOSTTY_KEYS: &[(&str, &str, Merge)] = &[
+    ("theme", "theme", Merge::Last),
+    ("background-opacity", "background-opacity", Merge::Last),
+    ("background-blur", "background-blur", Merge::Last),
+    ("working-directory", "working-directory", Merge::Last),
+    ("auto-secure-input", "macos-auto-secure-input", Merge::Last),
+    (
+        "notify-on-command-finish",
+        "notify-on-command-finish",
+        Merge::Last,
+    ),
+    (
+        "notify-on-command-finish-after",
+        "notify-on-command-finish-after",
+        Merge::Last,
+    ),
+    ("undo-timeout", "undo-timeout", Merge::Last),
+    ("clipboard-read", "clipboard-read", Merge::Last),
+    ("clipboard-write", "clipboard-write", Merge::Last),
+    ("selection-word-chars", "selection-word-chars", Merge::Last),
+    ("cursor-style", "cursor-style", Merge::Last),
+    ("cursor-style-blink", "cursor-style-blink", Merge::Last),
+    ("cursor-click-to-move", "cursor-click-to-move", Merge::Last),
+    ("option-as-alt", "macos-option-as-alt", Merge::Last),
+    (
+        "mouse-hide-while-typing",
+        "mouse-hide-while-typing",
+        Merge::Last,
+    ),
+    (
+        "scrollback-limit-lines",
+        "scrollback-limit-lines",
+        Merge::Last,
+    ),
+    ("font.family", "font-family", Merge::First),
+    ("font.size", "font-size", Merge::Last),
+    ("font.features", "font-feature", Merge::All),
+    ("font.shaping-break", "font-shaping-break", Merge::Last),
+    ("font.adjust-icon-height", "adjust-icon-height", Merge::Last),
+];
+
+/// Ghostty's lines for the setting `key`, in order.
+fn ghostty_lines<'a>(ghostty: &'a str, key: &str) -> Vec<&'a str> {
+    (GHOSTTY_KEYS.iter())
+        .find(|(name, ..)| *name == key)
+        .map_or_else(Vec::new, |(_, ghostty_key, _)| {
+            ghostty_values(ghostty, ghostty_key)
+        })
+}
+
+/// What Ghostty's config gives the setting `key`, with a list joined by commas.
+fn ghostty_text(ghostty: &str, key: &str) -> Option<String> {
+    let (.., merge) = GHOSTTY_KEYS.iter().find(|(name, ..)| *name == key)?;
+    let lines = ghostty_lines(ghostty, key);
+    match merge {
+        Merge::Last => lines.last().map(|line| (*line).to_owned()),
+        Merge::First => lines.first().map(|line| (*line).to_owned()),
+        Merge::All => (!lines.is_empty()).then(|| lines.join(", ")),
+    }
+}
+
+/// Names the setting `key` of the table at `path`, such as `font.size`.
+fn dotted(path: &[impl AsRef<str>], key: &str) -> String {
+    let path = path.iter().map(AsRef::as_ref);
+    path.chain([key]).collect::<Vec<_>>().join(".")
+}
+
+/// The settings the user's files give, as written and before any check, for the settings window.
+#[derive(Debug, Default)]
+pub struct Written {
+    file: toml::Table,
+    ghostty: String,
+}
+
+/// Which file gives a setting.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Origin {
+    Config,
+    Ghostty,
+}
+
+impl Written {
+    pub fn read(paths: &Paths) -> Result<Self> {
+        let file = read_optional(&paths.config())?.unwrap_or_default();
+        Ok(Self {
+            file: file.parse().context("parse config.toml")?,
+            ghostty: read_optional(&paths.ghostty_dir.join("config"))?.unwrap_or_default(),
+        })
+    }
+
+    /// `key` in the table at `path`, empty for the top level, else what Ghostty's config has for
+    /// it. Lists are joined with commas.
+    pub fn get(&self, path: &[&str], key: &str) -> Option<(String, Origin)> {
+        let table = path
+            .iter()
+            .try_fold(&self.file, |table, part| table.get(*part)?.as_table());
+        if let Some(value) = table.and_then(|table| table.get(key)) {
+            return Some((plain(value), Origin::Config));
+        }
+        ghostty_text(&self.ghostty, &dotted(path, key)).map(|text| (text, Origin::Ghostty))
+    }
+
+    /// The changes that turn plugin `name` on or off in its own table, which take it out of
+    /// `plugins.disabled`.
+    pub fn plugin_changes(&self, name: &str, on: bool) -> Vec<Change> {
+        let off = (!on).then(|| false.into());
+        let mut changes = vec![Change::new(&["plugins", name], "enabled", off)];
+        let plugins = self.file.get("plugins").and_then(toml::Value::as_table);
+        let listed = plugins.and_then(|plugins| plugins.get("disabled")?.as_array());
+        if let Some(listed) = listed {
+            let mut others = listed.clone();
+            others.retain(|other| other.as_str() != Some(name));
+            if others.len() < listed.len() {
+                let others = (!others.is_empty()).then(|| others.into());
+                changes.push(Change::new(&["plugins"], "disabled", others));
+            }
+        }
+        changes
+    }
+}
+
+/// `value` as a person types it, without TOML's quotes.
+pub fn plain(value: &toml::Value) -> String {
+    match value {
+        toml::Value::String(text) => text.clone(),
+        toml::Value::Array(values) => values.iter().map(plain).collect::<Vec<_>>().join(", "),
+        value => value.to_string(),
     }
 }
 
@@ -360,11 +504,38 @@ struct File {
 }
 
 #[derive(Debug, Default, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
 struct PluginsFile {
     /// The names of plugins to leave out, such as `worktrunk`.
     #[serde(default)]
     disabled: Vec<String>,
+    /// Each plugin's own table, such as `[plugins.worktrunk]`.
+    #[serde(flatten)]
+    tables: BTreeMap<String, PluginTable>,
+}
+
+impl PluginsFile {
+    /// The plugins to leave out, where a plugin's own table goes before the list.
+    fn left_out(&self) -> Vec<String> {
+        let mut disabled = self.disabled.clone();
+        for (name, table) in &self.tables {
+            if let Some(enabled) = table.enabled {
+                disabled.retain(|other| other != name);
+                if !enabled {
+                    disabled.push(name.clone());
+                }
+            }
+        }
+        disabled
+    }
+}
+
+#[derive(Debug, Default, Deserialize, JsonSchema)]
+struct PluginTable {
+    /// Whether to load the plugin. Goes before `plugins.disabled`.
+    enabled: Option<bool>,
+    /// The settings that the plugin's manifest declares.
+    #[serde(flatten)]
+    settings: BTreeMap<String, serde_json::Value>,
 }
 
 #[derive(Debug, Default, Deserialize, JsonSchema)]
@@ -431,7 +602,7 @@ impl Paths {
         self.state_dir.join("state.json")
     }
 
-    fn config(&self) -> PathBuf {
+    pub fn config(&self) -> PathBuf {
         self.dir.join("config.toml")
     }
 
@@ -585,8 +756,9 @@ fn default_config_text() -> String {
          # adjust-icon-height = \"-10%\"\n\
          \n\
          [plugins]\n\
-         # The names of command palette plugins to leave out.\n\
-         # disabled = [\"worktrunk\"]\n\
+         # Each plugin has a table of its own, such as this one.\n\
+         # [plugins.worktrunk]\n\
+         # enabled = false\n\
          \n\
          [keys]\n\
          # Shortcuts for commands; `mod` is Cmd on macOS and Ctrl on Linux, and an empty value\n\
@@ -596,6 +768,159 @@ fn default_config_text() -> String {
         size = defaults.font.size,
         scrollback = defaults.scrollback_lines,
     )
+}
+
+/// One setting to write to `config.toml`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Change {
+    /// The table the setting is in, empty for the top level.
+    pub path: Vec<String>,
+    pub key: String,
+    /// Without one, the setting is taken away.
+    pub value: Option<toml::Value>,
+}
+
+impl Change {
+    pub fn new(path: &[&str], key: &str, value: Option<toml::Value>) -> Self {
+        Self {
+            path: path.iter().map(|part| (*part).to_owned()).collect(),
+            key: key.to_owned(),
+            value,
+        }
+    }
+}
+
+/// Writes `changes` to `config.toml`, keeping the rest of it as written, and answers the config
+/// it then gives. Nothing is written if a changed value has a problem, the file wouldn't load or
+/// `check` refuses it.
+pub fn save(
+    paths: &Paths,
+    changes: &[Change],
+    defaults: Config,
+    check: impl Fn(&Config) -> Result<()>,
+) -> Result<Config> {
+    let written = read_optional(&paths.config())?;
+    let new = written.is_none();
+    let mut text = written.unwrap_or_else(|| format!("{SCHEMA_DIRECTIVE}\n"));
+    for change in changes {
+        let path: Vec<&str> = change.path.iter().map(String::as_str).collect();
+        text = crate::config_edit::set(&text, &path, &change.key, change.value.as_ref())?;
+    }
+    let file = toml::from_str::<File>(&text).context("parse config.toml")?;
+    let (config, problems) = Config::resolve(file, paths, defaults);
+    let changed: Vec<String> = (changes.iter())
+        .map(|change| dotted(&change.path, &change.key))
+        .collect();
+    let (refused, other): (Vec<_>, Vec<_>) =
+        (problems.into_iter()).partition(|problem| changed.iter().any(|key| key == problem.key));
+    if let Some(problem) = refused.into_iter().next() {
+        return Err(problem.error);
+    }
+    log_problems(&other);
+    check(&config)?;
+    if new {
+        write_schema(paths)?;
+    }
+    replace_file(&paths.config(), &text)?;
+    Ok(config)
+}
+
+/// What is wrong with the value `config.toml` gives the setting `key`.
+struct Problem {
+    key: &'static str,
+    error: anyhow::Error,
+}
+
+fn log_problems(problems: &[Problem]) {
+    for Problem { key, error } in problems {
+        eprintln!("benches: {key}: {error:#}");
+    }
+}
+
+/// Reads each setting from `config.toml`, else from Ghostty's config.
+struct Resolver<'a> {
+    ghostty: &'a str,
+    /// Those with `config.toml`'s values. Ghostty's are only logged.
+    problems: Vec<Problem>,
+}
+
+impl Resolver<'_> {
+    /// `written`, which `config.toml` gives, else Ghostty's as `parse` reads it.
+    fn value<T>(
+        &self,
+        key: &str,
+        written: Option<T>,
+        parse: impl FnOnce(&str) -> Result<T>,
+    ) -> Option<T> {
+        written.or_else(|| parse(&ghostty_text(self.ghostty, key)?).log_err(key))
+    }
+
+    /// As `value`, for a setting that `config.toml` has as text for `parse` to read too.
+    fn text<T>(
+        &mut self,
+        key: &'static str,
+        written: Option<String>,
+        parse: impl FnOnce(&str) -> Result<T>,
+    ) -> Option<T> {
+        let Some(text) = written else {
+            return self.value(key, None, parse);
+        };
+        match parse(&text) {
+            Ok(value) => Some(value),
+            Err(error) => {
+                self.problems.push(Problem { key, error });
+                None
+            }
+        }
+    }
+
+    /// Notes a problem with `written`, which `config.toml` gives, unless it's `valid`.
+    fn check<T>(
+        &mut self,
+        key: &'static str,
+        written: Option<&T>,
+        valid: impl FnOnce(&T) -> bool,
+        needs: &'static str,
+    ) {
+        if !written.is_none_or(valid) {
+            let error = anyhow!(needs);
+            self.problems.push(Problem { key, error });
+        }
+    }
+
+    fn themes(&mut self, written: Option<String>, paths: &Paths) -> Option<Themes> {
+        let in_config = written.is_some();
+        let text = written.or_else(|| ghostty_text(self.ghostty, "theme"))?;
+        load_themes(&ThemeNames::parse(&text), paths, |error| {
+            if in_config {
+                self.problems.push(Problem {
+                    key: "theme",
+                    error,
+                });
+            } else {
+                eprintln!("benches: theme: {error:#}");
+            }
+        })
+    }
+}
+
+/// Writes a temporary file and renames it into place, so a crash never leaves half a file. A
+/// symlink stays one, as its target is replaced.
+pub fn replace_file(path: &Path, text: &str) -> Result<()> {
+    if let Some(directory) = path.parent() {
+        std::fs::create_dir_all(directory)
+            .with_context(|| format!("create {}", directory.display()))?;
+    }
+    let path = path.canonicalize().unwrap_or_else(|_| path.to_owned());
+    let mut temporary = path.clone().into_os_string();
+    temporary.push(".tmp");
+    let temporary = PathBuf::from(temporary);
+    std::fs::write(&temporary, text).with_context(|| format!("write {}", temporary.display()))?;
+    if let Ok(metadata) = path.metadata() {
+        std::fs::set_permissions(&temporary, metadata.permissions())
+            .with_context(|| format!("set the permissions of {}", temporary.display()))?;
+    }
+    std::fs::rename(&temporary, &path).with_context(|| format!("replace {}", path.display()))
 }
 
 /// What a running session takes from the config; the rest applies to tabs opened later.
@@ -647,14 +972,17 @@ impl Config {
     /// Problems fall back, so the app always starts; the error is why `config.toml` was skipped.
     pub fn load(paths: &Paths, defaults: Self) -> (Self, Option<anyhow::Error>) {
         match read_file(paths) {
-            Ok(file) => (Self::resolve(file, paths, defaults), None),
-            Err(error) => (Self::resolve(File::default(), paths, defaults), Some(error)),
+            Ok(file) => (Self::resolve_logged(file, paths, defaults), None),
+            Err(error) => {
+                let config = Self::resolve_logged(File::default(), paths, defaults);
+                (config, Some(error))
+            }
         }
     }
 
     /// As `load`, but a `config.toml` that can't be read is an error, so the running config stays.
     pub fn reload(paths: &Paths, defaults: Self) -> Result<Self> {
-        Ok(Self::resolve(read_file(paths)?, paths, defaults))
+        Ok(Self::resolve_logged(read_file(paths)?, paths, defaults))
     }
 
     /// What a session takes, with the theme for a `dark` or light appearance.
@@ -673,85 +1001,142 @@ impl Config {
         }
     }
 
-    fn resolve(file: File, paths: &Paths, defaults: Self) -> Self {
+    /// What `config.toml` would have for the setting `key`, such as `font.size`, to give this
+    /// config, or `None` for one whose default isn't a value.
+    pub fn text(&self, key: &str) -> Option<String> {
+        fn name(value: impl Serialize) -> Option<String> {
+            let value = toml::Value::try_from(value).log_err("name a setting's value")?;
+            Some(plain(&value))
+        }
+        let finish_after = self.command_finish_after;
+        Some(match key {
+            "background-opacity" => self.background_opacity.to_string(),
+            "background-blur" => self.background_blur.to_string(),
+            "git-command" => self.git_command()?.to_owned(),
+            "editor-in-tab" => self.editor_in_tab.to_string(),
+            "term-program" => self.term_program.clone(),
+            "auto-secure-input" => self.auto_secure_input.to_string(),
+            "notify-on-command-finish" => {
+                let mode = finish_after.map_or("never", |_| "unfocused");
+                mode.to_owned()
+            }
+            "notify-on-command-finish-after" => {
+                duration_text(finish_after.unwrap_or(DEFAULT_COMMAND_FINISH_AFTER))
+            }
+            "undo-timeout" => duration_text(self.undo_timeout),
+            "clipboard-read" => name(self.clipboard_read)?,
+            "clipboard-write" => name(self.clipboard_write)?,
+            "selection-word-chars" => self.selection_word_chars.iter().skip(1).collect(),
+            "cursor-style" => name(self.cursor_style)?,
+            "cursor-style-blink" => self.cursor_blink.to_string(),
+            "cursor-click-to-move" => self.click_to_move.to_string(),
+            "option-as-alt" => name(self.option_as_alt)?,
+            "mouse-hide-while-typing" => self.hide_pointer_while_typing.to_string(),
+            "scrollback-limit-lines" => self.scrollback_lines.to_string(),
+            "font.family" => self.font.family.clone(),
+            "font.size" => self.font.size.to_string(),
+            "font.shaping-break" => {
+                let breaks = self.font.shaping_breaks_at_cursor;
+                (if breaks { "cursor" } else { "no-cursor" }).to_owned()
+            }
+            _ => return None,
+        })
+    }
+
+    fn resolve_logged(file: File, paths: &Paths, defaults: Self) -> Self {
+        let (config, problems) = Self::resolve(file, paths, defaults);
+        log_problems(&problems);
+        config
+    }
+
+    /// The config that `file` and Ghostty's give, with the problems of `file`'s values.
+    fn resolve(file: File, paths: &Paths, defaults: Self) -> (Self, Vec<Problem>) {
         let ghostty = read_optional(&paths.ghostty_dir.join("config"))
             .log_err("ghostty config")
             .flatten()
             .unwrap_or_default();
-        let ghostty_value = |key: &str| {
-            ghostty_values(&ghostty, key)
-                .last()
-                .map(|value| (*value).to_owned())
+        let ghostty_list = |key: &str| -> Vec<String> {
+            let lines = ghostty_lines(&ghostty, key).into_iter();
+            lines.map(str::to_owned).collect()
         };
-        let ghostty_families = ghostty_values(&ghostty, "font-family");
-        let ghostty_size = ghostty_value("font-size")
-            .and_then(|size| size.parse::<f64>().log_err("ghostty font-size"));
-        let ghostty_flag =
-            |key: &str| ghostty_value(key).and_then(|value| value.parse::<bool>().log_err(key));
-        let clipboard = |setting: Option<ClipboardAccess>, key: &str, default| {
-            setting
-                .or_else(|| parse_name(&ghostty_value(key)?).log_err(key))
-                .unwrap_or(default)
+        let flag = |text: &str| Ok(text.parse::<bool>()?);
+        let mut from = Resolver {
+            ghostty: &ghostty,
+            problems: Vec::new(),
         };
-        let themes = file
-            .theme
-            .or_else(|| ghostty_value("theme"))
-            .and_then(|name| load_themes(&name, paths))
-            .unwrap_or_default();
-        Self {
+        from.check(
+            "shell",
+            file.shell.as_ref(),
+            |shell| shell.is_absolute() && is_executable_file(shell),
+            "Needs the absolute path of a program",
+        );
+        from.check(
+            "background-opacity",
+            file.background_opacity.as_ref(),
+            |opacity| (0.0..=1.0).contains(opacity),
+            "Needs a number from 0 to 1",
+        );
+        from.check(
+            "font.size",
+            file.font.size.as_ref(),
+            |size| (1.0..=1000.0).contains(size),
+            "Needs a size in points",
+        );
+        let finish_marks = from
+            .text(
+                "notify-on-command-finish",
+                file.notify_on_command_finish,
+                |mode| match mode {
+                    "unfocused" | "always" => Ok(true),
+                    "never" => Ok(false),
+                    other => bail!("unknown value {other}"),
+                },
+            )
+            .unwrap_or(false);
+        let finish_after = from
+            .text(
+                "notify-on-command-finish-after",
+                file.notify_on_command_finish_after,
+                parse_duration,
+            )
+            .unwrap_or(DEFAULT_COMMAND_FINISH_AFTER);
+        let config = Self {
             shell: file.shell.unwrap_or(defaults.shell),
             font: FontConfig {
-                // Ghostty's later `font-family` lines are fallbacks; the first is the face.
-                family: file
-                    .font
-                    .family
-                    .or_else(|| ghostty_families.first().map(|family| (*family).to_owned()))
+                family: from
+                    .value("font.family", file.font.family, |family| {
+                        Ok(family.to_owned())
+                    })
                     .unwrap_or(defaults.font.family),
-                size: file
-                    .font
-                    .size
-                    .or(ghostty_size)
+                size: from
+                    .value("font.size", file.font.size, |size| Ok(size.parse()?))
                     .unwrap_or(defaults.font.size),
                 symbols_family: file.font.symbols_family,
-                fallback_families: ghostty_families
-                    .iter()
-                    .skip(1)
-                    .map(|family| (*family).to_owned())
-                    .collect(),
-                features: file.font.features.unwrap_or_else(|| {
-                    ghostty_values(&ghostty, "font-feature")
-                        .into_iter()
-                        .map(str::to_owned)
-                        .collect()
-                }),
+                fallback_families: ghostty_list("font.family").into_iter().skip(1).collect(),
+                features: (file.font.features).unwrap_or_else(|| ghostty_list("font.features")),
                 shaping_breaks_at_cursor: shaping_breaks_at_cursor(
-                    &file.font.shaping_break.unwrap_or_else(|| {
-                        ghostty_values(&ghostty, "font-shaping-break")
-                            .into_iter()
-                            .map(str::to_owned)
-                            .collect()
-                    }),
+                    &(file.font.shaping_break)
+                        .unwrap_or_else(|| ghostty_list("font.shaping-break")),
                 ),
-                adjust_icon_height: file
-                    .font
-                    .adjust_icon_height
-                    .or_else(|| ghostty_value("adjust-icon-height"))
-                    .and_then(|value| value.parse().log_err("adjust-icon-height")),
+                adjust_icon_height: from.text(
+                    "font.adjust-icon-height",
+                    file.font.adjust_icon_height,
+                    |height| height.parse().map_err(|error| anyhow!("{error}")),
+                ),
             },
-            themes,
-            background_opacity: file
-                .background_opacity
-                .or_else(|| {
-                    ghostty_value("background-opacity")
-                        .and_then(|value| value.parse().log_err("background-opacity"))
+            themes: from.themes(file.theme, paths).unwrap_or_default(),
+            background_opacity: from
+                .value("background-opacity", file.background_opacity, |opacity| {
+                    Ok(opacity.parse()?)
                 })
                 .filter(|opacity: &f32| !opacity.is_nan())
                 .map_or(defaults.background_opacity, |opacity| {
                     opacity.clamp(0.0, 1.0)
                 }),
-            background_blur: file
-                .background_blur
-                .or_else(|| ghostty_value("background-blur").map(|value| ghostty_blur(&value)))
+            background_blur: from
+                .value("background-blur", file.background_blur, |blur| {
+                    Ok(ghostty_blur(blur))
+                })
                 .unwrap_or(defaults.background_blur),
             tabs: file.tabs.unwrap_or(defaults.tabs),
             jump_command: file.jump_command,
@@ -759,81 +1144,71 @@ impl Config {
             editor_command: file.editor_command,
             editor_in_tab: file.editor_in_tab.unwrap_or(defaults.editor_in_tab),
             term_program: file.term_program.unwrap_or(defaults.term_program),
-            working_directory: resolve_working_directory(
-                file.working_directory
-                    .or_else(|| ghostty_value("working-directory"))
-                    .as_deref(),
-                &home_dir(),
-                std::env::current_dir().ok(),
-            ),
-            auto_secure_input: file
-                .auto_secure_input
-                .or_else(|| ghostty_flag("macos-auto-secure-input"))
+            working_directory: from
+                .text("working-directory", file.working_directory, |directory| {
+                    working_directory(directory, &home_dir(), std::env::current_dir().ok())
+                })
+                .unwrap_or_else(home_dir),
+            auto_secure_input: from
+                .value("auto-secure-input", file.auto_secure_input, flag)
                 .unwrap_or(defaults.auto_secure_input),
-            command_finish_after: command_finish_after(
-                file.notify_on_command_finish
-                    .or_else(|| ghostty_value("notify-on-command-finish")),
-                file.notify_on_command_finish_after
-                    .or_else(|| ghostty_value("notify-on-command-finish-after")),
-            ),
-            undo_timeout: file
-                .undo_timeout
-                .or_else(|| ghostty_value("undo-timeout"))
-                .and_then(|timeout| parse_duration(&timeout).log_err("undo-timeout"))
+            command_finish_after: finish_marks.then_some(finish_after),
+            undo_timeout: from
+                .text("undo-timeout", file.undo_timeout, parse_duration)
                 .unwrap_or(defaults.undo_timeout),
-            clipboard_read: clipboard(
-                file.clipboard_read,
-                "clipboard-read",
-                defaults.clipboard_read,
-            ),
-            clipboard_write: clipboard(
-                file.clipboard_write,
-                "clipboard-write",
-                defaults.clipboard_write,
-            ),
-            selection_word_chars: file
-                .selection_word_chars
-                .or_else(|| ghostty_value("selection-word-chars"))
+            clipboard_read: from
+                .value("clipboard-read", file.clipboard_read, parse_name)
+                .unwrap_or(defaults.clipboard_read),
+            clipboard_write: from
+                .value("clipboard-write", file.clipboard_write, parse_name)
+                .unwrap_or(defaults.clipboard_write),
+            selection_word_chars: from
+                .value("selection-word-chars", file.selection_word_chars, |chars| {
+                    Ok(chars.to_owned())
+                })
                 .map_or(defaults.selection_word_chars, |chars| word_chars(&chars)),
-            cursor_style: file
-                .cursor_style
-                .or_else(|| parse_name(&ghostty_value("cursor-style")?).log_err("cursor-style"))
+            cursor_style: from
+                .value("cursor-style", file.cursor_style, parse_name)
                 .unwrap_or(defaults.cursor_style),
-            cursor_blink: file
-                .cursor_style_blink
-                .or_else(|| ghostty_flag("cursor-style-blink"))
+            cursor_blink: from
+                .value("cursor-style-blink", file.cursor_style_blink, flag)
                 .unwrap_or(defaults.cursor_blink),
-            click_to_move: file
-                .cursor_click_to_move
-                .or_else(|| ghostty_flag("cursor-click-to-move"))
+            click_to_move: from
+                .value("cursor-click-to-move", file.cursor_click_to_move, flag)
                 .unwrap_or(defaults.click_to_move),
-            option_as_alt: file
-                .option_as_alt
-                .or_else(|| {
-                    let value = ghostty_value("macos-option-as-alt")?;
-                    match value.parse() {
-                        Ok(both) => Some(OptionAsAlt::Both(both)),
-                        Err(_) => parse_name(&value)
-                            .log_err("macos-option-as-alt")
-                            .map(OptionAsAlt::One),
-                    }
+            option_as_alt: from
+                .value("option-as-alt", file.option_as_alt, |keys| {
+                    Ok(match keys.parse() {
+                        Ok(both) => OptionAsAlt::Both(both),
+                        Err(_) => OptionAsAlt::One(parse_name(keys)?),
+                    })
                 })
                 .unwrap_or(defaults.option_as_alt),
-            hide_pointer_while_typing: file
-                .mouse_hide_while_typing
-                .or_else(|| ghostty_flag("mouse-hide-while-typing"))
+            hide_pointer_while_typing: from
+                .value(
+                    "mouse-hide-while-typing",
+                    file.mouse_hide_while_typing,
+                    flag,
+                )
                 .unwrap_or(defaults.hide_pointer_while_typing),
-            scrollback_lines: file
-                .scrollback_limit_lines
-                .or_else(|| match ghostty_value("scrollback-limit-lines")?.as_str() {
-                    "unlimited" => Some(usize::MAX),
-                    lines => lines.parse().log_err("scrollback-limit-lines"),
-                })
+            scrollback_lines: from
+                .value(
+                    "scrollback-limit-lines",
+                    file.scrollback_limit_lines,
+                    |lines| match lines {
+                        "unlimited" => Ok(usize::MAX),
+                        lines => Ok(lines.parse()?),
+                    },
+                )
                 .unwrap_or(defaults.scrollback_lines),
-            disabled_plugins: file.plugins.disabled,
+            disabled_plugins: file.plugins.left_out(),
+            plugin_settings: (file.plugins.tables.into_iter())
+                .map(|(name, table)| (name, table.settings))
+                .collect(),
             keys: file.keys,
             progress_timeout: defaults.progress_timeout,
-        }
+        };
+        (config, from.problems)
     }
 }
 
@@ -896,33 +1271,35 @@ fn home_dir() -> PathBuf {
 }
 
 /// Ghostty's `working-directory` values. A bundled app launches in `/`, so `inherit` only differs
-/// from home when Benches was started from a terminal. A bad folder is logged and becomes home.
-fn resolve_working_directory(
-    value: Option<&str>,
+/// from home when Benches was started from a terminal.
+fn working_directory(
+    value: &str,
     home: &Path,
     launch_directory: Option<PathBuf>,
-) -> PathBuf {
-    let directory = match value {
-        None | Some("home") => return home.to_owned(),
-        Some("inherit") => {
-            return launch_directory
-                .filter(|directory| directory != Path::new("/"))
-                .unwrap_or_else(|| home.to_owned());
+) -> Result<PathBuf> {
+    match value {
+        "home" => Ok(home.to_owned()),
+        "inherit" => Ok(launch_directory
+            .filter(|directory| directory != Path::new("/"))
+            .unwrap_or_else(|| home.to_owned())),
+        path => {
+            let folder = expand_home(path, home);
+            ensure!(
+                folder.is_absolute() && folder.is_dir(),
+                "{path} isn't an existing folder"
+            );
+            Ok(folder)
         }
-        Some("~") => home.to_owned(),
-        Some(value) => match value.strip_prefix("~/") {
-            Some(rest) => home.join(rest),
-            None => PathBuf::from(value),
-        },
-    };
-    if directory.is_absolute() && directory.is_dir() {
-        return directory;
     }
-    eprintln!(
-        "benches: working-directory: {} is not an existing folder",
-        directory.display()
-    );
-    home.to_owned()
+}
+
+/// `path` with a leading `~` as the `home` folder.
+pub fn expand_home(path: &str, home: &Path) -> PathBuf {
+    match path.strip_prefix('~') {
+        Some("") => home.to_owned(),
+        Some(rest) if rest.starts_with('/') => home.join(rest.trim_start_matches('/')),
+        _ => PathBuf::from(path),
+    }
 }
 
 pub fn read_optional(path: &Path) -> Result<Option<String>> {
@@ -951,28 +1328,14 @@ fn ghostty_values<'a>(text: &'a str, key: &str) -> Vec<&'a str> {
 }
 
 /// One of an enum's names, as `config.toml` spells it.
-fn parse_name<'a, T: Deserialize<'a>>(name: &'a str) -> Result<T, ValueError> {
-    T::deserialize(name.into_deserializer())
+fn parse_name<T: DeserializeOwned>(name: &str) -> Result<T> {
+    let name: StrDeserializer<'_, ValueError> = name.into_deserializer();
+    Ok(T::deserialize(name)?)
 }
 
 /// Ghostty's word boundaries always include U+0000, which fills an empty cell.
 fn word_chars(chars: &str) -> Vec<char> {
     std::iter::once('\0').chain(chars.chars()).collect()
-}
-
-fn command_finish_after(mode: Option<String>, after: Option<String>) -> Option<Duration> {
-    match mode.as_deref() {
-        Some("unfocused" | "always") => Some(
-            after
-                .and_then(|after| parse_duration(&after).log_err("notify-on-command-finish-after"))
-                .unwrap_or(DEFAULT_COMMAND_FINISH_AFTER),
-        ),
-        Some("never") | None => None,
-        Some(other) => {
-            eprintln!("benches: notify-on-command-finish: unknown value {other}");
-            None
-        }
-    }
 }
 
 /// Ghostty's duration syntax: units such as `500ms`, `5s` and `1m30s`, added up.
@@ -1003,6 +1366,14 @@ pub(crate) fn parse_duration(text: &str) -> Result<Duration> {
     Ok(total)
 }
 
+/// `duration` as `parse_duration` reads it back.
+fn duration_text(duration: Duration) -> String {
+    match duration.subsec_millis() {
+        0 => format!("{}s", duration.as_secs()),
+        _ => format!("{}ms", duration.as_millis()),
+    }
+}
+
 /// Ghostty's `font-shaping-break`: comma-separated options, where `no-` turns one off, and the
 /// cursor is on unless a later mention says otherwise.
 fn shaping_breaks_at_cursor(values: &[String]) -> bool {
@@ -1023,21 +1394,80 @@ fn ghostty_blur(value: &str) -> bool {
     !matches!(value, "false" | "0")
 }
 
-/// A theme name as Ghostty takes it: one theme, or `light:X,dark:Y`. A half that can't be loaded
-/// takes the other's theme, so a typo in one doesn't lose both.
-fn load_themes(name: &str, paths: &Paths) -> Option<Themes> {
-    let half = |prefix| {
-        name.split(',')
-            .find_map(|part| part.trim().strip_prefix(prefix))
-            .map(str::trim)
+/// The themes that `theme` names, as Ghostty takes it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ThemeNames {
+    /// The same theme for a light and a dark system appearance.
+    One(Option<String>),
+    /// `light:X,dark:Y`, where one left out is the built-in theme.
+    Split {
+        light: Option<String>,
+        dark: Option<String>,
+    },
+}
+
+impl Default for ThemeNames {
+    fn default() -> Self {
+        Self::One(None)
+    }
+}
+
+impl ThemeNames {
+    pub fn parse(text: &str) -> Self {
+        let half = |prefix| {
+            text.split(',')
+                .find_map(|part| part.trim().strip_prefix(prefix))
+                .map(|name| name.trim().to_owned())
+        };
+        match (half("light:"), half("dark:")) {
+            (None, None) => Self::One(Some(text.trim().to_owned())),
+            (light, dark) => Self::Split { light, dark },
+        }
+    }
+
+    /// What `parse` reads back, or `None` if no theme is named.
+    pub fn text(&self) -> Option<String> {
+        let (light, dark) = match self {
+            Self::One(name) => return name.clone(),
+            Self::Split { light, dark } => (light, dark),
+        };
+        let light = light.as_ref().map(|name| format!("light:{name}"));
+        let dark = dark.as_ref().map(|name| format!("dark:{name}"));
+        let halves: Vec<String> = light.into_iter().chain(dark).collect();
+        (!halves.is_empty()).then(|| halves.join(","))
+    }
+
+    /// Splits one theme into two, or keeps only the one for a `dark` or light appearance, else the
+    /// other.
+    pub fn toggled(self, in_dark: bool) -> Self {
+        match self {
+            Self::One(name) => Self::Split {
+                light: name.clone(),
+                dark: name,
+            },
+            Self::Split { light, dark } if in_dark => Self::One(dark.or(light)),
+            Self::Split { light, dark } => Self::One(light.or(dark)),
+        }
+    }
+}
+
+/// Loads the themes `names` has, handing `refuse` why any can't be. A half that can't takes the
+/// other's theme, so a typo in one doesn't lose both.
+fn load_themes(
+    names: &ThemeNames,
+    paths: &Paths,
+    mut refuse: impl FnMut(anyhow::Error),
+) -> Option<Themes> {
+    let mut load = |name: &Option<String>| match name {
+        Some(name) => load_theme(name, paths).map_err(&mut refuse).ok(),
+        None => Some(Theme::default()),
     };
-    let load = |name: &str| load_theme(name, paths).log_err("theme");
-    let (light, dark) = match (half("light:"), half("dark:")) {
-        (None, None) => {
-            let theme = load(name.trim());
+    let (light, dark) = match names {
+        ThemeNames::One(name) => {
+            let theme = load(name);
             (theme.clone(), theme)
         }
-        (light, dark) => (light.and_then(load), dark.and_then(load)),
+        ThemeNames::Split { light, dark } => (load(light), load(dark)),
     };
     Some(Themes {
         light: light.clone().or_else(|| dark.clone())?,
@@ -1045,13 +1475,34 @@ fn load_themes(name: &str, paths: &Paths) -> Option<Themes> {
     })
 }
 
+/// The folders themes are looked for in, in order.
+fn theme_dirs(paths: &Paths) -> impl Iterator<Item = PathBuf> {
+    [paths.dir.join("themes"), paths.ghostty_dir.join("themes")]
+        .into_iter()
+        .chain(paths.ghostty_themes.iter().cloned())
+}
+
+/// The names of the installed themes, in alphabetical order.
+pub fn theme_names(paths: &Paths) -> Vec<String> {
+    let mut names: Vec<String> = theme_dirs(paths)
+        .filter_map(|dir| std::fs::read_dir(dir).ok())
+        .flatten()
+        .filter_map(|entry| {
+            let entry = entry.ok()?;
+            let name = entry.file_name().into_string().ok()?;
+            (!name.starts_with('.') && entry.path().is_file()).then_some(name)
+        })
+        .collect();
+    names.sort_by_cached_key(|name| (name.to_lowercase(), name.clone()));
+    names.dedup();
+    names
+}
+
 fn load_theme(name: &str, paths: &Paths) -> Result<Theme> {
     let path = if Path::new(name).is_absolute() {
         PathBuf::from(name)
     } else {
-        [paths.dir.join("themes"), paths.ghostty_dir.join("themes")]
-            .into_iter()
-            .chain(paths.ghostty_themes.iter().cloned())
+        theme_dirs(paths)
             .map(|dir| dir.join(name))
             .find(|path| path.is_file())
             .with_context(|| format!("no theme named {name}"))?
@@ -1135,23 +1586,53 @@ mod tests {
     }
 
     #[test]
-    fn working_directory_resolves_ghostty_values_and_falls_back_to_home() {
+    fn written_settings_say_which_file_gives_them() {
+        let (_root, paths) = paths(
+            Some("shell = \"/bin/zsh\"\n[font]\nsize = 12.5\nfeatures = [\"-calt\", \"ss01\"]\n"),
+            Some("font-size = 14\nfont-family = Iosevka\n"),
+        );
+        let written = Written::read(&paths).unwrap();
+        let get = |path: &[&str], key| written.get(path, key);
+        let config = |text: &str| Some((text.to_owned(), Origin::Config));
+        assert_eq!(get(&[], "shell"), config("/bin/zsh"));
+        assert_eq!(get(&["font"], "size"), config("12.5"));
+        assert_eq!(get(&["font"], "features"), config("-calt, ss01"));
+        assert_eq!(
+            get(&["font"], "family"),
+            Some(("Iosevka".to_owned(), Origin::Ghostty))
+        );
+        assert_eq!(get(&[], "theme"), None);
+    }
+
+    #[test]
+    fn ghosttys_keys_are_for_settings_that_exist() {
+        let schema: serde_json::Value = serde_json::from_str(&schema()).unwrap();
+        for (key, ..) in GHOSTTY_KEYS {
+            let (table, name) = match key.strip_prefix("font.") {
+                Some(name) => (&schema["$defs"]["FontFile"], name),
+                None => (&schema, *key),
+            };
+            assert!(table["properties"].get(name).is_some(), "{key}");
+        }
+    }
+
+    #[test]
+    fn working_directory_resolves_ghostty_values_and_refuses_missing_folders() {
         let root = tempfile::tempdir().unwrap();
         let home = root.path().join("home");
         let project = home.join("dev");
         std::fs::create_dir_all(&project).unwrap();
         let launched = root.path().to_owned();
-        let resolve = |value, launch| resolve_working_directory(value, &home, launch);
-        assert_eq!(resolve(None, None), home);
-        assert_eq!(resolve(Some("home"), None), home);
-        assert_eq!(resolve(Some("~"), None), home);
-        assert_eq!(resolve(Some("~/dev"), None), project);
-        assert_eq!(resolve(Some(project.to_str().unwrap()), None), project);
-        assert_eq!(resolve(Some("inherit"), Some(launched.clone())), launched);
-        assert_eq!(resolve(Some("inherit"), Some("/".into())), home);
-        assert_eq!(resolve(Some("inherit"), None), home);
-        assert_eq!(resolve(Some("~/missing"), None), home);
-        assert_eq!(resolve(Some("relative"), None), home);
+        let resolve = |value: &str, launch| working_directory(value, &home, launch).ok();
+        assert_eq!(resolve("home", None).as_ref(), Some(&home));
+        assert_eq!(resolve("~", None).as_ref(), Some(&home));
+        assert_eq!(resolve("~/dev", None).as_ref(), Some(&project));
+        assert_eq!(resolve(project.to_str().unwrap(), None), Some(project));
+        assert_eq!(resolve("inherit", Some(launched.clone())), Some(launched));
+        assert_eq!(resolve("inherit", Some("/".into())).as_ref(), Some(&home));
+        assert_eq!(resolve("inherit", None).as_ref(), Some(&home));
+        assert_eq!(resolve("~/missing", None), None);
+        assert_eq!(resolve("relative", None), None);
     }
 
     #[test]
@@ -1169,6 +1650,7 @@ mod tests {
         };
         assert_eq!(load(Some(&toml), Some(&ghostty)), folder.path());
         assert_eq!(load(None, Some(&ghostty)), other.path());
+        assert_eq!(load(None, Some("working-directory = /nope\n")), home_dir());
         assert_eq!(load(None, None), home_dir());
     }
 
@@ -1447,6 +1929,91 @@ mod tests {
     }
 
     #[test]
+    fn a_plugins_own_table_goes_before_the_disabled_list() {
+        let text = "[plugins]\ndisabled = [\"a\", \"b\"]\n[plugins.a]\nenabled = true\n[plugins.c]\nenabled = false\n[plugins.d]\n";
+        let (_root, paths) = paths(Some(text), None);
+        assert_eq!(
+            Config::reload(&paths, Config::default())
+                .unwrap()
+                .disabled_plugins,
+            ["b", "c"]
+        );
+        let written = Written::read(&paths).unwrap();
+        let on = |name: &str| Change::new(&["plugins", name], "enabled", None);
+        let others = Change::new(&["plugins"], "disabled", Some(vec!["a"].into()));
+        assert_eq!(written.plugin_changes("b", true), [on("b"), others]);
+        assert_eq!(written.plugin_changes("c", true), [on("c")]);
+    }
+
+    #[test]
+    fn a_plugins_table_gives_its_settings() {
+        let text = "[plugins.a]\nenabled = true\nsort = \"name\"\nlimit = 5\n";
+        let (_root, paths) = paths(Some(text), None);
+        let config = Config::reload(&paths, Config::default()).unwrap();
+        let settings = serde_json::to_value(&config.plugin_settings["a"]).unwrap();
+        assert_eq!(settings, serde_json::json!({"sort": "name", "limit": 5}));
+    }
+
+    #[test]
+    fn saving_writes_a_change_and_answers_the_config_it_gives() {
+        let (_root, paths) = paths(None, Some("font-size = 13\n"));
+        let size = |value| Change::new(&["font"], "size", value);
+        let save = |change| save(&paths, &[change], Config::default(), |_| Ok(())).unwrap();
+        assert_eq!(save(size(Some(15.into()))).font.size, 15.0);
+        let text = std::fs::read_to_string(paths.config()).unwrap();
+        assert_eq!(text, format!("{SCHEMA_DIRECTIVE}\n\n[font]\nsize = 15\n"));
+        assert!(paths.schema().exists());
+        assert_eq!(save(size(None)).font.size, 13.0);
+    }
+
+    #[test]
+    fn a_change_that_wouldnt_load_is_refused_and_leaves_the_file() {
+        let file = "theme = \"/none\" # mine\n";
+        let (_root, paths) = paths(Some(file), None);
+        let refused = |path: &[&str], key: &str, value: toml::Value| {
+            let changes = [Change::new(path, key, Some(value))];
+            let error = save(&paths, &changes, Config::default(), |_| Ok(())).unwrap_err();
+            assert_eq!(std::fs::read_to_string(paths.config()).unwrap(), file);
+            format!("{error:#}")
+        };
+        refused(&[], "shell", "zsh".into());
+        refused(&[], "working-directory", "/no/such/folder".into());
+        refused(&[], "background-opacity", 2.into());
+        refused(&[], "notify-on-command-finish", "sometimes".into());
+        refused(&[], "notify-on-command-finish-after", "5 parsecs".into());
+        refused(&[], "undo-timeout", "5 parsecs".into());
+        refused(&["font"], "size", 0.into());
+        refused(&["font"], "adjust-icon-height", "tall".into());
+        refused(&[], "clipboard-read", "maybe".into());
+        assert!(refused(&[], "theme", "light:nope".into()).contains("no theme named nope"));
+        let changes = [Change::new(&["keys"], "find", Some("x".into()))];
+        let checked = save(&paths, &changes, Config::default(), |_| bail!("no"));
+        assert!(checked.is_err());
+        assert_eq!(std::fs::read_to_string(paths.config()).unwrap(), file);
+    }
+
+    #[test]
+    fn saving_through_a_symlink_keeps_it_and_the_files_permissions() {
+        let (root, paths) = paths(None, None);
+        let target = root.path().join("dotfile");
+        std::fs::write(&target, "shell = \"/bin/sh\"\n").unwrap();
+        std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o600)).unwrap();
+        std::fs::create_dir_all(&paths.dir).unwrap();
+        std::os::unix::fs::symlink(&target, paths.config()).unwrap();
+        let changes = [Change::new(&[], "shell", None)];
+        save(&paths, &changes, Config::default(), |_| Ok(())).unwrap();
+        assert!(paths.config().is_symlink());
+        assert_eq!(
+            std::fs::read_to_string(&target).unwrap(),
+            "# shell = \"/bin/sh\"\n"
+        );
+        assert_eq!(
+            target.metadata().unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+    }
+
+    #[test]
     fn config_toml_overrides_ghostty_key_by_key() {
         let config = "shell = \"/bin/zsh\"\njump-command = \"j\"\n[font]\nsize = 12\nsymbols-family = \"Icons NF\"\n[[tabs]]\ntitle = \"shell\"\n";
         let (_root, paths) = paths(
@@ -1709,6 +2276,44 @@ mod tests {
                 b: 0xee
             }
         );
+    }
+
+    #[test]
+    fn a_half_left_out_is_the_built_in_theme() {
+        let (_root, paths) = paths(Some("theme = \"light:dawn\"\n"), None);
+        let themes = Config::load(&paths, Config::default()).0.themes;
+        assert_eq!(themes.dark, Theme::default());
+        assert_ne!(themes.light, Theme::default());
+    }
+
+    #[test]
+    fn theme_names_read_back() {
+        let name = |name: &str| Some(name.to_owned());
+        let split = |light, dark| ThemeNames::Split { light, dark };
+        for (names, text) in [
+            (ThemeNames::One(name("a")), "a"),
+            (split(name("a"), name("b")), "light:a,dark:b"),
+            (split(name("a"), name("a")), "light:a,dark:a"),
+            (split(name("a"), None), "light:a"),
+            (split(None, name("b")), "dark:b"),
+        ] {
+            assert_eq!(names.text().as_deref(), Some(text));
+            assert_eq!(ThemeNames::parse(text), names);
+        }
+        assert_eq!(split(None, None).text(), None);
+        assert_eq!(ThemeNames::parse(" a "), ThemeNames::One(name("a")));
+    }
+
+    #[test]
+    fn installed_themes_are_listed_once_in_order() {
+        let (_root, mut paths) = paths(None, None);
+        let app = paths.dir.join("app-themes");
+        std::fs::create_dir_all(app.join("folder")).unwrap();
+        for name in ["dawn", "Aura", "zen", ".DS_Store"] {
+            std::fs::write(app.join(name), "").unwrap();
+        }
+        paths.ghostty_themes = vec![app, PathBuf::from("/no/such/folder")];
+        assert_eq!(theme_names(&paths), ["Aura", "dawn", "dusk", "zen"]);
     }
 
     #[test]

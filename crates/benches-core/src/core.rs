@@ -1,5 +1,6 @@
 pub mod actor;
 pub mod config;
+mod config_edit;
 mod effects;
 pub mod grid;
 pub mod history;

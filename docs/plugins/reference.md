@@ -18,7 +18,7 @@ Benches loads the plugins in these folders, one plugin to a subfolder:
 
 Plugins run with your permissions, without a sandbox. See [Trust](_index.md#trust).
 
-A plugin of yours with the same `name` as a bundled one replaces it. The [`plugins.disabled`](../configuration.md#plugins) setting leaves plugins out. **Reload config** loads the plugins again, and restarts persistent ones.
+A plugin of yours with the same `name` as a bundled one replaces it. The [`[plugins]` table](../configuration.md#plugins) can turn plugins off. **Reload config** loads the plugins again, and restarts persistent ones.
 
 A manifest that doesn't parse, or that breaks a rule below, leaves its plugin out, and a banner names it. The other plugins still load.
 
@@ -39,8 +39,9 @@ A manifest that doesn't parse, or that breaks a rule below, leaves its plugin ou
 | `row_action` | `[]` | Second actions on rows that Benches owns, each in a `[[row_action]]` table. |
 | `provider` | `[]` | Search sources, each in a `[[provider]]` table. |
 | `panel` | `[]` | Panels beside the terminals, each in a `[[panel]]` table. Needs `mode = "persistent"`. |
+| `setting` | `[]` | Settings that the user can change, each in a `[[setting]]` table. |
 
-An unknown setting is an error. Each contribution has an `id`, unique among contributions of its kind, which requests name as their `contribution`.
+An unknown setting is an error. A plugin can't have the name `disabled` or `registries`, which the `[plugins]` table keeps for itself. Each contribution has an `id`, unique among contributions of its kind, which requests name as their `contribution`.
 
 ### Commands
 
@@ -48,7 +49,7 @@ A `[[command]]` is a row in the command centre, ranked with Benches' own command
 
 | Setting | Description |
 |---------|-------------|
-| `id` | The command's id. |
+| `id` | The command's id. The [`[keys]` table](../configuration.md#keyboard-shortcuts) names the command by it, as `plugin:id`. |
 | `label` | The row's text. |
 | `icon` | The [icon](#icons) before the label, and before the labels of the rows that its `invoke` answers with. Defaults to `plugin`. |
 | `when` | When to offer the command. See [Conditions](#conditions). |
@@ -118,6 +119,47 @@ A `[[panel]]` is a panel beside the terminals, which the plugin draws by pushing
 | `title` | The panel's heading, and its command's label. |
 | `when` | As for a command. |
 | `files` | As for a command. |
+
+### Settings
+
+A `[[setting]]` is a setting of the plugin's own. The user changes it on the plugin's page in the [settings window](../configuration.md#the-settings-window), or in the plugin's table in the config file. Every request carries the values, in its `context`.
+
+| Setting | Description |
+|---------|-------------|
+| `key` | The setting's name in the plugin's table. It can't be `enabled`, which Benches uses. |
+| `title` | The setting's name on the plugin's page. |
+| `description` | What the setting does, shown under the title. |
+| `type` | What the setting takes. See below. |
+| `default` | The value until the user sets one. Every setting needs a default of its type. |
+| `choices` | For a `choice`, the values to choose from. |
+| `min` | For an `integer`, the least that it can be. |
+| `max` | For an `integer`, the most that it can be. |
+
+| Type | Takes | On the plugin's page |
+|------|-------|----------------------|
+| `bool` | `true` or `false`. | A switch. |
+| `string` | Text. | A text field. |
+| `integer` | A whole number. | A number field with buttons, kept from `min` to `max`. |
+| `choice` | One of `choices`. | A menu. |
+| `list` | A list of text. | A text field, with commas between the items. |
+
+```toml
+[[setting]]
+key = "sort"
+title = "Sort recipes by"
+type = "choice"
+choices = ["name", "recent"]
+default = "name"
+```
+
+The user can then set it in the config file:
+
+```toml
+[plugins.just]
+sort = "recent"
+```
+
+A change in the settings window loads the plugins again, which restarts persistent ones, so a running plugin always has the current values.
 
 ### Conditions
 
@@ -191,6 +233,7 @@ Benches and the plugin exchange JSON objects, one to a line: requests on the plu
 | `working_directory` | The [`working-directory`](../configuration.md#shell-and-tabs) folder. |
 | `platform` | `macos` or `linux`. |
 | `projects` | Every open project's `root` and `name`. |
+| `settings` | The value of each of the plugin's [settings](#settings), by its `key`, such as `{"sort":"recent"}`. |
 
 A `cancel` tells a persistent plugin that Benches no longer waits for request `id`. It has no answer, and Benches drops a late answer to the request.
 

@@ -4,7 +4,10 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, mpsc};
 
-use rune::{CloseResponse, ColorScheme, QuitReason, QuitResponse, Tx, WakeKey, Waker, WindowSpec};
+use rune::{
+    CloseResponse, ColorScheme, QuitReason, QuitResponse, Tx, WakeKey, Waker, WindowHandle,
+    WindowSpec,
+};
 
 use crate::app::{
     Confirm, State, WINDOW_SIZE, default_config, dismiss_confirms, push_confirm, save_layout,
@@ -13,6 +16,7 @@ use crate::app::{
 use crate::drag::Arriving;
 use crate::keymap::check_keys;
 use crate::plugins::{find_plugins, load_plugins};
+use crate::settings::settings_app;
 use crate::view::dark_chrome;
 use crate::workspace::{Project, SavedWorkspace, Slot};
 use benches_core::LogErr;
@@ -38,6 +42,10 @@ struct Windows {
     plugins: Plugins,
     /// Where the item just dropped goes, until the window it came from sends it there.
     destination: Option<Destination>,
+    /// The settings window, once opened.
+    settings: Option<WindowHandle>,
+    /// Counts configs shared between windows, so the settings window knows when to read again.
+    config_generation: u64,
 }
 
 /// Where an item dragged into another window goes.
@@ -261,8 +269,9 @@ impl Fleet {
 
     /// Finds the plugins in `dirs`, reporting broken ones, then asks the login shell off the UI
     /// thread which have what they require, waking every window once it answers.
-    pub fn load_plugins(&self, dirs: &[PathBuf], disabled: &[String], shell: PathBuf) {
-        let (found, errors) = find_plugins(dirs, disabled);
+    pub fn load_plugins(&self, dirs: &[PathBuf], config: &Config) {
+        let (found, errors) = find_plugins(dirs, config);
+        let shell = config.shell.clone();
         let (sender, receiver) = mpsc::channel();
         let wakers = {
             let mut windows = self.0.borrow_mut();
@@ -304,17 +313,24 @@ impl Fleet {
 
     /// Hands `config` to every window but `from`, which applied it itself.
     pub fn share_config(&self, from: WindowId, config: &Config) {
-        for (window, entry) in &mut self.0.borrow_mut().entries {
+        let mut windows = self.0.borrow_mut();
+        windows.config_generation += 1;
+        for (window, entry) in &mut windows.entries {
             if *window != from {
                 entry.config = Some(config.clone());
             }
         }
+        drop(windows);
         self.wake_all_but(Some(from));
     }
 
     fn wake_all_but(&self, skipped: Option<WindowId>) {
         let wakers = self.0.borrow().wakers.clone();
         wakers.wake_all_but(skipped);
+    }
+
+    pub(crate) fn config_generation(&self) -> u64 {
+        self.0.borrow().config_generation
     }
 
     fn take_config(&self, window: WindowId) -> Option<Config> {
@@ -441,6 +457,19 @@ fn open_in_new_window(state: &State, project: Project, position: Option<(i32, i3
     let mut spec = WindowSpec::from_app(format!("benches-{window}"), app);
     spec.options.position = position;
     rune::open_window(spec);
+}
+
+/// Opens the settings window, or brings it forward if it's open.
+pub(crate) fn open_settings(state: &State) {
+    let open = state.fleet.0.borrow().settings.clone();
+    if let Some(handle) = open.filter(|handle| !handle.is_closed()) {
+        handle.open();
+        return;
+    }
+    let window = state.fleet.reserve_window();
+    let app = settings_app(state.paths.clone(), state.fleet.clone(), window);
+    let handle = rune::open_window(WindowSpec::from_app("settings", app));
+    state.fleet.0.borrow_mut().settings = Some(handle);
 }
 
 /// Hands project `index`, still running, back to the main window. Unlike a move to a new
@@ -634,16 +663,25 @@ pub(crate) fn poll_appearance(state: &mut State, tx: &mut Tx) -> bool {
             tab.session.configure(&state.config, dark);
         }
     }
-    let scheme = if dark_chrome(state.theme().background) {
+    let background = state.theme().background;
+    match_color_scheme(&mut state.color_scheme, background, tx);
+    flipped
+}
+
+/// Gives the window the native appearance that suits `background`, unless it's `shown` already.
+pub(crate) fn match_color_scheme(
+    shown: &mut Option<ColorScheme>,
+    background: libghostty_vt::color::Rgb,
+    tx: &mut Tx,
+) {
+    let scheme = if dark_chrome(background) {
         ColorScheme::Dark
     } else {
         ColorScheme::Light
     };
-    if state.color_scheme != Some(scheme) {
+    if shown.replace(scheme) != Some(scheme) {
         tx.set_color_scheme(scheme);
-        state.color_scheme = Some(scheme);
     }
-    flipped
 }
 
 /// Takes the projects other windows handed over, pointing their sessions at this window.
@@ -683,6 +721,13 @@ mod tests {
     use std::cell::Cell;
     use std::sync::atomic::Ordering;
 
+    fn sh_config() -> Config {
+        Config {
+            shell: "/bin/sh".into(),
+            ..Config::default()
+        }
+    }
+
     #[test]
     fn loaded_plugins_wake_the_windows_without_waiting_for_a_poll() {
         let dir = benches_core::test_support::stub_plugin("name = \"stub\"\nexec = \"run\"\n", "");
@@ -690,11 +735,7 @@ mod tests {
         let (waker, wakes) = counting_waker();
         fleet.register(MAIN_WINDOW, waker);
         let before = fleet.plugin_generation();
-        fleet.load_plugins(
-            &[dir.path().to_owned()],
-            &[],
-            Path::new("/bin/sh").to_owned(),
-        );
+        fleet.load_plugins(&[dir.path().to_owned()], &sh_config());
         wait_until(
             std::time::Duration::from_secs(15),
             || "a wake once plugins load".to_owned(),
@@ -708,9 +749,12 @@ mod tests {
     fn a_newer_plugin_load_replaces_one_still_probing() {
         let dir = benches_core::test_support::stub_plugin("name = \"stub\"\nexec = \"run\"\n", "");
         let fleet = Fleet::default();
-        let shell = Path::new("/bin/sh").to_owned();
-        fleet.load_plugins(&[dir.path().to_owned()], &[], shell.clone());
-        fleet.load_plugins(&[dir.path().to_owned()], &["stub".to_owned()], shell);
+        fleet.load_plugins(&[dir.path().to_owned()], &sh_config());
+        let disabled = Config {
+            disabled_plugins: vec!["stub".to_owned()],
+            ..sh_config()
+        };
+        fleet.load_plugins(&[dir.path().to_owned()], &disabled);
         wait_until(
             std::time::Duration::from_secs(15),
             || "the newer load".to_owned(),
@@ -729,9 +773,8 @@ mod tests {
             "echo $$ > pid\nwhile read -r line; do :; done",
         );
         let fleet = Fleet::default();
-        let shell = Path::new("/bin/sh").to_owned();
         let load = || {
-            fleet.load_plugins(&[dir.path().to_owned()], &[], shell.clone());
+            fleet.load_plugins(&[dir.path().to_owned()], &sh_config());
             wait_until(
                 std::time::Duration::from_secs(15),
                 || "plugins to load".to_owned(),
@@ -744,7 +787,7 @@ mod tests {
         load();
         let request = benches_plugin::Request::new(plugins::next_request_id(), "start");
         let started = plugins::invoke(
-            &shell,
+            Path::new("/bin/sh"),
             &fleet.plugins()[0],
             &request,
             std::time::Duration::from_millis(100),

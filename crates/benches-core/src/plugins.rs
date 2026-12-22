@@ -1,7 +1,7 @@
 //! Command palette plugins: finding them, checking their manifests and what they require, and
 //! running them once per request or keeping them running. See `docs/contributing/plugin-design.md`.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt;
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::process::CommandExt;
@@ -20,6 +20,7 @@ use benches_plugin::{
 use regex_lite::Regex;
 use serde::Deserialize;
 use serde_json::value::RawValue;
+use serde_json::{Map, Value};
 
 use crate::LogErr;
 use crate::config::parse_duration;
@@ -29,6 +30,8 @@ const MANIFEST: &str = "plugin.toml";
 /// Written to stderr just before the plugin starts, so what the login shell printed as it
 /// started, such as `no job control in this shell`, isn't taken for the plugin's error.
 const STDERR_MARK: char = '\x1e';
+/// The keys of `[plugins]` itself, now or to come, which can't be a plugin's table too.
+const RESERVED_NAMES: [&str; 2] = ["disabled", "registries"];
 const DEFAULT_TIMEOUT: Duration = Duration::from_secs(5);
 /// How long the login shell may take to say whether a required command exists.
 const PROBE_TIMEOUT: Duration = Duration::from_secs(5);
@@ -40,6 +43,8 @@ pub struct Plugin {
     pub dir: PathBuf,
     /// `manifest.prefixes`' `arg` patterns, in order.
     args: Vec<Regex>,
+    /// The value of each of `manifest.settings`, which every request carries.
+    settings: Map<String, Value>,
     /// A persistent plugin's process, once a request has started it.
     process: Persistent,
     panels: Panels,
@@ -395,8 +400,12 @@ impl Plugin {
             return Ok(None);
         }
         let args = check(&manifest).with_context(|| format!("check {}", path.display()))?;
+        let settings = (manifest.settings.iter())
+            .map(|setting| (setting.key.clone(), setting.default.clone()))
+            .collect();
         Ok(Some(Self {
             manifest,
+            settings,
             dir: dir.to_owned(),
             args,
             process: Persistent::default(),
@@ -406,6 +415,35 @@ impl Plugin {
 
     pub fn name(&self) -> &str {
         &self.manifest.name
+    }
+
+    /// Takes the values that the plugin's table of `config.toml` gives its settings, answering why
+    /// any were left out.
+    pub fn configure(&mut self, given: &BTreeMap<String, Value>) -> Vec<String> {
+        let mut problems = Vec::new();
+        for (key, value) in given {
+            let setting = (self.manifest.settings.iter()).find(|setting| setting.key == *key);
+            let checked = match setting {
+                Some(setting) => setting.check(value),
+                None => Err("The plugin has no such setting".to_owned()),
+            };
+            match checked {
+                Ok(()) => {
+                    self.settings.insert(key.clone(), value.clone());
+                }
+                Err(problem) => {
+                    problems.push(format!("[plugins.{}] {key}: {problem}", self.name()));
+                }
+            }
+        }
+        problems
+    }
+
+    /// `request` as the plugin gets it, with its settings.
+    fn with_settings(&self, request: &Request) -> Request {
+        let mut request = request.clone();
+        request.context.settings = self.settings.clone();
+        request
     }
 
     /// Ends a persistent plugin's process, failing the requests it hasn't answered. The next
@@ -435,7 +473,12 @@ impl Plugin {
             notify: Box::new(notify),
         };
         lock(&self.panels.0).insert(request.id, sink);
-        let answer = self.call_persistent(shell, request, timeout, &Cancel::default());
+        let answer = self.call_persistent(
+            shell,
+            &self.with_settings(request),
+            timeout,
+            &Cancel::default(),
+        );
         match answer {
             Ok(answer) => Ok((feed, answer)),
             Err(error) => {
@@ -511,17 +554,24 @@ impl Plugin {
 fn check(manifest: &Manifest) -> Result<Vec<Regex>> {
     ensure!(!manifest.name.is_empty(), "`name` is empty");
     ensure!(!manifest.exec.is_empty(), "`exec` is empty");
+    ensure!(
+        !RESERVED_NAMES.contains(&manifest.name.as_str()),
+        "`{}` is a key of `[plugins]`, so no plugin can have the name",
+        manifest.name
+    );
     let commands = manifest.commands.iter().map(|command| &command.id);
     let prefixes = manifest.prefixes.iter().map(|prefix| &prefix.id);
     let row_actions = manifest.row_actions.iter().map(|action| &action.id);
     let providers = manifest.providers.iter().map(|provider| &provider.id);
     let panels = manifest.panels.iter().map(|panel| &panel.id);
+    let settings = manifest.settings.iter().map(|setting| &setting.key);
     for (kind, ids) in [
         ("command", commands.collect::<Vec<_>>()),
         ("prefix", prefixes.collect()),
         ("row_action", row_actions.collect()),
         ("provider", providers.collect()),
         ("panel", panels.collect()),
+        ("setting", settings.collect()),
     ] {
         let mut seen = HashSet::new();
         if let Some(id) = ids.into_iter().find(|id| !seen.insert(*id)) {
@@ -534,6 +584,15 @@ fn check(manifest: &Manifest) -> Result<Vec<Regex>> {
             "command `{}` needs exactly one of `invoke` and `fill`",
             command.id
         );
+    }
+    for setting in &manifest.settings {
+        let key = &setting.key;
+        ensure!(
+            key != "enabled",
+            "setting `{key}` is Benches' own, which turns the plugin off"
+        );
+        (setting.check(&setting.default))
+            .map_err(|problem| anyhow!("setting `{key}`'s `default`: {problem}"))?;
     }
     ensure!(
         manifest.panels.is_empty() || manifest.mode == Mode::Persistent,
@@ -668,9 +727,10 @@ pub fn invoke(
     timeout: Duration,
     cancel: &Cancel,
 ) -> Result<Response> {
+    let request = plugin.with_settings(request);
     match plugin.manifest.mode {
-        Mode::Oneshot => invoke_once(shell, plugin, request, timeout, cancel),
-        Mode::Persistent => plugin.call_persistent(shell, request, timeout, cancel),
+        Mode::Oneshot => invoke_once(shell, plugin, &request, timeout, cancel),
+        Mode::Persistent => plugin.call_persistent(shell, &request, timeout, cancel),
     }
 }
 
@@ -1006,6 +1066,73 @@ printf '{"id":%s,"effects":[{"fill":{"text":"wt "}}]}\n' "$id""#,
         let sent = std::fs::read_to_string(dir.path().join("stub/request.json")).unwrap();
         let sent: Request = serde_json::from_str(&sent).unwrap();
         assert_eq!(sent, request);
+    }
+
+    const SORT: &str = "[[setting]]\nkey = \"sort\"\ntitle = \"Sort\"\ntype = \"choice\"\nchoices = [\"name\", \"recent\"]\ndefault = \"name\"\n";
+
+    #[test]
+    fn requests_carry_the_settings_the_config_gives_else_their_defaults() {
+        let limit =
+            "[[setting]]\nkey = \"limit\"\ntitle = \"Limit\"\ntype = \"integer\"\ndefault = 5\n";
+        let script = r#"while read -r line; do
+printf '%s\n' "$line" > request.json
+id=$(printf '%s' "$line" | sed 's/.*"id":\([0-9]*\).*/\1/')
+printf '{"id":%s,"effects":[]}\n' "$id"
+done"#;
+        for mode in ["", "mode = \"persistent\"\n"] {
+            let dir = stub_plugin(&manifest("stub", &format!("{mode}{SORT}{limit}")), script);
+            let (mut plugins, errors) = discover(&[dir.path().to_owned()], &[]);
+            assert!(errors.is_empty(), "{errors:?}");
+            let given = BTreeMap::from([
+                ("sort".to_owned(), "recent".into()),
+                ("limit".to_owned(), "many".into()),
+                ("srot".to_owned(), "name".into()),
+            ]);
+            assert_eq!(
+                plugins[0].configure(&given),
+                [
+                    "[plugins.stub] limit: Needs a whole number",
+                    "[plugins.stub] srot: The plugin has no such setting",
+                ]
+            );
+            call(&plugins[0], &request("create")).unwrap();
+            let sent = std::fs::read_to_string(dir.path().join("stub/request.json")).unwrap();
+            let sent: Request = serde_json::from_str(&sent).unwrap();
+            let settings = serde_json::json!({"sort": "recent", "limit": 5});
+            assert_eq!(Value::from(sent.context.settings), settings, "{mode}");
+        }
+    }
+
+    #[test]
+    fn a_manifest_whose_settings_cant_be_set_is_refused() {
+        for (name, settings, problem) in [
+            (
+                "a",
+                SORT.replace("\"name\"\n", "\"size\"\n"),
+                "setting `sort`'s `default`: Needs one of name, recent",
+            ),
+            (
+                "a",
+                format!("{SORT}{SORT}"),
+                "two settings have the id `sort`",
+            ),
+            (
+                "a",
+                SORT.replace("sort", "enabled"),
+                "setting `enabled` is Benches' own",
+            ),
+            (
+                "disabled",
+                String::new(),
+                "`disabled` is a key of `[plugins]`",
+            ),
+        ] {
+            let dir = plugins_dir(&[("a", &manifest(name, &settings))]);
+            let (plugins, errors) = discover(&[dir.path().to_owned()], &[]);
+            assert!(plugins.is_empty());
+            let error = format!("{:#}", errors[0]);
+            assert!(error.contains(problem), "{error}");
+        }
     }
 
     /// A script answering the request's id with `answer`'s JSON fields, after `before`.
