@@ -20,6 +20,7 @@ compile_error!("benches-font supports Linux and macOS only");
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::hash::{BuildHasherDefault, Hash, Hasher};
+use std::ops::Range;
 use std::rc::Rc;
 
 use anyhow::{Context, Result};
@@ -219,7 +220,7 @@ impl ShapedRun {
 
 /// FNV-1a, because the shaping caches and glyph atlas hash every word or cell of every rebuild and
 /// their keys are short.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Fnv(u64);
 
 pub type FnvMap<K, V> = HashMap<K, V, BuildHasherDefault<Fnv>>;
@@ -603,23 +604,19 @@ impl Font {
             .collect()
     }
 
-    /// The placed glyphs whose ink reaches into cell `index`, by more than antialiasing's half pixel.
-    fn painting<'a>(
-        &self,
-        placed: &'a [Placed],
-        index: usize,
-    ) -> impl Iterator<Item = &'a Placed> + use<'a> {
-        let left = index as f64 * f64::from(self.cell_width);
-        let right = left + f64::from(self.cell_width);
-        placed.iter().filter(move |placed| {
-            placed
-                .ink
-                .is_some_and(|(low, high)| low < right - 0.5 && high > left + 0.5)
+    /// The cells of a run that a glyph's ink reaches into, by more than antialiasing's half pixel.
+    /// The end can lie past the run's last cell.
+    fn cells_reached(&self, placed: &Placed) -> Range<usize> {
+        let width = f64::from(self.cell_width);
+        placed.ink.map_or(0..0, |(low, high)| {
+            // The casts saturate, so ink left of the run counts from its first cell.
+            ((low + 0.5) / width).floor() as usize..((high - 0.5) / width).ceil() as usize
         })
     }
 
     /// Which cells of `run` (see `joins_run`) come out differently from standing alone, such as
-    /// the cells of a ligature. The rest can be drawn as plain cells, so the atlas stores nothing for them.
+    /// the cells of a ligature, or a space that a widened glyph beside it reaches into. The rest
+    /// can be drawn as plain cells, so the atlas stores nothing for them.
     pub fn shaped_cells(&self, run: &str, style: FontStyle) -> Rc<ShapedRun> {
         let face = Self::face_index(style);
         if let Some(cells) = self.runs.borrow()[face].get(run) {
@@ -665,24 +662,26 @@ impl Font {
                 signatures: vec![0; length].into(),
             };
         }
-        let placed = self.placed(face, &shaped);
-        let signatures = differs
+        // The glyphs that paint a cell, and where, say everything about its bitmap, so the same
+        // ligature shares one atlas entry wherever it appears.
+        let mut hasher = Fnv::default();
+        face.hash(&mut hasher);
+        let mut hashers = vec![hasher; length];
+        let mut drawn_shaped = differs.clone();
+        for (index, placed) in self.placed(face, &shaped).iter().enumerate() {
+            let reshaped = differs.get(index) == Some(&true);
+            let cells = self.cells_reached(placed);
+            for cell in cells.start..cells.end.min(length) {
+                let origin = cell as f64 * f64::from(self.cell_width);
+                let offset = ((placed.glyph.x - origin) * 8.0).round() as i32;
+                (placed.glyph.id, offset).hash(&mut hashers[cell]);
+                drawn_shaped[cell] |= reshaped;
+            }
+        }
+        let signatures = drawn_shaped
             .iter()
-            .enumerate()
-            .map(|(index, differs)| {
-                if !differs {
-                    return 0;
-                }
-                // The glyphs that paint a cell, and where, say everything about its bitmap, so the
-                // same ligature shares one atlas entry wherever it appears.
-                let mut hasher = Fnv::default();
-                face.hash(&mut hasher);
-                let origin = index as f64 * f64::from(self.cell_width);
-                for Placed { glyph, .. } in self.painting(&placed, index) {
-                    (glyph.id, ((glyph.x - origin) * 8.0).round() as i32).hash(&mut hasher);
-                }
-                hasher.finish() | 1
-            })
+            .zip(&hashers)
+            .map(|(&shaped, hasher)| if shaped { hasher.finish() | 1 } else { 0 })
             .collect();
         ShapedRun { text, signatures }
     }
@@ -702,10 +701,13 @@ impl Font {
         out.clear();
         out.resize((self.cell_width * self.cell_height * 4) as usize, 0);
         let origin = index as f64 * f64::from(self.cell_width);
-        let glyphs = self.painting(&placed, index).map(|placed| Glyph {
-            x: placed.glyph.x - origin,
-            ..placed.glyph
-        });
+        let glyphs = placed
+            .iter()
+            .filter(|placed| self.cells_reached(placed).contains(&index))
+            .map(|placed| Glyph {
+                x: placed.glyph.x - origin,
+                ..placed.glyph
+            });
         self.backend
             .with_canvas(out, self.cell_width, self.cell_height, |canvas| {
                 self.backend.draw_glyphs(canvas, font, glyphs);
@@ -1333,6 +1335,56 @@ mod tests {
         }
         let long = dots("abcdefghijklmnopqrstuvwxyz...");
         assert_eq!(&long[26..], &dots("...")[..]);
+    }
+
+    #[test]
+    fn a_glyph_widened_into_a_neighbour_keeps_the_ink_it_spills() {
+        // Monaspace's texture healing widens `m` and `w` into a space or narrow letter beside them.
+        let font = with_features(&[]);
+        for text in ["both modes", "so we not", "a m b", "im", "mi"] {
+            let (whole, plain) = (cells(&font, text), alone(&font, text, REGULAR));
+            for (index, differs) in differing(&font, text).into_iter().enumerate() {
+                assert!(
+                    differs || whole[index] == plain[index],
+                    "cell {index} of {text:?}"
+                );
+            }
+        }
+        assert!(differing(&font, "both modes")[4]);
+    }
+
+    #[test]
+    fn a_glyph_is_drawn_where_its_ink_is_placed() {
+        // At this size a cell is narrower than its advance, so glyphs sit a fraction of a pixel left.
+        let font = Font::new(DEFAULT_FONT_FAMILY, 18.0, 2.0).unwrap();
+        let face = &font.faces[0];
+        let cell = f64::from(font.cell_width);
+        let run = "we mimic";
+        let placed = font.placed(0, &font.backend.shape(face, run).unwrap());
+        for (index, placed) in placed.iter().enumerate() {
+            let Some((left, _)) = placed.ink else {
+                continue;
+            };
+            let offset = cell - index as f64 * cell;
+            let glyph = Glyph {
+                x: placed.glyph.x + offset,
+                ..placed.glyph
+            };
+            let (width, height) = (3 * font.cell_width, font.cell_height);
+            let mut pixels = vec![0; (width * height * 4) as usize];
+            font.backend
+                .with_canvas(&mut pixels, width, height, |canvas| {
+                    font.backend.draw_glyphs(canvas, face, [glyph]);
+                })
+                .unwrap();
+            let (first, _) = ink_columns(&font, &pixels, 3);
+            // The middle of the first inked column; a sliver of ink may leave the true one blank.
+            let drawn = first as f64 + 0.5 - offset;
+            assert!(
+                (drawn - left).abs() < 0.75,
+                "glyph {index} of {run:?} starts around {drawn}, expected {left}"
+            );
+        }
     }
 
     #[test]

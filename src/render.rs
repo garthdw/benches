@@ -2350,6 +2350,12 @@ mod tests {
     }
 
     #[test]
+    fn a_space_a_widened_glyph_spills_into_is_drawn() {
+        let keys = shaped_keys_in(b"both modes\x1b[2;1H", 12, &[]);
+        assert!(keys.contains(&("both modes".to_owned(), 4)), "{keys:?}");
+    }
+
+    #[test]
     fn the_cursor_breaks_a_ligature() {
         assert!(shaped_keys(b"a != b\x1b[1;3H", &[]).is_empty());
         assert!(shaped_keys(b"a != b\x1b[1;4H", &[]).is_empty());
