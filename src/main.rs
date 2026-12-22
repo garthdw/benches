@@ -23,6 +23,25 @@ use app::{WINDOW_SIZE, window_app};
 use benches_core::{LogErr, config};
 use windows::{Fleet, MAIN_WINDOW};
 
+/// macOS reports the path the app was started by, so through a symlink, such as Homebrew's, both
+/// Benches and Rune would look for the app bundle around the symlink. Starting again from the
+/// symlink's target finds it.
+fn leave_symlink() -> anyhow::Result<()> {
+    use std::os::unix::process::CommandExt;
+
+    let exe = std::env::current_exe().context("find the app's executable")?;
+    if !exe.is_symlink() {
+        return Ok(());
+    }
+    let target = exe
+        .canonicalize()
+        .with_context(|| format!("follow {}", exe.display()))?;
+    let error = std::process::Command::new(&target)
+        .args(std::env::args_os().skip(1))
+        .exec();
+    Err(error).with_context(|| format!("start {}", target.display()))
+}
+
 /// An app launched from Finder or a desktop launcher has its stderr discarded or buried in the
 /// system log, so send it to a file instead.
 fn log_to_file_without_terminal() -> anyhow::Result<()> {
@@ -78,6 +97,7 @@ fn window_size(args: &[String]) -> anyhow::Result<(f32, f32)> {
 }
 
 fn main() {
+    leave_symlink().log_err("leave symlink");
     let args: Vec<String> = std::env::args().skip(1).collect();
     let command = match args.split_first() {
         Some((name, args)) if name == "config" => Some(

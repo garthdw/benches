@@ -18,7 +18,7 @@ Run without a command, `benches` opens the app. The other commands print or writ
 | macOS | `/Applications/Benches.app/Contents/MacOS/Benches` |
 | Linux | `benches`, in the `bin` folder that `scripts/install-linux` installed it to |
 
-`scripts/install` links `~/.local/bin/benches` to the app that it installs in `~/Applications`, unless that file already exists. With the release app, to type `benches` instead of the path, link it into a folder on your `PATH`:
+Homebrew links `benches` into its `bin` folder. `scripts/install` links `~/.local/bin/benches` to the app that it installs in `~/Applications`, unless that file already exists. If you installed the app from the zip, to type `benches` instead of the path, link it into a folder on your `PATH`:
 
 ```sh
 ln -s /Applications/Benches.app/Contents/MacOS/Benches ~/.local/bin/benches
