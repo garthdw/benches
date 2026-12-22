@@ -7,8 +7,8 @@ use rune::color::srgb_decode;
 use rune::tok;
 use rune::{
     Anim, Color, Cursor, Cx, Drag, El, Icon, ImePurpose, IntoTextStr, Phase, PointerButton,
-    PointerEvent, PopupItem, PopupMenu, PressActivation, Span, SystemMaterial, Transition, Tx,
-    WheelEvent, WindowBackdrop, col, effect, el, icon, row, text,
+    PointerEvent, PopupItem, PopupMenu, PressActivation, ScrollSpec, Span, SystemMaterial,
+    Transition, Tx, WheelEvent, WindowBackdrop, col, effect, el, icon, row, text,
 };
 
 use crate::app::{
@@ -367,7 +367,7 @@ pub(crate) fn pill_spans(
     spans: Vec<Span>,
 ) -> El {
     button(theme, key, label, active)
-        .px(10.0)
+        .px(PILL_PADDING)
         .py(4.0)
         .radius(6.0)
         .children(marker)
@@ -413,6 +413,85 @@ fn digit_hint(state: &State, theme: &tok::Theme, list: List, index: usize) -> Op
                     .border(1.0, theme.card_border),
             )
     })
+}
+
+const SCROLL_FADE: f32 = 16.0;
+const PILL_PADDING: f32 = 10.0;
+
+/// Keeps `shown` on screen in a scrolling list, also when the list is resized.
+fn reveal_shown(list: El, shown: Option<String>) -> El {
+    list.scroll_edge_fade(SCROLL_FADE)
+        .scroll_margin(SCROLL_FADE)
+        .on_layout_tx(move |_: &mut State, _, tx: &mut Tx| {
+            if let Some(shown) = &shown {
+                tx.scroll_into_view(shown.clone());
+            }
+            tx.live_only();
+        })
+}
+
+/// Tabs in a row, which scrolls when they don't fit, with `shown` kept on screen.
+pub(crate) fn scrolling_tabs(key: &str, shown: Option<String>, tabs: Vec<El>) -> El {
+    let list = row()
+        .key(key.to_owned())
+        .h_full()
+        .shrink()
+        .gap(4.0)
+        // Room for the last tab's digit, which would be clipped.
+        .pr(DIGIT_OVERHANG)
+        .items_center()
+        .scroll_x()
+        .scroll_x_wheel(true);
+    reveal_shown(list, shown).children(tabs)
+}
+
+/// Dots at the edges of the tab strip, towards tabs whose own attention dot is scrolled out of view.
+fn hidden_attention(
+    project: &Project,
+    cx: &Cx<State>,
+    accent: Color,
+    areas: &DropAreas,
+) -> Vec<El> {
+    let Some([left, _, width, _]) = cx.layout("tabs") else {
+        return Vec::new();
+    };
+    let (mut before, mut after) = (false, false);
+    for (tab, span) in project.tabs.iter().zip(areas.tabs.iter()) {
+        if tab.session.attention() == Attention::Alert {
+            let dot_start = span.start + PILL_PADDING;
+            before |= dot_start < left;
+            after |= dot_start + DOT > left + width;
+        }
+    }
+    let edge = |key: &str, left, right| {
+        row()
+            .key(key.to_owned())
+            .pin(left, Some(0.0), right, Some(0.0))
+            .items_center()
+            .inert()
+            .child(dot(accent))
+    };
+    let before = before.then(|| edge("tabs-alert-before", Some(0.0), None));
+    let after = after.then(|| edge("tabs-alert-after", None, Some(0.0)));
+    before.into_iter().chain(after).collect()
+}
+
+/// What each list shows as selected, by element, with the session it stands for: selecting another
+/// one scrolls to it.
+pub(crate) fn shown_items(state: &State) -> Vec<(String, Option<u64>)> {
+    let Some(project) = state.workspace.project() else {
+        return Vec::new();
+    };
+    let session = |tab: &Tab| Some(tab.session.id());
+    let tab = (project.active_tab()).map(|tab| (List::Tabs.key(project.active_tab), session(tab)));
+    let chip = (project.drawer_tab()).map(|tab| (chip_key(project.drawer), session(tab)));
+    let panel = project.dock.shown_tab().map(|key| (key, None));
+    let project = Some((List::Projects.key(state.workspace.active), None));
+    [project, tab, chip, panel].into_iter().flatten().collect()
+}
+
+fn chip_key(index: usize) -> String {
+    format!("chip-{index}")
 }
 
 const PROGRESS_WIDTH: f32 = 28.0;
@@ -554,14 +633,23 @@ fn sidebar(
                     });
                 })
         });
+    let list = col()
+        .key("projects")
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .gap(2.0)
+        // Inside the list, which would clip the digits that stick out of its items.
+        .pt(DIGIT_OVERHANG)
+        .px(sidebar_padding)
+        .pb(sidebar_padding)
+        .scroll(ScrollSpec::default());
     // Stays in the tree so its width springs between expanded, rail and gone.
     col()
         .key("sidebar")
         .w(sidebar_width)
         .h_full()
-        .gap(2.0)
-        .pt(TAB_STRIP_HEIGHT)
-        .px(sidebar_padding)
+        .pt(TAB_STRIP_HEIGHT - DIGIT_OVERHANG)
         .clip_rounded(0.0)
         .fill(theme.card.alpha(state.config.background_opacity))
         .child(
@@ -570,7 +658,9 @@ fn sidebar(
                 .size(sidebar_width, TAB_STRIP_HEIGHT)
                 .window_drag(),
         )
-        .children(projects)
+        .child(
+            reveal_shown(list, Some(List::Projects.key(state.workspace.active))).children(projects),
+        )
         .children(drag::drop_highlight(state, cx, Place::Sidebar))
         .children((!state.sidebar_hidden).then(|| {
             resize_grip("sidebar-resize", state.sidebar_width, |state, width, dx| {
@@ -691,6 +781,15 @@ fn tab_strip(
             .color(theme.text_secondary),
         )
         .on_press(|state: &mut State| state.sidebar_hidden = !state.sidebar_hidden);
+    let shown = (state.workspace.project()).map(|project| List::Tabs.key(project.active_tab));
+    let hidden_attention = (state.workspace.project()).map_or_else(Vec::new, |project| {
+        hidden_attention(project, cx, accent, areas)
+    });
+    let tabs = row()
+        .h_full()
+        .shrink()
+        .child(scrolling_tabs("tabs", shown, tabs))
+        .children(hidden_attention);
     let new_tab = state.workspace.project().map(|_| {
         let new_tab = pill(theme, "new-tab".to_owned(), "+", false, None);
         command_help(state, new_tab, Command::NewShell)
@@ -708,7 +807,7 @@ fn tab_strip(
         .pr(8.0)
         .items_center()
         .child(sidebar_toggle)
-        .children(tabs)
+        .child(tabs)
         .children(new_tab)
         .children(state.secure_input.enabled.then(|| {
             row().grow(1.0).justify_end().child(
@@ -1002,7 +1101,7 @@ fn tray_bar(
 ) -> Option<El> {
     (!project.tray.is_empty()).then(|| {
         let chips = project.tray.iter().enumerate().map(|(index, tab)| {
-            let key = format!("chip-{index}");
+            let key = chip_key(index);
             let open = project.drawer_shows(index);
             let session = tab.session.id();
             pill(
@@ -1026,6 +1125,7 @@ fn tray_bar(
                 });
             })
         });
+        let shown = project.drawer_tab().map(|_| chip_key(project.drawer));
         row()
             .key("tray-bar")
             .w_full()
@@ -1034,7 +1134,7 @@ fn tray_bar(
             .px(8.0)
             .items_center()
             .fill(theme.card.alpha(opacity))
-            .children(chips)
+            .child(scrolling_tabs("tray", shown, chips.collect()))
             .child(
                 command_help(
                     state,
@@ -1486,9 +1586,9 @@ pub(crate) fn window_title(workspace: &Workspace) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::scenes::add_scene_tray;
+    use crate::scenes::{add_scene_tray, show_crowded_scene};
     use crate::test_support::{
-        press_command, runtime_with, settle, workspace_runtime, workspace_state,
+        press_command, runtime_sized, runtime_with, settle, workspace_runtime, workspace_state,
     };
     use rune::{ElementInfo, Runtime};
 
@@ -1586,6 +1686,142 @@ mod tests {
         state.workspace.projects[1].name = long.to_owned();
         let runtime = runtime_with(state);
         assert_eq!(help_by_text(&runtime, long), None);
+    }
+
+    const NARROW: (f32, f32) = (620.0, 300.0);
+
+    fn crowded_runtime(size: (f32, f32)) -> Runtime<State> {
+        let mut state = State::default();
+        show_crowded_scene(&mut state);
+        let mut runtime = runtime_sized(state, size);
+        settle(&mut runtime);
+        runtime
+    }
+
+    fn drawn(runtime: &Runtime<State>, key: &str) -> [f32; 4] {
+        runtime.presented(key).unwrap().0
+    }
+
+    /// Whether the item is wholly inside the strip that scrolls it.
+    fn in_view(runtime: &Runtime<State>, strip: &str, item: &str) -> bool {
+        let [left, top, width, height] = drawn(runtime, strip);
+        let [x, y, item_width, item_height] = drawn(runtime, item);
+        x >= left && x + item_width <= left + width && y >= top && y + item_height <= top + height
+    }
+
+    #[test]
+    fn a_crowded_strip_keeps_its_buttons_and_the_active_tab_on_screen() {
+        let mut runtime = crowded_runtime(NARROW);
+        for key in ["sidebar-toggle", "new-tab", "tray-new"] {
+            let [x, _, width, _] = drawn(&runtime, key);
+            assert!(x + width <= NARROW.0, "{key} ends at {}", x + width);
+        }
+        assert!(in_view(&runtime, "tabs", "tab-14"));
+        assert!(!in_view(&runtime, "tabs", "tab-0"));
+
+        press_command(&mut runtime, Command::NextTab);
+        settle(&mut runtime);
+        assert!(in_view(&runtime, "tabs", "tab-0"));
+
+        runtime.state.workspace.toggle_drawer(14);
+        settle(&mut runtime);
+        assert!(in_view(&runtime, "tray", "chip-14"));
+    }
+
+    #[test]
+    fn narrowing_the_window_keeps_the_active_tab_on_screen() {
+        let mut runtime = crowded_runtime((1600.0, 300.0));
+        assert!(in_view(&runtime, "tabs", "tab-0") && in_view(&runtime, "tabs", "tab-14"));
+        runtime.set_viewport(NARROW, 2.0);
+        settle(&mut runtime);
+        assert!(in_view(&runtime, "tabs", "tab-14"));
+    }
+
+    #[test]
+    fn a_wheel_scrolls_a_crowded_strip_and_it_stays_there() {
+        let mut runtime = crowded_runtime(NARROW);
+        let [x, y, width, height] = drawn(&runtime, "tabs");
+        let wheel = WheelEvent::new(0.0, 5000.0).precise(false);
+        runtime.wheel_event(wheel.at(x + width / 2.0, y + height / 2.0));
+        settle(&mut runtime);
+        assert!(in_view(&runtime, "tabs", "tab-0"));
+        assert!(!in_view(&runtime, "tabs", "tab-14"));
+    }
+
+    #[test]
+    fn a_tab_held_at_the_edge_of_a_crowded_strip_scrolls_to_the_far_end() {
+        let mut runtime = crowded_runtime(NARROW);
+        let dragged = runtime.state.session().map(Session::id);
+        let (x, y) = runtime.find("tab-14").unwrap();
+        let left = drawn(&runtime, "tabs")[0] + 1.0;
+        runtime.pointer_down(x, y);
+        runtime.pointer_move(x - 20.0, y);
+        runtime.pointer_move(left, y);
+        settle(&mut runtime);
+        runtime.pointer_up(left, y);
+        settle(&mut runtime);
+        let first = &runtime.state.workspace.projects[0].tabs[0];
+        assert_eq!(Some(first.session.id()), dragged);
+        assert!(in_view(&runtime, "tabs", "tab-0"));
+    }
+
+    /// Drags one item to the middle of another over several frames, as Rune only knows where an
+    /// item was grabbed while its drag is under way.
+    fn drag_onto(runtime: &mut Runtime<State>, item: &str, other: &str) {
+        let (from, to) = (runtime.find(item).unwrap(), runtime.find(other).unwrap());
+        runtime.pointer_down(from.0, from.1);
+        for (x, y) in [((from.0 + to.0) / 2.0, (from.1 + to.1) / 2.0), to] {
+            runtime.pointer_move(x, y);
+            runtime.frame(1.0 / 60.0);
+        }
+        runtime.pointer_up(to.0, to.1);
+        runtime.frame(1.0 / 60.0);
+    }
+
+    #[test]
+    fn a_tab_dragged_in_a_scrolled_strip_moves_past_the_tab_beside_it_only() {
+        let mut runtime = crowded_runtime(NARROW);
+        let dragged = runtime.state.session().map(Session::id);
+        drag_onto(&mut runtime, "tab-14", "tab-13");
+        let beside = &runtime.state.workspace.projects[0].tabs[13];
+        assert_eq!(Some(beside.session.id()), dragged);
+    }
+
+    #[test]
+    fn a_project_dragged_in_a_scrolled_sidebar_moves_past_the_one_beside_it_only() {
+        let mut runtime = crowded_runtime(NARROW);
+        runtime.state.workspace.select_project(13);
+        settle(&mut runtime);
+        drag_onto(&mut runtime, "project-13", "project-12");
+        let projects = &runtime.state.workspace.projects;
+        assert_eq!(projects[12].name, "project-11");
+        assert_eq!(projects[13].name, "project-10");
+    }
+
+    #[test]
+    fn a_dot_at_the_edge_points_to_hidden_tabs_that_want_attention() {
+        let mut runtime = crowded_runtime(NARROW);
+        let dots = |runtime: &Runtime<State>| {
+            ["tabs-alert-before", "tabs-alert-after"].map(|key| runtime.find(key).is_some())
+        };
+        assert_eq!(dots(&runtime), [true, false]);
+        runtime.state.workspace.select_tab(4);
+        settle(&mut runtime);
+        assert_eq!(dots(&runtime), [false, false], "the tab shows its own");
+        runtime.state.workspace.projects[0].tabs[14].session.alert();
+        settle(&mut runtime);
+        assert_eq!(dots(&runtime), [false, true]);
+    }
+
+    #[test]
+    fn a_crowded_sidebar_keeps_the_active_project_on_screen() {
+        let mut runtime = crowded_runtime(NARROW);
+        runtime.state.workspace.select_project(13);
+        settle(&mut runtime);
+        assert!(in_view(&runtime, "projects", "project-13"));
+        runtime.state.workspace.select_project(0);
+        settle(&mut runtime);
+        assert!(in_view(&runtime, "projects", "project-0"));
     }
 
     #[test]

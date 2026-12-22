@@ -147,6 +147,31 @@ pub(crate) fn show_workspace_scene(state: &mut State) {
     state.workspace.select_project(0);
 }
 
+/// More projects, tabs and tray processes than fit in a small window, with the last tab shown.
+pub(crate) fn show_crowded_scene(state: &mut State) {
+    show_workspace_scene(state);
+    add_scene_tray(state);
+    for index in 0..12 {
+        let project = &mut state.workspace.projects[0];
+        project
+            .tabs
+            .push(fixture_tab(&format!("shell {index}"), b"$ "));
+        state
+            .workspace
+            .add_tray(fixture_tab(&format!("watch {index}"), b""));
+    }
+    for index in 0..12 {
+        let root = format!("/dev/project-{index}").into();
+        state
+            .workspace
+            .add_project(Project::new(root, vec![fixture_tab("shell", b"$ ")]));
+    }
+    state.workspace.select_project(0);
+    state.workspace.projects[0].tabs[4].session.alert();
+    let last = state.workspace.projects[0].tabs.len() - 1;
+    state.workspace.select_tab(last);
+}
+
 const SCENE_DEV_SERVER: &[u8] = b"\x1b[1;32m  VITE\x1b[0m ready in 412 ms\r\n\r\n  \x1b[32m\xe2\x9e\x9c\x1b[0m  Local:   \x1b[36mhttp://localhost:5173/\x1b[0m\r\n";
 
 pub(crate) fn add_scene_tray(state: &mut State) {
@@ -336,6 +361,7 @@ pub(crate) const SCENES: &[Scene] = &[
             row("redesign", "/Users/me/dev/site.redesign"),
         ]));
     }),
+    ("crowded", show_crowded_scene),
     ("split", show_split_scene),
     ("tray", show_tray_scene),
     ("progress", show_progress_scene),

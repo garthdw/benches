@@ -51,10 +51,10 @@ impl Reorder {
     }
 }
 
-/// Where an item is laid out along its list's axis.
+/// Where the window shows an item, along its list's axis.
 #[derive(Clone, Copy)]
 pub(crate) struct Span {
-    start: f32,
+    pub(crate) start: f32,
     length: f32,
 }
 
@@ -80,7 +80,7 @@ impl List {
     pub(crate) fn spans(self, cx: &Cx<State>, count: usize) -> Rc<[Span]> {
         (0..count)
             .map(|index| {
-                let [x, y, width, height] = cx.layout(&self.key(index))?;
+                let [x, y, width, height] = cx.window_layout(&self.key(index))?;
                 let (start, length) = match self {
                     List::Projects => (y, height),
                     List::Tabs => (x, width),

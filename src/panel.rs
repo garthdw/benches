@@ -23,8 +23,8 @@ use crate::palette::{show_error, spawn_waking};
 use crate::plugins::{context, project_info, run_effects};
 use crate::session::Retarget;
 use crate::view::{
-    TAB_MAX_WIDTH, TAB_STRIP_HEIGHT, danger, pill, reactive, resize_grip, sidebar_metrics, success,
-    warning,
+    TAB_MAX_WIDTH, TAB_STRIP_HEIGHT, danger, pill, reactive, resize_grip, scrolling_tabs,
+    sidebar_metrics, success, warning,
 };
 use crate::workspace::Project;
 
@@ -65,6 +65,11 @@ impl Dock {
 
     fn shown(&self) -> Option<&OpenPanel> {
         self.panels.get(self.shown)
+    }
+
+    /// The element of the shown panel's tab, which only several panels have.
+    pub(crate) fn shown_tab(&self) -> Option<String> {
+        (self.panels.len() > 1).then(|| tab_key(self.shown))
     }
 
     fn shown_mut(&mut self) -> Option<&mut OpenPanel> {
@@ -673,23 +678,25 @@ pub(crate) fn dock(state: &State, cx: &Cx<State>, theme: &tok::Theme) -> Option<
     )
 }
 
+fn tab_key(index: usize) -> String {
+    format!("panel-tab-{index}")
+}
+
 /// The shown panel's title, or with several panels a tab for each, and a button that closes it.
 fn header(state: &State, theme: &tok::Theme, dock: &Dock) -> El {
-    let titles: Vec<El> = match dock.panels.as_slice() {
-        [panel] => vec![
-            text(panel.toggle.title.clone())
-                .color(if state.dock_focused {
-                    theme.text
-                } else {
-                    theme.text_secondary
-                })
-                .truncate(),
-        ],
-        panels => (panels.iter().enumerate())
-            .map(|(index, panel)| {
+    let titles = match dock.panels.as_slice() {
+        [panel] => text(panel.toggle.title.clone())
+            .color(if state.dock_focused {
+                theme.text
+            } else {
+                theme.text_secondary
+            })
+            .truncate(),
+        panels => {
+            let tabs = panels.iter().enumerate().map(|(index, panel)| {
                 let shown = index == dock.shown;
                 let title = &panel.toggle.title;
-                let tab = pill(theme, format!("panel-tab-{index}"), title, shown, None)
+                let tab = pill(theme, tab_key(index), title, shown, None)
                     .max_w(TAB_MAX_WIDTH)
                     .on_press(move |state: &mut State, tx: &mut Tx| show(state, index, tx));
                 if shown && !state.dock_focused {
@@ -697,8 +704,9 @@ fn header(state: &State, theme: &tok::Theme, dock: &Dock) -> El {
                 } else {
                     tab
                 }
-            })
-            .collect(),
+            });
+            scrolling_tabs("panel-tabs", dock.shown_tab(), tabs.collect())
+        }
     };
     row()
         .key("dock-header")
@@ -709,7 +717,7 @@ fn header(state: &State, theme: &tok::Theme, dock: &Dock) -> El {
         .pr(8.0)
         .items_center()
         .gap(4.0)
-        .children(titles)
+        .child(titles)
         .child(el().grow(1.0))
         .child(
             small_button(theme, "panel-close", "×")
