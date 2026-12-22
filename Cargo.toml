@@ -48,6 +48,7 @@ anyhow.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 toml.workspace = true
+rune-kit = { git = "https://github.com/anomalyco/rune", rev = "37278d5d507e3bf3a5e5a7ea30ae3025b56423d9", version = "0.0.1", default-features = false }
 
 [features]
 # Rune's headless flags (`--snap`, `--scene`) in a release build.

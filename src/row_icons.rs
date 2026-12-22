@@ -160,6 +160,10 @@ static SELECT_OUTPUT_ICON: Icon = row_icon!(
     "select-output",
     r#"<path d="M4 8V6a2 2 0 0 1 2-2h2"/><path d="M16 4h2a2 2 0 0 1 2 2v2"/><path d="M20 16v2a2 2 0 0 1-2 2h-2"/><path d="M8 20H6a2 2 0 0 1-2-2v-2"/><path d="M8 10h8"/><path d="M8 14h5"/>"#
 );
+static SETTINGS_ICON: Icon = row_icon!(
+    "settings",
+    r#"<path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/>"#
+);
 static RELOAD_ICON: Icon = row_icon!(
     "reload",
     r#"<path d="M20 12a8 8 0 1 1-2.3-5.7L20 8.6"/><path d="M20 4v4.6h-4.6"/>"#
@@ -210,6 +214,7 @@ pub(crate) fn command_icon(command: Command) -> &'static Icon {
         Command::Clear => &CLEAR_ICON,
         Command::SelectAll => &SELECT_ALL_ICON,
         Command::SelectLastOutput => &SELECT_OUTPUT_ICON,
+        Command::Settings => &SETTINGS_ICON,
         Command::ReloadConfig => &RELOAD_ICON,
     }
 }

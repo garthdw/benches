@@ -41,6 +41,7 @@ pub enum Command {
     Clear,
     SelectAll,
     SelectLastOutput,
+    Settings,
     ReloadConfig,
 }
 
@@ -270,6 +271,11 @@ pub const COMMANDS: &[CommandSpec] = &[
         None,
     ),
     spec(
+        Command::Settings,
+        "Settings…",
+        Some(keys("mod+,", "ctrl+alt+,")),
+    ),
+    spec(
         Command::ReloadConfig,
         "Reload config",
         Some(keys("mod+shift+,", "ctrl+shift+,")),
@@ -317,6 +323,7 @@ impl Command {
             Command::Clear => "clear",
             Command::SelectAll => "select_all",
             Command::SelectLastOutput => "select_last_output",
+            Command::Settings => "settings",
             Command::ReloadConfig => "reload_config",
         }
     }

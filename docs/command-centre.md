@@ -48,7 +48,7 @@ On a worktree, `↵` opens it as a project, and `⌘↵` moves the current proje
 | --- | --- |
 | ![A project's worktrees](images/worktrees.png)<br>Open a worktree (`wts`) | ![Creating a worktree](images/worktree-create.png)<br>Create a worktree (`wt BRANCH`) |
 
-To turn off a bundled plugin, list it in [`plugins.disabled`](configuration.md#plugins).
+To turn off a bundled plugin, use its page in the [settings window](configuration.md#the-settings-window).
 
 ## Run a command
 

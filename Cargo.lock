@@ -200,6 +200,7 @@ dependencies = [
  "libghostty-vt",
  "nix",
  "rune",
+ "rune-kit",
  "serde",
  "serde_json",
  "tempfile",
@@ -1534,6 +1535,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "rune-headless"
+version = "0.0.1"
+source = "git+https://github.com/anomalyco/rune?rev=37278d5d507e3bf3a5e5a7ea30ae3025b56423d9#37278d5d507e3bf3a5e5a7ea30ae3025b56423d9"
+dependencies = [
+ "rune",
+]
+
+[[package]]
 name = "rune-host"
 version = "0.0.1"
 source = "git+https://github.com/anomalyco/rune?rev=37278d5d507e3bf3a5e5a7ea30ae3025b56423d9#37278d5d507e3bf3a5e5a7ea30ae3025b56423d9"
@@ -1596,6 +1605,27 @@ source = "git+https://github.com/anomalyco/rune?rev=37278d5d507e3bf3a5e5a7ea30ae
 name = "rune-justify"
 version = "0.1.0"
 source = "git+https://github.com/anomalyco/rune?rev=37278d5d507e3bf3a5e5a7ea30ae3025b56423d9#37278d5d507e3bf3a5e5a7ea30ae3025b56423d9"
+
+[[package]]
+name = "rune-kit"
+version = "0.0.1"
+source = "git+https://github.com/anomalyco/rune?rev=37278d5d507e3bf3a5e5a7ea30ae3025b56423d9#37278d5d507e3bf3a5e5a7ea30ae3025b56423d9"
+dependencies = [
+ "rune-kit-core",
+]
+
+[[package]]
+name = "rune-kit-core"
+version = "0.0.1"
+source = "git+https://github.com/anomalyco/rune?rev=37278d5d507e3bf3a5e5a7ea30ae3025b56423d9#37278d5d507e3bf3a5e5a7ea30ae3025b56423d9"
+dependencies = [
+ "procwatch",
+ "rune",
+ "rune-core",
+ "rune-headless",
+ "rune-motion",
+ "rune-unicode",
+]
 
 [[package]]
 name = "rune-layout"

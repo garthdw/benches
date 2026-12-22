@@ -110,6 +110,15 @@ Benches looks for a plugin's executable in its folder, then beside the Benches e
 
 `benches plugin invoke` sends one request without a window, through the same discovery, `requires` probing and runners, so that plugin authors see what the command centre would get.
 
+## Settings
+
+`settings.rs` is the settings window: a Rune app of its own, with its own state, that `open_settings` in `windows.rs` opens in the same event loop. `own_settings` lists Benches' settings, and each plugin's manifest lists its own. What a setting means is in `config.rs`: `GHOSTTY_KEYS` has the Ghostty key that it falls back to, and `Config::text` gives the window its default.
+
+- `config::save` writes a change. `config_edit.rs` changes only the setting's own lines, and checks that the edited file differs in nothing else. A file that wouldn't load, or whose `[keys]` clash, isn't written.
+- `Config::resolve` checks each value, for loading and saving alike, and collects the problems with the values in `config.toml`. Loading logs them. Saving refuses a changed setting that has one.
+- `Fleet::share_config` then hands the config to the other windows, as **Reload config** does. The settings window reads the files again when `config_generation` says that another window reloaded them.
+- `Written` gives each value as the files have it, and which file that is.
+
 ## Platforms
 
 `benches-platform` puts OS services behind one API:
@@ -127,7 +136,7 @@ Its files:
 - On Linux, each D-Bus user (notifications, revealing a file) blocks on its own thread, using zbus over async-io.
 - `dirs.rs` holds the folders for config, state, logs, Ghostty's themes, and the installed terminfo and bundled plugins, branching with `cfg!`. Those last two are `PREFIX/share/benches/{terminfo,plugins}` beside `PREFIX/bin` on Linux, and `Contents/Resources` in the app bundle.
 
-Other platform differences stay where they're used, behind `cfg!(target_os = "macos")` or `#[cfg]`; `rg target_os` finds them. The exception is `keymap.rs`'s `Keys`, which pairs each chord for macOS and Linux through Rune's `KeyPlatform`. Rune's native menu, which holds the **Reload config** item, exists only on macOS.
+Other platform differences stay where they're used, behind `cfg!(target_os = "macos")` or `#[cfg]`; `rg target_os` finds them. The exception is `keymap.rs`'s `Keys`, which pairs each chord for macOS and Linux through Rune's `KeyPlatform`. Rune's native menu, which holds the **Settings…** and **Reload Config** items, exists only on macOS.
 
 ## Test helpers
 
