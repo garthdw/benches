@@ -26,7 +26,7 @@ use nix::unistd::Pid;
 use crate::config::TerminalSettings;
 use crate::effects::{SessionEffects, color_scheme, osc52_reply};
 use crate::grid::{
-    ECHO_WAIT, FRAME, Grid, GridBuilder, Presentation, ScrollbarFade, Surface, apply_theme,
+    ECHO_WAIT, FRAME, Grid, GridBuilder, Presentation, ScrollbarFade, Surface, apply_settings,
     new_terminal,
 };
 use crate::link::{Target, reported_directory};
@@ -199,7 +199,7 @@ impl Actor {
 
     pub fn run(&mut self) -> Result<()> {
         let mut terminal = new_terminal(self.cols, self.rows)?;
-        apply_theme(&mut terminal, &self.settings.theme)?;
+        apply_settings(&mut terminal, &self.settings)?;
         let mut builder = GridBuilder::new()?;
         builder.set_selection_colors(&self.settings.theme);
         let publisher = Rc::new(RefCell::new(Publisher {
@@ -471,7 +471,7 @@ impl Actor {
                         let scheme = color_scheme(&settings.theme);
                         let scheme_changed = scheme != color_scheme(&self.settings.theme);
                         self.settings = settings;
-                        apply_theme(&mut terminal, &self.settings.theme).log_err("apply theme");
+                        apply_settings(&mut terminal, &self.settings).log_err("apply settings");
                         if scheme_changed
                             && let Some(Some(report)) =
                                 scheme_report(&terminal, scheme).log_err("encode color scheme report")

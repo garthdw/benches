@@ -5,13 +5,14 @@ use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
 use libghostty_vt::color::Rgb;
+use libghostty_vt::terminal::CursorStyle;
 use schemars::JsonSchema;
 use serde::Deserialize;
 use serde::de::IntoDeserializer;
 use serde::de::value::Error as ValueError;
 
 use crate::LogErr;
-use crate::grid::{DEFAULT_BG, DEFAULT_FG};
+use crate::grid::{DEFAULT_BG, DEFAULT_FG, DEFAULT_SCROLLBACK_LINES};
 use crate::process::quote;
 use benches_font::DEFAULT_FONT_FAMILY;
 use benches_font::constraint::Modifier;
@@ -61,6 +62,15 @@ pub struct Config {
     pub clipboard_write: ClipboardAccess,
     /// `selection-word-chars`: where a double-click's word ends, with U+0000 always first.
     pub selection_word_chars: Vec<char>,
+    /// `cursor-style`: the cursor until a program asks for another.
+    pub cursor_style: CursorShape,
+    /// `cursor-style-blink`: whether that cursor blinks.
+    pub cursor_blink: bool,
+    pub option_as_alt: OptionAsAlt,
+    /// `mouse-hide-while-typing`: hide the pointer over a terminal from a key until it moves.
+    pub hide_pointer_while_typing: bool,
+    /// `scrollback-limit-lines`: how many lines above the screen a terminal keeps.
+    pub scrollback_lines: usize,
     /// `plugins.disabled`: the names of command palette plugins to leave out.
     pub disabled_plugins: Vec<String>,
     /// `[keys]`: the chord for a command, by the command's id; a blank one takes its shortcut
@@ -77,6 +87,43 @@ pub enum ClipboardAccess {
     Allow,
     Deny,
     Ask,
+}
+
+/// Ghostty's `cursor-style` values.
+#[derive(Clone, Copy, Debug, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum CursorShape {
+    Block,
+    Bar,
+    Underline,
+    BlockHollow,
+}
+
+impl From<CursorShape> for CursorStyle {
+    fn from(shape: CursorShape) -> Self {
+        match shape {
+            CursorShape::Block => Self::Block,
+            CursorShape::Bar => Self::Bar,
+            CursorShape::Underline => Self::Underline,
+            CursorShape::BlockHollow => Self::BlockHollow,
+        }
+    }
+}
+
+/// Ghostty's `macos-option-as-alt` values: which Option keys act as Alt, rather than type the
+/// characters that macOS gives them.
+#[derive(Clone, Copy, Debug, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(untagged)]
+pub enum OptionAsAlt {
+    Both(bool),
+    One(Side),
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum Side {
+    Left,
+    Right,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -179,6 +226,11 @@ impl Default for Config {
             clipboard_read: ClipboardAccess::Ask,
             clipboard_write: ClipboardAccess::Allow,
             selection_word_chars: word_chars(DEFAULT_SELECTION_WORD_CHARS),
+            cursor_style: CursorShape::Block,
+            cursor_blink: false,
+            option_as_alt: OptionAsAlt::Both(true),
+            hide_pointer_while_typing: false,
+            scrollback_lines: DEFAULT_SCROLLBACK_LINES,
             disabled_plugins: Vec::new(),
             keys: BTreeMap::new(),
             progress_timeout: PROGRESS_TIMEOUT,
@@ -261,6 +313,27 @@ struct File {
     /// Falls back to Ghostty's setting, then its default.
     #[serde(rename = "selection-word-chars")]
     selection_word_chars: Option<String>,
+    /// The cursor's shape until a program asks for another: `block`, `bar`, `underline` or
+    /// `block_hollow`. Falls back to Ghostty's setting, then `block`.
+    #[serde(rename = "cursor-style")]
+    cursor_style: Option<CursorShape>,
+    /// Whether the cursor blinks until a program says otherwise. Falls back to Ghostty's setting,
+    /// then false.
+    #[serde(rename = "cursor-style-blink")]
+    cursor_style_blink: Option<bool>,
+    /// Which Option keys act as Alt on macOS, rather than type characters such as `å`: `true` for
+    /// both, `false` for neither, `"left"` or `"right"`. Falls back to Ghostty's
+    /// `macos-option-as-alt`, then true.
+    #[serde(rename = "option-as-alt")]
+    option_as_alt: Option<OptionAsAlt>,
+    /// Whether typing hides the pointer over a terminal until it moves. Falls back to Ghostty's
+    /// setting, then false.
+    #[serde(rename = "mouse-hide-while-typing")]
+    mouse_hide_while_typing: Option<bool>,
+    /// About how many lines above the screen each terminal keeps. Falls back to Ghostty's
+    /// setting, then 10000.
+    #[serde(rename = "scrollback-limit-lines")]
+    scrollback_limit_lines: Option<usize>,
     /// Command palette plugins.
     #[serde(default)]
     plugins: PluginsFile,
@@ -464,6 +537,17 @@ fn default_config_text() -> String {
          # The characters a double-click's word stops at; unset uses Ghostty's. Ghostty's\n\
          # default plus `/`:\n\
          # selection-word-chars = \" \\t'\\\"│`|:;,()[]{{}}<>$/\"\n\
+         # The cursor's shape, \"block\", \"bar\", \"underline\" or \"block_hollow\", and whether it\n\
+         # blinks, until a program asks for another; unset uses Ghostty's, then \"block\" and false.\n\
+         # cursor-style = \"bar\"\n\
+         # cursor-style-blink = true\n\
+         # Which Option keys act as Alt (macOS): true, false, \"left\" or \"right\"; the others type\n\
+         # characters. Unset uses Ghostty's `macos-option-as-alt`, then true.\n\
+         # option-as-alt = \"left\"\n\
+         # Hide the pointer while typing in a terminal; unset uses Ghostty's, then false.\n\
+         # mouse-hide-while-typing = true\n\
+         # How many lines of scrollback to keep; unset uses Ghostty's, then {scrollback}.\n\
+         # scrollback-limit-lines = 50000\n\
          \n\
          [font]\n\
          # family = {family}\n\
@@ -489,6 +573,7 @@ fn default_config_text() -> String {
          # toggle_drawer = \"mod+shift+d\"\n\
          {tabs}",
         size = defaults.font.size,
+        scrollback = defaults.scrollback_lines,
     )
 }
 
@@ -500,6 +585,9 @@ pub struct TerminalSettings {
     pub clipboard_read: ClipboardAccess,
     pub clipboard_write: ClipboardAccess,
     pub selection_word_chars: Vec<char>,
+    pub cursor_style: CursorShape,
+    pub cursor_blink: bool,
+    pub scrollback_lines: usize,
     /// How long a progress report lasts without an update.
     pub progress_timeout: Duration,
 }
@@ -555,6 +643,9 @@ impl Config {
             clipboard_read: self.clipboard_read,
             clipboard_write: self.clipboard_write,
             selection_word_chars: self.selection_word_chars.clone(),
+            cursor_style: self.cursor_style,
+            cursor_blink: self.cursor_blink,
+            scrollback_lines: self.scrollback_lines,
             progress_timeout: self.progress_timeout,
         }
     }
@@ -572,16 +663,11 @@ impl Config {
         let ghostty_families = ghostty_values(&ghostty, "font-family");
         let ghostty_size = ghostty_value("font-size")
             .and_then(|size| size.parse::<f64>().log_err("ghostty font-size"));
+        let ghostty_flag =
+            |key: &str| ghostty_value(key).and_then(|value| value.parse::<bool>().log_err(key));
         let clipboard = |setting: Option<ClipboardAccess>, key: &str, default| {
             setting
-                .or_else(|| {
-                    ghostty_value(key).and_then(|value| {
-                        ClipboardAccess::deserialize(
-                            IntoDeserializer::<ValueError>::into_deserializer(value.as_str()),
-                        )
-                        .log_err(key)
-                    })
-                })
+                .or_else(|| parse_name(&ghostty_value(key)?).log_err(key))
                 .unwrap_or(default)
         };
         let themes = file
@@ -659,10 +745,7 @@ impl Config {
             ),
             auto_secure_input: file
                 .auto_secure_input
-                .or_else(|| {
-                    ghostty_value("macos-auto-secure-input")
-                        .and_then(|value| value.parse().log_err("macos-auto-secure-input"))
-                })
+                .or_else(|| ghostty_flag("macos-auto-secure-input"))
                 .unwrap_or(defaults.auto_secure_input),
             command_finish_after: command_finish_after(
                 file.notify_on_command_finish
@@ -684,6 +767,37 @@ impl Config {
                 .selection_word_chars
                 .or_else(|| ghostty_value("selection-word-chars"))
                 .map_or(defaults.selection_word_chars, |chars| word_chars(&chars)),
+            cursor_style: file
+                .cursor_style
+                .or_else(|| parse_name(&ghostty_value("cursor-style")?).log_err("cursor-style"))
+                .unwrap_or(defaults.cursor_style),
+            cursor_blink: file
+                .cursor_style_blink
+                .or_else(|| ghostty_flag("cursor-style-blink"))
+                .unwrap_or(defaults.cursor_blink),
+            option_as_alt: file
+                .option_as_alt
+                .or_else(|| {
+                    let value = ghostty_value("macos-option-as-alt")?;
+                    match value.parse() {
+                        Ok(both) => Some(OptionAsAlt::Both(both)),
+                        Err(_) => parse_name(&value)
+                            .log_err("macos-option-as-alt")
+                            .map(OptionAsAlt::One),
+                    }
+                })
+                .unwrap_or(defaults.option_as_alt),
+            hide_pointer_while_typing: file
+                .mouse_hide_while_typing
+                .or_else(|| ghostty_flag("mouse-hide-while-typing"))
+                .unwrap_or(defaults.hide_pointer_while_typing),
+            scrollback_lines: file
+                .scrollback_limit_lines
+                .or_else(|| match ghostty_value("scrollback-limit-lines")?.as_str() {
+                    "unlimited" => Some(usize::MAX),
+                    lines => lines.parse().log_err("scrollback-limit-lines"),
+                })
+                .unwrap_or(defaults.scrollback_lines),
             disabled_plugins: file.plugins.disabled,
             keys: file.keys,
             progress_timeout: defaults.progress_timeout,
@@ -802,6 +916,11 @@ fn ghostty_values<'a>(text: &'a str, key: &str) -> Vec<&'a str> {
         }
     }
     values
+}
+
+/// One of an enum's names, as `config.toml` spells it.
+fn parse_name<'a, T: Deserialize<'a>>(name: &'a str) -> Result<T, ValueError> {
+    T::deserialize(name.into_deserializer())
 }
 
 /// Ghostty's word boundaries always include U+0000, which fills an empty cell.
@@ -1354,6 +1473,73 @@ mod tests {
             Some("macos-auto-secure-input = false\n")
         ));
         assert!(!auto(Some("auto-secure-input = false\n"), None));
+    }
+
+    #[test]
+    fn typing_and_cursor_settings_read_ghostty_and_config_toml_replaces_them() {
+        let load = |config: Option<&str>, ghostty: Option<&str>| {
+            let (_root, paths) = paths(config, ghostty);
+            let (config, error) = Config::load(&paths, Config::default());
+            assert!(error.is_none(), "{error:?}");
+            (
+                config.cursor_style,
+                config.cursor_blink,
+                config.option_as_alt,
+                config.hide_pointer_while_typing,
+                config.scrollback_lines,
+            )
+        };
+        let defaults = (
+            CursorShape::Block,
+            false,
+            OptionAsAlt::Both(true),
+            false,
+            10_000,
+        );
+        assert_eq!(load(None, None), defaults);
+        let ghostty = "cursor-style = block_hollow\ncursor-style-blink = true\n\
+                       macos-option-as-alt = left\nmouse-hide-while-typing = true\n\
+                       scrollback-limit-lines = 500\n";
+        assert_eq!(
+            load(None, Some(ghostty)),
+            (
+                CursorShape::BlockHollow,
+                true,
+                OptionAsAlt::One(Side::Left),
+                true,
+                500
+            )
+        );
+        let config = "cursor-style = \"bar\"\ncursor-style-blink = false\n\
+                      option-as-alt = \"right\"\nmouse-hide-while-typing = false\n\
+                      scrollback-limit-lines = 20\n";
+        assert_eq!(
+            load(Some(config), Some(ghostty)),
+            (
+                CursorShape::Bar,
+                false,
+                OptionAsAlt::One(Side::Right),
+                false,
+                20
+            )
+        );
+        let invalid = "cursor-style = beam\ncursor-style-blink = maybe\n\
+                       macos-option-as-alt = both\nmouse-hide-while-typing = 1\n\
+                       scrollback-limit-lines = lots\n";
+        assert_eq!(load(None, Some(invalid)), defaults);
+        assert_eq!(
+            load(
+                Some("option-as-alt = false\n"),
+                Some("scrollback-limit-lines = unlimited\n")
+            ),
+            (
+                CursorShape::Block,
+                false,
+                OptionAsAlt::Both(false),
+                false,
+                usize::MAX
+            )
+        );
     }
 
     #[test]

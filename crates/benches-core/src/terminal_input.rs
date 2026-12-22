@@ -32,6 +32,7 @@ const MULTI_CLICK: Duration = Duration::from_millis(500);
 pub struct KeyInput {
     pub key: Vt,
     pub mods: VtMods,
+    /// The modifiers that only picked the `text`, such as Shift, or an Option that types `å`.
     pub consumed: VtMods,
     pub text: Option<String>,
     pub unshifted: char,
@@ -353,6 +354,11 @@ impl TerminalInput {
     }
 
     fn encode_key(&mut self, terminal: &Terminal<'_>, input: KeyInput) -> Result<Vec<u8>> {
+        let option_as_alt = if input.consumed.contains(VtMods::ALT) {
+            key::OptionAsAlt::False
+        } else {
+            key::OptionAsAlt::True
+        };
         self.key_event
             .set_action(key::Action::Press)
             .set_key(input.key)
@@ -363,7 +369,7 @@ impl TerminalInput {
         let mut encoded = Vec::new();
         self.key_encoder
             .set_options_from_terminal(terminal)
-            .set_macos_option_as_alt(key::OptionAsAlt::True)
+            .set_macos_option_as_alt(option_as_alt)
             .encode_to_vec(&self.key_event, &mut encoded)?;
         Ok(encoded)
     }
