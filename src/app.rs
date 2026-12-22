@@ -2012,6 +2012,29 @@ mod tests {
     }
 
     #[test]
+    fn a_program_picks_the_pointers_shape() {
+        for (output, want) in [
+            (r"\033]22;pointer\007", Cursor::Pointer),
+            (r"\033]22;pointer\007\033]22;\007", Cursor::Text),
+            // A program tracking the mouse gets an arrow, unless it asks for something else.
+            (r"\033[?1000h\033]22;ew-resize\007", Cursor::ResizeEw),
+            (r"\033[?1000h\033]22;text\007", Cursor::Text),
+            (r"\033[?1000h\033]22;text\007\033]22;\007", Cursor::Default),
+        ] {
+            let program = format!(r#"sh -c 'printf "{output}ready\n"; cat'"#);
+            let (mut runtime, _clipboard) = printed(&program, "ready");
+            runtime.state.session().unwrap().resize(TEST_SURFACE);
+            let (x, y) = runtime.find("terminal").unwrap();
+            runtime.pointer_move(x, y);
+            frame_until(
+                &mut runtime,
+                &format!("{want:?} after {output}"),
+                |runtime| runtime.cursor() == want,
+            );
+        }
+    }
+
+    #[test]
     fn a_mouse_tracking_program_takes_the_right_click_instead_of_the_menu() {
         let (mut runtime, _clipboard) = printed(TRACKS_THE_MOUSE, "ready");
         wait_for_report_hover(&mut runtime);

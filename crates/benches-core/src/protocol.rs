@@ -123,8 +123,8 @@ pub enum Event {
     CommandFinished {
         failed: bool,
     },
-    /// What the pointer over the terminal would do changed; read `Session::hover` and
-    /// `Session::link_preview`.
+    /// What the pointer over the terminal would do or its shape changed; read `Session::hover`,
+    /// `Session::link_preview` and `Session::pointer_shape`.
     Hover,
     /// A click on a link to a file or folder; `preview` when Shift was held too.
     OpenFile {

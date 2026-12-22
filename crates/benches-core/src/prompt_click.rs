@@ -1,9 +1,3 @@
-use memchr::memmem;
-
-const PREFIX: &[u8] = b"\x1b]133;";
-/// Longer than any prompt mark, so output that never ends one isn't gathered forever.
-const LONGEST_MARK: usize = 1024;
-
 /// How the shell asked to be told about a click at its prompt.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum PromptClick {
@@ -16,7 +10,7 @@ pub(crate) enum PromptClick {
 }
 
 impl PromptClick {
-    /// What an OSC 133 mark, without its prefix and terminator, asks for.
+    /// What the contents of an OSC 133 ask for.
     fn parse(mark: &[u8]) -> Option<Self> {
         let mut fields = mark.split(|&byte| byte == b';');
         if !matches!(fields.next(), Some(b"A" | b"N")) {
@@ -35,45 +29,17 @@ impl PromptClick {
     }
 }
 
-/// Reads from the output what the shell's prompt marks say about clicks, which libghostty keeps
-/// to itself.
+/// What the shell's prompt marks say about clicks, which libghostty keeps to itself.
 #[derive(Default)]
 pub(crate) struct PromptMarks {
-    /// The end of the last output, when it may be the start of a mark.
-    unfinished: Vec<u8>,
     pub click: Option<PromptClick>,
 }
 
 impl PromptMarks {
-    pub fn read(&mut self, output: &[u8]) {
-        let joined;
-        let mut rest = if self.unfinished.is_empty() {
-            output
-        } else {
-            self.unfinished.extend_from_slice(output);
-            joined = std::mem::take(&mut self.unfinished);
-            &joined
-        };
-        while let Some(start) = memmem::find(rest, PREFIX) {
-            let (_, from_mark) = rest.split_at(start);
-            let (_, mark) = from_mark.split_at(PREFIX.len());
-            let Some(end) = memchr::memchr2(b'\x07', b'\x1b', mark) else {
-                if mark.len() <= LONGEST_MARK {
-                    self.unfinished = from_mark.to_vec();
-                }
-                return;
-            };
-            let (mark, after) = mark.split_at(end);
-            // A later mark without the option, such as a nested shell's, leaves it set, as in Ghostty.
-            self.click = PromptClick::parse(mark).or(self.click);
-            rest = after;
-        }
-        if let Some(length) = (1..PREFIX.len())
-            .rev()
-            .find(|&length| rest.ends_with(&PREFIX[..length]))
-        {
-            self.unfinished = PREFIX[..length].to_vec();
-        }
+    /// Reads the contents of an OSC 133.
+    pub fn read(&mut self, mark: &[u8]) {
+        // A later mark without the option, such as a nested shell's, leaves it set, as in Ghostty.
+        self.click = PromptClick::parse(mark).or(self.click);
     }
 }
 
@@ -81,10 +47,10 @@ impl PromptMarks {
 mod tests {
     use super::*;
 
-    fn click(output: &[&[u8]]) -> Option<PromptClick> {
+    fn click(contents: &[&[u8]]) -> Option<PromptClick> {
         let mut marks = PromptMarks::default();
-        for output in output {
-            marks.read(output);
+        for mark in contents {
+            marks.read(mark);
         }
         marks.click
     }
@@ -92,68 +58,29 @@ mod tests {
     #[test]
     fn a_prompt_mark_says_how_to_report_clicks() {
         let asked = [
-            (
-                &b"\x1b]133;A;click_events=1\x1b\\$ "[..],
-                Some(PromptClick::ScreenPress),
-            ),
-            (
-                b"\x1b]133;A;click_events=2\x07",
-                Some(PromptClick::PromptPress),
-            ),
-            (
-                b"\x1b]133;A;redraw=last;cl=line;aid=7\x07",
-                Some(PromptClick::Arrows),
-            ),
-            (b"\x1b]133;N;cl=m\x07", Some(PromptClick::Arrows)),
-            (
-                b"\x1b]133;A;cl=line;click_events=1\x07",
-                Some(PromptClick::ScreenPress),
-            ),
-            (b"\x1b]133;A;click_events=0\x07", None),
-            (b"\x1b]133;A\x07", None),
-            (b"\x1b]133;C;cl=line\x07", None),
-            (b"133;A;cl=line", None),
+            (&b"A;click_events=1"[..], Some(PromptClick::ScreenPress)),
+            (b"A;click_events=2", Some(PromptClick::PromptPress)),
+            (b"A;redraw=last;cl=line;aid=7", Some(PromptClick::Arrows)),
+            (b"N;cl=m", Some(PromptClick::Arrows)),
+            (b"A;cl=line;click_events=1", Some(PromptClick::ScreenPress)),
+            (b"A;click_events=0", None),
+            (b"A", None),
+            (b"C;cl=line", None),
         ];
-        for (output, want) in asked {
-            assert_eq!(click(&[output]), want, "{}", output.escape_ascii());
+        for (mark, want) in asked {
+            assert_eq!(click(&[mark]), want, "{}", mark.escape_ascii());
         }
     }
 
     #[test]
     fn the_last_mark_with_an_option_counts() {
-        let first = b"\x1b]133;A;cl=line\x07$ \x1b]133;B\x07";
         assert_eq!(
-            click(&[first, b"\x1b]133;A\x07"]),
+            click(&[b"A;cl=line", b"B", b"A"]),
             Some(PromptClick::Arrows)
         );
         assert_eq!(
-            click(&[first, b"\x1b]133;A;click_events=1\x07"]),
+            click(&[b"A;cl=line", b"B", b"A;click_events=1"]),
             Some(PromptClick::ScreenPress)
         );
-    }
-
-    #[test]
-    fn a_mark_split_anywhere_is_read() {
-        let output = b"ok\x1b]133;A;click_events=1\x1b\\$ ";
-        for split in 0..output.len() {
-            let (start, end) = output.split_at(split);
-            assert_eq!(
-                click(&[start, end]),
-                Some(PromptClick::ScreenPress),
-                "{split}"
-            );
-        }
-        let bytes: Vec<&[u8]> = output.chunks(1).collect();
-        assert_eq!(click(&bytes), Some(PromptClick::ScreenPress));
-    }
-
-    #[test]
-    fn a_mark_that_never_ends_is_dropped() {
-        let mut marks = PromptMarks::default();
-        marks.read(b"\x1b]133;A;");
-        for _ in 0..100 {
-            marks.read(&[b'x'; 100]);
-        }
-        assert!(marks.unfinished.is_empty());
     }
 }

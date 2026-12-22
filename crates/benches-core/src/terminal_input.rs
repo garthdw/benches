@@ -24,6 +24,8 @@ use libghostty_vt::{Terminal, fmt, key, mouse, paste};
 use crate::LogErr;
 use crate::grid::{Scrollbar, Surface};
 use crate::link::{self, Target};
+use crate::osc::{Osc, OscScanner};
+use crate::pointer_shape::PointerShape;
 use crate::prompt_click::{PromptClick, PromptMarks};
 
 const AUTOSCROLL: Duration = Duration::from_millis(50);
@@ -231,7 +233,9 @@ pub struct TerminalInput {
     word_chars: Option<Vec<char>>,
     /// The configured `cursor-click-to-move`.
     pub(crate) click_to_move: bool,
-    pub(crate) prompt_marks: PromptMarks,
+    scanner: OscScanner,
+    prompt_marks: PromptMarks,
+    shape: PointerShape,
     /// Whether the held press gave the terminal the keys.
     focusing: bool,
     /// The viewport cells, `start..end` counted row by row, of the link `LINK_MODS` hover.
@@ -270,7 +274,9 @@ impl TerminalInput {
             hover: Hover::Text,
             word_chars: None,
             click_to_move: true,
+            scanner: OscScanner::default(),
             prompt_marks: PromptMarks::default(),
+            shape: PointerShape::default(),
             focusing: false,
             link: None,
             preview: None,
@@ -582,6 +588,26 @@ impl TerminalInput {
         self.scrollbar_grab = Some(grab);
         terminal.scroll_viewport(ScrollViewport::Row(scrollbar.row_at(y - grab, track, min)))?;
         Ok(())
+    }
+
+    /// Reads from the output what libghostty doesn't report of it, once `terminal` has parsed it.
+    pub(crate) fn read_output(&mut self, terminal: &Terminal<'_>, output: &[u8]) -> Result<()> {
+        self.shape.track(terminal.is_mouse_tracking()?);
+        self.scanner.read(output, |osc, contents| match osc {
+            Osc::PointerShape => self.shape.read(contents),
+            Osc::PromptMark => self.prompt_marks.read(contents),
+        });
+        Ok(())
+    }
+
+    /// The pointer shape the program picked, except while Shift lets a drag select text.
+    pub(crate) fn pointer_shape(
+        &self,
+        terminal: &Terminal<'_>,
+        mods: key::Mods,
+    ) -> Result<Option<mouse::Shape>> {
+        let shape = self.shape.picked(terminal.mouse_shape()?);
+        Ok(shape.filter(|_| !mods.contains(key::Mods::SHIFT)))
     }
 
     /// The hover at the last pointer position, when it or the link's preview changed.
@@ -1405,7 +1431,7 @@ mod tests {
         let mut terminal = new_terminal(20, 5).unwrap();
         let mut input = input_for_test();
         terminal.vt_write(output.as_bytes());
-        input.prompt_marks.read(output.as_bytes());
+        input.read_output(&terminal, output.as_bytes()).unwrap();
         (terminal, input)
     }
 

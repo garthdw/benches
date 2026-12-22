@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::Result;
 use crossbeam_channel::{Receiver, Sender, bounded, unbounded};
-use libghostty_vt::key;
+use libghostty_vt::{key, mouse};
 use nix::errno::Errno;
 use nix::fcntl::{FcntlArg, OFlag, fcntl};
 use nix::poll::{PollFd, PollFlags, PollTimeout, poll};
@@ -209,6 +209,7 @@ pub struct Session {
     /// Set by the actor when an alert arrives while not shown; cleared when it is shown.
     alerted: Arc<AtomicBool>,
     hover: Arc<AtomicU8>,
+    pointer_shape: Arc<Mutex<Option<mouse::Shape>>>,
     link_preview: Arc<Mutex<Option<LinkPreview>>>,
     /// The directory the shell last reported with OSC 7, which is right inside ssh or a subshell.
     reported_cwd: Arc<Mutex<Option<PathBuf>>>,
@@ -311,6 +312,7 @@ impl Session {
         let grid = Arc::new(Mutex::new(Arc::new(Grid::default())));
         let alerted = Arc::new(AtomicBool::new(false));
         let hover = Arc::new(AtomicU8::new(Hover::Text as u8));
+        let pointer_shape = Arc::default();
         let link_preview = Arc::default();
         let reported_cwd = Arc::new(Mutex::new(None));
         let (events_tx, events) = unbounded();
@@ -327,6 +329,7 @@ impl Session {
             slot: grid.clone(),
             alerted: alerted.clone(),
             hover: hover.clone(),
+            pointer_shape: Arc::clone(&pointer_shape),
             link_preview: Arc::clone(&link_preview),
             reported_cwd: reported_cwd.clone(),
             events: events_tx,
@@ -351,6 +354,7 @@ impl Session {
             grid,
             alerted,
             hover,
+            pointer_shape,
             link_preview,
             reported_cwd,
             events,
@@ -371,6 +375,7 @@ impl Session {
             grid: Arc::new(Mutex::new(Arc::new(grid))),
             alerted: Arc::default(),
             hover: Arc::default(),
+            pointer_shape: Arc::default(),
             link_preview: Arc::default(),
             reported_cwd: Arc::default(),
             events: unbounded().1,
@@ -476,6 +481,11 @@ impl Session {
             value if value == Hover::Report as u8 => Hover::Report,
             _ => Hover::Text,
         }
+    }
+
+    /// The shape the program picked for the pointer, for when it isn't over a link.
+    pub fn pointer_shape(&self) -> Option<mouse::Shape> {
+        *(self.pointer_shape.lock()).unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Where the link that `hover` found goes.
