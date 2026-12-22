@@ -51,17 +51,18 @@ Options:
   --window-size WIDTHxHEIGHT
                     The first window's size in points, such as 1600x1000
   -h, --help        Print this help
+  -V, --version     Print the version
 
 Documentation: https://docs.dewet.dev/benches/
 ";
 
-/// Whether `-h` or `--help` is among `args`, other than as the value of an option.
-fn wants_help(args: &[String]) -> bool {
+/// Whether a flag with one of `names` is among `args`, other than as the value of an option.
+fn has_flag(args: &[String], names: &[&str]) -> bool {
     let mut previous = "";
     args.iter().any(|arg| {
         let is_value = previous.starts_with("--");
         previous = arg;
-        !is_value && matches!(arg.as_str(), "-h" | "--help")
+        !is_value && names.contains(&arg.as_str())
     })
 }
 
@@ -141,7 +142,7 @@ fn window_size(args: &[String]) -> anyhow::Result<(f32, f32)> {
 fn main() {
     leave_symlink().log_err("leave symlink");
     let args: Vec<String> = std::env::args().skip(1).collect();
-    if wants_help(&args) {
+    if has_flag(&args, &["-h", "--help"]) {
         exit_on_error(
             std::io::stdout()
                 .write_all(HELP.as_bytes())
@@ -149,6 +150,13 @@ fn main() {
         );
         // Builds with Rune's headless flags print those too, and exit here.
         rune::extra_args();
+        return;
+    }
+    if has_flag(&args, &["-V", "--version"]) {
+        exit_on_error(
+            writeln!(std::io::stdout(), "benches {}", env!("CARGO_PKG_VERSION"))
+                .context("print version"),
+        );
         return;
     }
     let command = match args.split_first() {

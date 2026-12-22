@@ -13,6 +13,7 @@ Run without a command, `benches` opens the app. The other commands print or writ
 |--------|------|
 | `--window-size WIDTHxHEIGHT` | Sets the first window's size in points, such as `1600x1000`, instead of 960 by 640. Useful to compare terminals at the same grid size. |
 | `-h`, `--help` | Prints the commands and options, and exits. |
+| `-V`, `--version` | Prints the version, and exits. |
 
 | System | Executable |
 |--------|------------|
