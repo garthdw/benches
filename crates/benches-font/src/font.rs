@@ -143,6 +143,8 @@ trait Backend {
     fn glyph_ink(&self, face: &Self::Face, glyph: u16) -> InkExtent;
     fn line(&self, face: &Self::Face, text: &str) -> Option<Self::Line>;
     fn line_width(line: &Self::Line) -> f64;
+    /// Whether any of the line's glyphs draws in colour.
+    fn has_colour(&self, line: &Self::Line) -> bool;
 
     /// `draw`'s result on a canvas drawing over `out`, which callers clear first, or `None` if
     /// `out` is smaller than `width` by `height` pixels.
@@ -446,10 +448,14 @@ impl Font {
             return Some(GlyphKind::Coverage);
         }
         let line = self.backend.line(font, text)?;
+        let constraint = if self.backend.has_colour(&line) {
+            Some(Constraint::EMOJI)
+        } else {
+            single.and_then(Constraint::of)
+        };
         self.backend
             .with_canvas(out, width, self.cell_height, |canvas| {
-                let placement = single
-                    .and_then(Constraint::of)
+                let placement = constraint
                     .and_then(|constraint| {
                         self.constrained(constraint, self.backend.line_ink(canvas, &line), cells)
                     })
@@ -772,6 +778,41 @@ mod tests {
             })
             .collect();
         (columns[0], columns[columns.len() - 1])
+    }
+
+    #[test]
+    fn an_emoji_fills_its_cells_and_is_centred_in_them() {
+        let font = Font::new(DEFAULT_FONT_FAMILY, 13.0, 2.0).unwrap();
+        let metrics = font.metrics;
+        let expected = metrics.face_height.min(1.95 * metrics.face_width);
+        let mut pixels = Vec::new();
+        // One codepoint in and one outside `is_symbol`, a variation sequence, a skin tone, a ZWJ
+        // sequence and a flag.
+        for emoji in [
+            "\u{1F600}",
+            "\u{1F978}",
+            "\u{2764}\u{FE0F}",
+            "\u{1F44B}\u{1F3FD}",
+            "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}",
+            "\u{1F1F3}\u{1F1F1}",
+        ] {
+            assert_eq!(
+                font.rasterize(emoji, REGULAR, 2, &mut pixels),
+                Some(GlyphKind::Color)
+            );
+            let (first, last) = ink_columns(&font, &pixels, 2);
+            let size = (last + 1 - first).max(ink_height(&font, &pixels, 2)) as f64;
+            // The artwork leaves a margin inside the glyph's box.
+            assert!(
+                size >= 0.88 * expected && size <= expected + 2.0,
+                "{emoji} is {size} across, expected about {expected}"
+            );
+            let middle = (first + last + 1) as f64 / 2.0;
+            assert!(
+                (middle - f64::from(font.cell_width)).abs() <= 1.5,
+                "{emoji} is centred on column {middle}"
+            );
+        }
     }
 
     #[test]

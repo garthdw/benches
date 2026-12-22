@@ -19,6 +19,7 @@ pub enum Align {
     None,
     Start,
     End,
+    Center,
     /// Centred in the first cell even when the glyph may span two.
     CenterFirst,
 }
@@ -84,7 +85,18 @@ impl Constraint {
         icon_height: false,
     };
 
-    /// Ghostty's constraint for a glyph: the Nerd Font patcher's rule if it has one, else a symbol
+    /// Ghostty's constraint for every colour glyph, from `renderGlyph` in `src/font/SharedGrid.zig`:
+    /// as large as its cells allow, short of touching their sides.
+    pub const EMOJI: Self = Self {
+        size: Size::Cover,
+        align_vertical: Align::Center,
+        align_horizontal: Align::Center,
+        pad_left: 0.025,
+        pad_right: 0.025,
+        ..Self::NONE
+    };
+
+    /// Ghostty's constraint for a monochrome glyph: the Nerd Font patcher's rule if it has one, else a symbol
     /// just fits inside its cells.
     pub fn of(character: char) -> Option<Self> {
         let codepoint = u32::from(character);
@@ -215,7 +227,7 @@ impl Constraint {
             Align::None => start.max(group.y.min(end)),
             Align::Start => start,
             Align::End => end,
-            Align::CenterFirst => center,
+            Align::Center | Align::CenterFirst => center,
         }
     }
 
@@ -231,6 +243,7 @@ impl Constraint {
             Align::None => start.max(group.x.min(end)),
             Align::Start => start,
             Align::End => start.max(end),
+            Align::Center => start.max((start + end) / 2.0),
             Align::CenterFirst => {
                 let end_first =
                     metrics.face_width - group.width - self.pad_right * metrics.face_width;
@@ -339,6 +352,14 @@ mod tests {
             width,
             height,
         }
+    }
+
+    #[test]
+    fn an_emoji_covers_two_cells_and_is_centred() {
+        assert_bounds(
+            bounds(0.44, 1.4, 18.72, 18.72),
+            Constraint::EMOJI.constrain(bounds(0.46, 1.0, 20.0, 20.0), METRICS, 2),
+        );
     }
 
     #[test]

@@ -10,9 +10,9 @@ use objc2_core_graphics::{
 };
 use objc2_core_text::{
     CTFont, CTFontDescriptor, CTFontManagerCreateFontDescriptorFromData, CTFontOrientation,
-    CTFontSymbolicTraits, CTLine, CTRun, kCTFontAttributeName, kCTFontFeatureSettingsAttribute,
-    kCTFontOpenTypeFeatureTag, kCTFontOpenTypeFeatureValue,
-    kCTForegroundColorFromContextAttributeName,
+    CTFontSymbolicTraits, CTFontTableOptions, CTLine, CTRun, kCTFontAttributeName,
+    kCTFontFeatureSettingsAttribute, kCTFontOpenTypeFeatureTag, kCTFontOpenTypeFeatureValue,
+    kCTFontTableSbix, kCTForegroundColorFromContextAttributeName,
 };
 
 use crate::constraint::Bounds;
@@ -262,6 +262,24 @@ impl Backend for CoreText {
                 std::ptr::null_mut(),
             )
         }
+    }
+
+    /// As in Ghostty, every glyph of a font with an `sbix` table counts as colour. The trait alone
+    /// isn't enough, as a text font with a few colour glyphs has it too, but it's cheaper to check.
+    fn has_colour(&self, line: &Self::Line) -> bool {
+        runs(line)
+            .iter()
+            .filter_map(|(_, font)| font.as_ref())
+            .any(|font| {
+                // SAFETY: plain getters on a live font.
+                unsafe {
+                    font.symbolic_traits()
+                        .contains(CTFontSymbolicTraits::TraitColorGlyphs)
+                        && font
+                            .table(kCTFontTableSbix, CTFontTableOptions::NoOptions)
+                            .is_some()
+                }
+            })
     }
 
     fn with_canvas<R>(
