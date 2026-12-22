@@ -39,16 +39,35 @@ infocmp -x | ssh HOST tic -x -
 
 ## Escape sequences
 
-Benches handles what libghostty-vt parses, which is what Ghostty supports. Beyond drawing text, Benches acts on these:
+libghostty-vt handles the sequences that draw text and move the cursor, as in Ghostty. Benches also supports these:
 
 | Sequence | Does |
 |----------|------|
 | OSC 0 and 2 | Sets the tab's title. |
+| OSC 4, 10, 11 and 12 | Sets or queries the palette, text, background and cursor colours. OSC 104, 110, 111 and 112 reset them. |
+| OSC 21 | Sets, queries or resets the same colours, in Kitty's protocol. |
 | OSC 7, OSC 9;9 and OSC 1337 `CurrentDir` | Reports the shell's folder, which file links and the saved layout use. Benches ignores folders on other hosts. |
 | OSC 8 | Prints a hyperlink. |
 | OSC 9 and OSC 777 | Posts a [notification](in-the-terminal.md#notifications). |
 | OSC 9;4 | Shows progress in the tab. |
 | OSC 7501 | Shows a [symbol for the program's status](in-the-terminal.md) in the tab, and tells you when it's waiting for you. |
 | OSC 52 | Reads or sets the clipboard, as the [clipboard settings](configuration.md#terminal) allow. |
+| OSC 1337 `Copy` | Sets the clipboard, as OSC 52 does. |
+| OSC 5522 | Reads or sets the clipboard's text, and tells a program about a paste, in Kitty's clipboard protocol. Images and other types aren't supported. |
 | OSC 133 | Marks prompts, commands and their output, and says how a click moves the shell's cursor. |
 | Kitty graphics protocol | Draws images. |
+| Kitty keyboard protocol | Reports keys and modifiers that the older encoding can't. |
+| Mode 2026 | Holds drawing until a program finishes its update. |
+| Mode 2031 | Tells a program when the theme changes between light and dark. |
+
+### Not supported
+
+Benches ignores these, so programs that use them need another way:
+
+| Sequence | Would do |
+|----------|----------|
+| OSC 66 | Draw text in other sizes, in Kitty's protocol. |
+| OSC 72 | Drag and drop between a program and other apps, in Kitty's protocol. |
+| OSC 99 | Post notifications with buttons and updates, in Kitty's protocol. Use OSC 9 or OSC 777 instead. |
+| OSC 1337, other than `Copy` and `CurrentDir` | iTerm2's features, such as inline images and badges. |
+| Sixel | Draw images. Use the Kitty graphics protocol instead. |
