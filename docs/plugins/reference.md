@@ -149,7 +149,7 @@ Every row in the command centre starts with an icon that says what it is, so a p
 | Value | For |
 |-------|-----|
 | `branch` | A git branch or worktree. |
-| `command` | A command, as Benches' own commands show. |
+| `command` | A command. Benches' own commands each have their own icon instead. |
 | `drawer` | Something that runs in the drawer. |
 | `folder` | A folder. |
 | `plugin` | Anything else. The default. |
