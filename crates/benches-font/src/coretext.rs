@@ -307,6 +307,11 @@ impl Backend for CoreText {
         }?;
         // LCD smoothing would give coverage glyphs unequal channels and read as colour.
         CGContext::set_should_smooth_fonts(Some(&context), false);
+        // By default a glyph's origin snaps down to a whole pixel, up to a pixel left of its cell.
+        CGContext::set_allows_font_subpixel_positioning(Some(&context), true);
+        CGContext::set_should_subpixel_position_fonts(Some(&context), true);
+        CGContext::set_allows_font_subpixel_quantization(Some(&context), false);
+        CGContext::set_should_subpixel_quantize_fonts(Some(&context), false);
         CGContext::set_rgb_fill_color(Some(&context), 1.0, 1.0, 1.0, 1.0);
         Some(draw(&mut Canvas { context }))
     }

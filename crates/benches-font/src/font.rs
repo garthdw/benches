@@ -1354,6 +1354,40 @@ mod tests {
     }
 
     #[test]
+    fn a_glyph_is_drawn_where_its_ink_is_placed() {
+        // At this size a cell is narrower than its advance, so glyphs sit a fraction of a pixel left.
+        let font = Font::new(DEFAULT_FONT_FAMILY, 18.0, 2.0).unwrap();
+        let face = &font.faces[0];
+        let cell = f64::from(font.cell_width);
+        let run = "we mimic";
+        let placed = font.placed(0, &font.backend.shape(face, run).unwrap());
+        for (index, placed) in placed.iter().enumerate() {
+            let Some((left, _)) = placed.ink else {
+                continue;
+            };
+            let offset = cell - index as f64 * cell;
+            let glyph = Glyph {
+                x: placed.glyph.x + offset,
+                ..placed.glyph
+            };
+            let (width, height) = (3 * font.cell_width, font.cell_height);
+            let mut pixels = vec![0; (width * height * 4) as usize];
+            font.backend
+                .with_canvas(&mut pixels, width, height, |canvas| {
+                    font.backend.draw_glyphs(canvas, face, [glyph]);
+                })
+                .unwrap();
+            let (first, _) = ink_columns(&font, &pixels, 3);
+            // The middle of the first inked column; a sliver of ink may leave the true one blank.
+            let drawn = first as f64 + 0.5 - offset;
+            assert!(
+                (drawn - left).abs() < 0.75,
+                "glyph {index} of {run:?} starts around {drawn}, expected {left}"
+            );
+        }
+    }
+
+    #[test]
     fn unrelated_neighbours_leave_a_run_as_plain_cells() {
         let font = with_features(&[]);
         assert!(!differing(&font, "{}").contains(&true));
