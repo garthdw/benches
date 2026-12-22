@@ -14,15 +14,16 @@ Benches emulates the terminal with Ghostty's libghostty-vt, so programs can trea
 | `TERM` | `xterm-ghostty` when Benches has Ghostty's terminfo entry, else `xterm-256color` |
 | `TERMINFO` | The folder of Ghostty's terminfo entry, when Benches has it |
 | `TERM_PROGRAM` | `ghostty`, or the [`term-program`](configuration.md#shell-and-tabs) setting |
+| `TERM_PROGRAM_VERSION` | The Ghostty release that Benches' terminal matches, when `TERM_PROGRAM` is `ghostty` |
 | `COLORTERM` | `truecolor` |
 | `SHELL` | The [`shell`](configuration.md#shell-and-tabs) setting |
 | `LANG` | The system's locale, when no other locale variable has a value |
 
-Benches removes `TERM_PROGRAM_VERSION`, which would belong to the terminal that you started Benches from.
+When `TERM_PROGRAM` has another name, Benches removes `TERM_PROGRAM_VERSION`, which would belong to the terminal that you started Benches from.
 
 ## TERM_PROGRAM
 
-Programs such as some editors and prompts turn on features, such as hyperlinks, only for terminals that they know by name. `TERM_PROGRAM=ghostty` lets them. To report another name, such as `benches`, set `term-program`.
+Programs such as some editors and prompts turn on features, such as hyperlinks, only for terminals that they know by name. `TERM_PROGRAM=ghostty` lets them. Some also check the version: Claude Code shows its progress in the tab only for a recent Ghostty. To report another name, such as `benches`, set `term-program`.
 
 ## Ghostty's terminfo entry
 

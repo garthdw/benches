@@ -34,6 +34,9 @@ use benches_platform::{
     FALLBACK_LOCALE, foreground_process_group, open_pty, process_name, system_locale,
 };
 
+/// The latest Ghostty release in the source that libghostty-vt is built from, whose own version
+/// counts separately. Programs turn on features by it, such as Claude Code its progress reports.
+const GHOSTTY_VERSION: &str = "1.4.0";
 const BATCH_GAP: Duration = Duration::from_micros(50);
 const BATCH_LIMIT: Duration = Duration::from_millis(1);
 /// How many times a batch retries an empty read before sleeping for `BATCH_GAP`. A program
@@ -252,6 +255,9 @@ impl Session {
             .env_remove("TERM_PROGRAM_VERSION")
             .env("SHELL", &config.shell)
             .stdin(Stdio::from(pty.replica));
+        if config.term_program == "ghostty" {
+            process.env("TERM_PROGRAM_VERSION", GHOSTTY_VERSION);
+        }
         if let Some(locale) = missing_locale(|name| std::env::var_os(name), system_locale) {
             process.env("LANG", locale);
         }
@@ -1361,8 +1367,8 @@ mod tests {
     }
 
     #[test]
-    fn programs_see_the_configured_term_program_without_another_terminals_version() {
-        for term_program in [None, Some("benches")] {
+    fn programs_see_the_configured_term_program_and_a_version_only_for_ghostty() {
+        for (term_program, seen) in [(None, "ghostty 1.4.0"), (Some("benches"), "benches unset")] {
             let mut config = default_config();
             if let Some(term_program) = term_program {
                 config.term_program = term_program.to_owned();
@@ -1370,12 +1376,9 @@ mod tests {
             let session = spawn_ready(&config);
             type_line(
                 &session,
-                "echo \"is $TERM_PROGRAM${TERM_PROGRAM_VERSION-.}\"",
+                "echo \"is $TERM_PROGRAM ${TERM_PROGRAM_VERSION-unset}\"",
             );
-            wait_for_line(
-                &session,
-                &format!("is {}.", term_program.unwrap_or("ghostty")),
-            );
+            wait_for_line(&session, &format!("is {seen}"));
         }
     }
 
