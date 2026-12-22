@@ -18,7 +18,7 @@ Before you type, it lists the common commands. As you type, it ranks every match
 - Folders to open as a project.
 - The rows that [plugins](plugins/_index.md) add.
 
-An icon at the start of each row says what it is: a command, a folder, a tab or a worktree.
+An icon at the start of each row says what it is, such as a folder, a tab or a worktree. Each of Benches' commands has its own icon.
 
 When a row offers a second action, the hint below it names the action, and `⌘↵` runs it.
 

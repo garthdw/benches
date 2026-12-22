@@ -6,8 +6,8 @@ use std::time::Duration;
 use rune::color::Color;
 use rune::tok;
 use rune::{
-    El, Key, KeyEvent, Mods, PointerPress, Span, TextEdit, Tx, WakeKey, Waker, col, el, icon, row,
-    spacer, text, text_input,
+    El, Icon, Key, KeyEvent, Mods, PointerPress, Span, TextEdit, Tx, WakeKey, Waker, col, el, icon,
+    row, spacer, text, text_input,
 };
 
 use crate::app::{State, open_project, open_tab, open_tray, run_command, tray_action};
@@ -15,7 +15,7 @@ use crate::jump;
 use crate::keymap::{COMMANDS, Command, chord_hint, field_shortcut};
 use crate::panel::{PanelToggle, toggle_panel};
 use crate::plugins::{self, Here, PluginCall, ProjectFiles, QueryRows};
-use crate::row_icons::icon_of;
+use crate::row_icons::{command_icon, icon_of};
 use crate::view::{danger, keycap, pill_spans};
 use crate::workspace::{Status, Workspace};
 use benches_core::LogErr;
@@ -534,9 +534,9 @@ impl Action {
         }
     }
 
-    pub(crate) fn icon(&self) -> RowIcon {
-        match self {
-            Action::Command(_) => RowIcon::Command,
+    pub(crate) fn icon(&self) -> &'static Icon {
+        icon_of(match self {
+            Action::Command(command) => return command_icon(*command),
             Action::Jump(_) => RowIcon::Folder,
             Action::SwitchProject(..) => RowIcon::Project,
             Action::SwitchTab(..) => RowIcon::Tab,
@@ -546,8 +546,8 @@ impl Action {
             | Action::Effects { icon, .. }
             | Action::Prefix { icon, .. } => icon.unwrap_or(RowIcon::Plugin),
             Action::Panel(_) => RowIcon::Plugin,
-            Action::PrefixRow(row, _) => row.action.icon(),
-        }
+            Action::PrefixRow(row, _) => return row.action.icon(),
+        })
     }
 }
 
@@ -1209,9 +1209,9 @@ fn palette_row(
 }
 
 pub(crate) fn view(state: &State, theme: &tok::Theme, accent: Color) -> Option<El> {
-    let row_label = |key, label: &str, row_icon: Option<RowIcon>, spans| {
-        let marker = row_icon
-            .map(|row_icon| icon(icon_of(row_icon), ROW_ICON_SIZE).color(theme.text_secondary));
+    let row_label = |key, label: &str, row_icon: Option<&'static Icon>, spans| {
+        let marker =
+            row_icon.map(|row_icon| icon(row_icon, ROW_ICON_SIZE).color(theme.text_secondary));
         // Keeps the label beside its icon, and whatever follows at the right edge.
         pill_spans(theme, key, label, false, marker, spans).child(spacer())
     };

@@ -1177,18 +1177,15 @@ esac"#;
         };
         let icon = |row: serde_json::Value, icon| {
             let row = serde_json::from_value(row).unwrap();
-            page_row(row, &call(icon)).action.icon()
+            page_row(row, &call(icon)).action.icon().name
         };
         let effects = serde_json::json!({"label": "main", "enter": []});
         let invoke = serde_json::json!({"label": "main", "enter": {"invoke": "open"}});
         let own = serde_json::json!({"label": "main", "icon": "folder", "enter": []});
-        assert_eq!(
-            icon(effects.clone(), Some(RowIcon::Branch)),
-            RowIcon::Branch
-        );
-        assert_eq!(icon(invoke, Some(RowIcon::Branch)), RowIcon::Branch);
-        assert_eq!(icon(own, Some(RowIcon::Branch)), RowIcon::Folder);
-        assert_eq!(icon(effects, None), RowIcon::Plugin);
+        assert_eq!(icon(effects.clone(), Some(RowIcon::Branch)), "branch");
+        assert_eq!(icon(invoke, Some(RowIcon::Branch)), "branch");
+        assert_eq!(icon(own, Some(RowIcon::Branch)), "folder");
+        assert_eq!(icon(effects, None), "plugin");
     }
 
     #[test]
