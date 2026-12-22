@@ -644,6 +644,23 @@ fn request_close(state: &mut State) {
     }
 }
 
+/// Closes the tab running `session`, leaving the shown tab as it is unless a program is running
+/// in the closing one, which then shows to ask first.
+pub(crate) fn request_close_tab(state: &mut State, session: u64) {
+    let Some(tab) = (state.workspace.projects.iter())
+        .flat_map(|project| &project.tabs)
+        .find(|tab| tab.session.id() == session)
+    else {
+        return;
+    };
+    if tab.runs_program() {
+        state.workspace.reveal(session);
+        request_close(state);
+    } else {
+        state.workspace.close_tab(session);
+    }
+}
+
 fn close_focused(state: &mut State) {
     match state.workspace.focused_tab() {
         Some((Slot::Tab(_), tab)) => {
@@ -2553,6 +2570,51 @@ mod tests {
             .map(|tab| tab.title.as_str())
             .collect();
         assert_eq!(titles, ["shell", "lazygit"]);
+    }
+
+    #[test]
+    fn a_tab_closes_from_its_button_a_middle_click_or_its_menu() {
+        let closes: [fn(&mut Runtime<State>); 3] = [
+            |runtime| click(runtime, "tab-close-1"),
+            |runtime| {
+                let (x, y) = runtime.find("tab-1").unwrap();
+                runtime.button_down(x, y, PointerButton::Middle);
+                runtime.button_up(x, y, PointerButton::Middle);
+                runtime.frame(1.0 / 60.0);
+            },
+            |runtime| {
+                let (x, y) = runtime.find("tab-1").unwrap();
+                runtime.secondary_down(x, y);
+                runtime.secondary_up(x, y);
+                runtime.frame(1.0 / 60.0);
+                runtime.resolve_popup(Some("close")).unwrap();
+                runtime.frame(1.0 / 60.0);
+            },
+        ];
+        for close in closes {
+            let mut runtime = workspace_runtime();
+            press_command(&mut runtime, Command::NextTab);
+            press_command(&mut runtime, Command::NextTab);
+            settle(&mut runtime);
+            close(&mut runtime);
+            assert_eq!(tab_titles(&runtime), ["claude", "lazygit"]);
+            let project = &runtime.state.workspace.projects[0];
+            assert_eq!(project.active_tab, 1, "lazygit stays shown");
+            press_command(&mut runtime, Command::ReopenTab);
+            assert_eq!(tab_titles(&runtime), ["claude", "shell", "lazygit"]);
+        }
+    }
+
+    #[test]
+    fn closing_a_background_tab_with_a_program_shows_it_and_asks() {
+        let mut runtime = workspace_runtime();
+        runtime.state.workspace.projects[0].tabs[1].command = Some("vim".to_owned());
+        click(&mut runtime, "tab-close-1");
+        settle(&mut runtime);
+        assert!(runtime.find("close-confirm").is_some());
+        assert_eq!(runtime.state.workspace.projects[0].active_tab, 1);
+        press(&mut runtime, Key::Enter, Mods::default());
+        assert_eq!(tab_titles(&runtime), ["claude", "lazygit"]);
     }
 
     #[test]

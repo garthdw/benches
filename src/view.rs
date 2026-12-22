@@ -14,8 +14,8 @@ use rune::{
 };
 
 use crate::app::{
-    Confirm, State, answer_full_disk_access, open_project, request_close_project, resolve_confirm,
-    run_command, tray_action,
+    Confirm, State, answer_full_disk_access, open_project, request_close_project,
+    request_close_tab, resolve_confirm, run_command, tray_action,
 };
 use crate::drag::{self, DropAreas, Item, Place, draggable};
 use crate::find;
@@ -861,8 +861,28 @@ fn tab_menu(state: &State, index: usize) -> Option<PopupMenu> {
     let split = (project.split_of(session)).map(|_| PopupItem::new("unsplit", "Remove from split"));
     let to_new =
         (state.workspace.can_move_tab()).then(|| PopupItem::new("move", "Move to new window"));
-    let items: Vec<_> = split.into_iter().chain(to_new).collect();
-    (!items.is_empty()).then(|| PopupMenu::new().items(items))
+    let close = PopupItem::new("close", "Close tab");
+    Some(PopupMenu::new().items(split.into_iter().chain(to_new).chain([close])))
+}
+
+/// Shows over the right end of the tab under the pointer, so the tab keeps its width and the
+/// button stays under the pointer.
+fn tab_close(theme: &tok::Theme, index: usize, session: u64) -> El {
+    row()
+        .pin(None, Some(0.0), Some(4.0), Some(0.0))
+        .items_center()
+        .group_opacity(0.0, 1.0)
+        .child(
+            reactive(theme, el())
+                .key(format!("tab-close-{index}"))
+                .role("button")
+                .label("Close tab")
+                .px(4.0)
+                .radius(4.0)
+                .fill(theme.card)
+                .child(text("×").color(theme.text_secondary))
+                .on_press(move |state: &mut State| request_close_tab(state, session)),
+        )
 }
 
 fn tab_strip(
@@ -900,6 +920,8 @@ fn tab_strip(
                     .flatten(),
                 )
                 .children(progress_bar(theme, accent, tab))
+                .hover_group()
+                .child(tab_close(theme, index, session))
                 .children(digit_hint(state, theme, List::Tabs, index))
                 .max_w(TAB_MAX_WIDTH);
                 let tab = if !active && split.is_some_and(|split| split.contains(session)) {
@@ -910,6 +932,7 @@ fn tab_strip(
                 let tab = List::Tabs.place(tab, state, theme, index, &areas.tabs);
                 draggable(tab, Item::Tab(session), label)
                     .on_press(move |state: &mut State| state.workspace.select_tab(index))
+                    .on_middle_press(move |state: &mut State| request_close_tab(state, session))
                     .on_secondary_press(move |state: &mut State, _, tx: &mut Tx| {
                         let Some(menu) = tab_menu(state, index) else {
                             return;
@@ -921,6 +944,7 @@ fn tab_strip(
                             };
                             state.workspace.select_project(project);
                             match picked {
+                                Some("close") => request_close_tab(state, session),
                                 Some("unsplit") => state.workspace.unsplit_tab(index),
                                 Some("move") => move_tab_to_new_window(state, session, None),
                                 _ => {}
