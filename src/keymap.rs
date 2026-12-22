@@ -1,4 +1,5 @@
-use rune::{Chord, Key, KeyEvent, KeyPlatform, Mods, Tx};
+use anyhow::{Context as _, Result, bail, ensure};
+use rune::{Chord, ChordMod, Key, KeyEvent, KeyPlatform, Mods, Tx};
 
 use crate::app::{State, run_command};
 use crate::reorder::List;
@@ -230,7 +231,7 @@ pub fn chord_hint(chord: &str) -> String {
 }
 
 impl Command {
-    /// The stable name plugins run it by.
+    /// The stable name that plugins and `[keys]` use.
     pub fn id(self) -> &'static str {
         match self {
             Command::NewShell => "new_shell",
@@ -272,13 +273,73 @@ impl Command {
         self.find_spec().map_or("", |spec| spec.label)
     }
 
-    pub fn chord(self) -> Option<&'static str> {
-        self.find_spec().and_then(|spec| spec.keys).map(Keys::here)
+    /// The shortcut `[keys]` gives the command, else its default, unless `[keys]` gives that to
+    /// another command.
+    pub fn chord(self, config: &Config) -> Option<Chord> {
+        let configured = |text: &String| Chord::parse(text).ok();
+        if let Some(text) = config.keys.get(self.id()) {
+            return configured(text);
+        }
+        let keys = self.find_spec()?.keys?;
+        let default = Chord::parse(keys.here()).ok()?;
+        let taken = (config.keys.values().filter_map(configured))
+            .any(|chord| chord.same_keys(&default, KeyPlatform::current()));
+        (!taken).then_some(default)
     }
 
-    pub fn hint(self) -> Option<String> {
-        self.chord().map(chord_hint)
+    pub fn hint(self, config: &Config) -> Option<String> {
+        self.chord(config).map(|chord| chord.label())
     }
+}
+
+/// Checks `[keys]`: that it names commands, and that their chords can be pressed and clash
+/// neither with each other nor with the shortcuts that aren't commands'.
+pub(crate) fn check_keys(config: &Config) -> Result<()> {
+    let digits = [
+        (TAB_DIGIT, "selects a tab"),
+        (PROJECT_DIGIT, "selects a project"),
+    ]
+    .into_iter()
+    .flat_map(|(prefix, does)| {
+        (1..=9).map(move |digit| (format!("{}{digit}", prefix.here()), does))
+    });
+    let fixed = [(COPY, "copies"), (PASTE, "pastes")]
+        .into_iter()
+        .map(|(keys, does)| (keys.here().to_owned(), does));
+    let mut taken = fixed
+        .chain(digits)
+        .map(|(chord, does)| Ok((Chord::parse(&chord)?, does.to_owned())))
+        .collect::<Result<Vec<_>>>()?;
+    let platform = KeyPlatform::current();
+    for (id, text) in &config.keys {
+        ensure!(
+            Command::from_id(id).is_some(),
+            "[keys] names no command “{id}”"
+        );
+        if text.is_empty() {
+            continue;
+        }
+        let chord = Chord::parse(text).with_context(|| format!("[keys] {id}"))?;
+        ensure!(
+            [
+                ChordMod::Primary,
+                ChordMod::Ctrl,
+                ChordMod::Alt,
+                ChordMod::Super
+            ]
+            .iter()
+            .any(|modifier| chord.has(*modifier)),
+            "[keys] {id}: {text} needs mod, ctrl, alt or super, as programs take the key alone"
+        );
+        if let Some((_, does)) = taken
+            .iter()
+            .find(|(other, _)| other.same_keys(&chord, platform))
+        {
+            bail!("[keys] {id}: {} already {does}", chord.label());
+        }
+        taken.push((chord, format!("runs {id}")));
+    }
+    Ok(())
 }
 
 /// The list a digit would pick from while exactly `mods` are held.
@@ -298,16 +359,15 @@ pub(crate) fn digit_list(mods: Mods) -> Option<List> {
 /// Workspace shortcuts. These keys never reach the terminal.
 pub fn shortcut(state: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     let mods = event.mods;
-    if !matches!(event.key, Key::Command(_)) && !mods.ctrl && !mods.cmd && !mods.alt {
+    if !matches!(event.key, Key::Command(_)) && !mods.ctrl && !mods.cmd && !mods.alt && !mods.logo {
         return false;
     }
     let pressed = |binding: &str| pressed(binding, event, tx);
     let digit =
         |prefix: Keys| (1..=9usize).find(|digit| pressed(&format!("{}{digit}", prefix.here())));
-    if let Some(spec) = COMMANDS
-        .iter()
-        .find(|spec| spec.keys.map(Keys::here).is_some_and(pressed))
-    {
+    if let Some(spec) = COMMANDS.iter().find(|spec| {
+        (spec.command.chord(&state.config)).is_some_and(|chord| chord.matches_tx(event, tx))
+    }) {
         run_command(state, spec.command, tx);
     } else if let Some(digit) = digit(PROJECT_DIGIT) {
         let last = state.workspace.projects.len().saturating_sub(1);
@@ -363,9 +423,10 @@ mod tests {
         assert_eq!(hint("alt+shift+mod+x", KeyPlatform::Mac), "⌥⇧⌘X");
         assert_eq!(hint("ctrl+shift+t", KeyPlatform::Linux), "Ctrl+Shift+T");
         assert_eq!(hint("ctrl+pageup", KeyPlatform::Linux), "Ctrl+Page Up");
+        let new_shell = Command::NewShell.find_spec().unwrap().keys.unwrap().here();
         assert_eq!(
-            chord_hint(Command::NewShell.chord().unwrap()),
-            hint(Command::NewShell.chord().unwrap(), KeyPlatform::current())
+            Command::NewShell.hint(&Config::default()).unwrap(),
+            hint(new_shell, KeyPlatform::current())
         );
     }
 
@@ -396,6 +457,70 @@ mod tests {
         assert!(Command::from_id("nothing").is_none());
     }
 
+    fn with_keys(keys: &[(&str, &str)]) -> Config {
+        let keys = keys.iter();
+        Config {
+            keys: keys
+                .map(|(id, chord)| ((*id).to_owned(), (*chord).to_owned()))
+                .collect(),
+            ..crate::app::default_config()
+        }
+    }
+
+    #[test]
+    fn a_configured_chord_replaces_a_commands_default() {
+        let mut state = crate::test_support::workspace_state();
+        let default = Command::ToggleSidebar.chord(&state.config).unwrap();
+        state.config = with_keys(&[("toggle_sidebar", "mod+alt+y")]);
+        let mut press = |chord: &str| {
+            let event = crate::test_support::chord_event(chord);
+            shortcut(&mut state, &event, &mut Tx::default())
+        };
+        assert!(!press(&default.to_string()));
+        assert!(press("mod+alt+y"));
+        assert!(state.sidebar_hidden);
+    }
+
+    #[test]
+    fn a_configured_chord_is_taken_from_the_command_that_has_it() {
+        let drawer = Command::ToggleDrawer.chord(&Config::default()).unwrap();
+        let config = with_keys(&[("toggle_sidebar", &drawer.to_string())]);
+        check_keys(&config).unwrap();
+        assert_eq!(Command::ToggleSidebar.chord(&config), Some(drawer));
+        assert_eq!(Command::ToggleDrawer.chord(&config), None);
+    }
+
+    #[test]
+    fn a_blank_chord_takes_the_shortcut_away() {
+        let config = with_keys(&[("toggle_drawer", "")]);
+        check_keys(&config).unwrap();
+        assert_eq!(Command::ToggleDrawer.hint(&config), None);
+    }
+
+    #[test]
+    fn keys_that_cannot_work_are_refused() {
+        let copy = COPY.here();
+        let digit = format!("{}3", TAB_DIGIT.here());
+        for (keys, error) in [
+            (
+                &[("toggle_drawr", "mod+y")][..],
+                "no command “toggle_drawr”",
+            ),
+            (&[("find", "mod+nope")], "invalid key chord: mod+nope"),
+            (&[("find", "y")], "needs mod"),
+            (&[("find", "shift+y")], "needs mod"),
+            (&[("find", copy)], "already copies"),
+            (&[("find", &digit)], "already selects a tab"),
+            (
+                &[("find", "mod+alt+y"), ("new_shell", "alt+mod+y")],
+                "already runs find",
+            ),
+        ] {
+            let refused = format!("{:#}", check_keys(&with_keys(keys)).unwrap_err());
+            assert!(refused.contains(error), "{keys:?}: {refused}");
+        }
+    }
+
     #[test]
     fn plain_ctrl_keys_reach_the_terminal_on_linux() {
         let ctrl = Chord::parse("ctrl+c").unwrap();
@@ -404,6 +529,21 @@ mod tests {
                 && chord.mods_on(KeyPlatform::Linux) == ctrl.mods_on(KeyPlatform::Linux);
             assert!(!typed_with_ctrl, "{chord} takes a control key");
         }
+    }
+
+    #[test]
+    fn the_docs_list_every_command_id() {
+        let page = include_str!("../docs/keyboard-shortcuts.md");
+        let missing: Vec<String> = COMMANDS
+            .iter()
+            .map(|spec| format!("| `{}` | {} |", spec.command.id(), spec.label))
+            .filter(|row| !page.lines().any(|line| line == row))
+            .collect();
+        assert!(
+            missing.is_empty(),
+            "docs/keyboard-shortcuts.md lacks these rows:\n{}",
+            missing.join("\n")
+        );
     }
 
     #[test]

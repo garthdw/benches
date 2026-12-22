@@ -238,7 +238,7 @@ Plugins never change Benches' UI directly. They ask for these effects:
 | `{"open_tray":{"command":"…","cwd":"…"}}` | Runs a command in the drawer. `cwd` is optional. Without it, the command runs in the current tab's folder, else the project's folder. |
 | `{"switch_project":{"root":"…"}}` | Switches to an open project. |
 | `{"move_project":{"path":"…"}}` | Moves the current project to another folder, with its shell when the shell is at its prompt. |
-| `{"run_command":{"id":"…"}}` | Runs one of Benches' commands, such as `new_shell` or `toggle_drawer`. |
+| `{"run_command":{"id":"…"}}` | Runs one of Benches' commands, by its [id](../keyboard-shortcuts.md#command-ids). |
 | `{"fill":{"text":"…"}}` | Puts text in the command centre's input, and keeps it open. |
 | `{"open_url":{"url":"…"}}` | Opens a URL in your browser. |
 | `{"error":{"message":"…"}}` | Shows a message in the command centre. |

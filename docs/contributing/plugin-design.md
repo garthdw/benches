@@ -110,7 +110,7 @@ If a hot-path hook (per frame, per keystroke, output filters) is ever needed, WA
 
 ## Open questions
 
-- Keybindings for plugin commands: a config `[keys]` table mapping chords to `plugin:command`?
+- Keybindings for plugin commands: should the config's `[keys]` table, which takes only Benches' commands, take `plugin:command` too?
 - Project-local plugins (`.benches/plugins` in a repo) would need a trust prompt.
 - Hooks beyond the command centre (tab lifecycle, sidebar badges, notifications) are out of scope; subjects and effects could extend to them.
 - Should `!` shell history and the jump command become built-in plugins? Both stay native, and the jump command is a built-in folder provider beside the plugins' ones, whose folders plugins' row actions extend.

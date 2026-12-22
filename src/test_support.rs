@@ -3,6 +3,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
+use benches_core::config::Config;
 pub(crate) use benches_core::test_support::{wait_for_pid, wait_for_pid_exit, wait_until};
 use rune::{Chord, ChordKey, ChordMod, Env, Key, KeyEvent, KeyPlatform, Mods, Runtime, Waker};
 
@@ -147,7 +148,14 @@ pub(crate) fn press_chord(runtime: &mut Runtime<State>, chord: &str) {
 
 /// Presses `command`'s shortcut on this platform.
 pub(crate) fn press_command(runtime: &mut Runtime<State>, command: Command) {
-    press_chord(runtime, command.chord().unwrap());
+    let event = command_event(&runtime.state.config, command);
+    runtime.key(event);
+    runtime.frame(1.0 / 60.0);
+}
+
+/// The key event for `command`'s shortcut on this platform.
+pub(crate) fn command_event(config: &Config, command: Command) -> KeyEvent {
+    chord_event(&command.chord(config).unwrap().to_string())
 }
 
 pub(crate) fn counting_waker() -> (Waker, Arc<AtomicUsize>) {

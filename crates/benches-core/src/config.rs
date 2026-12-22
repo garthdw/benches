@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -62,6 +63,9 @@ pub struct Config {
     pub selection_word_chars: Vec<char>,
     /// `plugins.disabled`: the names of command palette plugins to leave out.
     pub disabled_plugins: Vec<String>,
+    /// `[keys]`: the chord for a command, by the command's id; a blank one takes its shortcut
+    /// away. The app checks these, as it knows the commands and the chords.
+    pub keys: BTreeMap<String, String>,
     /// How long a progress report lasts without an update; not read from `config.toml`.
     pub progress_timeout: Duration,
 }
@@ -176,6 +180,7 @@ impl Default for Config {
             clipboard_write: ClipboardAccess::Allow,
             selection_word_chars: word_chars(DEFAULT_SELECTION_WORD_CHARS),
             disabled_plugins: Vec::new(),
+            keys: BTreeMap::new(),
             progress_timeout: PROGRESS_TIMEOUT,
         }
     }
@@ -259,6 +264,10 @@ struct File {
     /// Command palette plugins.
     #[serde(default)]
     plugins: PluginsFile,
+    /// Shortcuts for Benches' commands, such as `toggle_drawer = "mod+shift+d"`, where `mod` is ⌘
+    /// on macOS and Ctrl on Linux. An empty value takes a command's shortcut away.
+    #[serde(default)]
+    keys: BTreeMap<String, String>,
 }
 
 #[derive(Debug, Default, Deserialize, JsonSchema)]
@@ -473,6 +482,11 @@ fn default_config_text() -> String {
          [plugins]\n\
          # The names of command palette plugins to leave out.\n\
          # disabled = [\"worktrunk\"]\n\
+         \n\
+         [keys]\n\
+         # Shortcuts for commands; `mod` is Cmd on macOS and Ctrl on Linux, and an empty value\n\
+         # takes a shortcut away.\n\
+         # toggle_drawer = \"mod+shift+d\"\n\
          {tabs}",
         size = defaults.font.size,
     )
@@ -671,6 +685,7 @@ impl Config {
                 .or_else(|| ghostty_value("selection-word-chars"))
                 .map_or(defaults.selection_word_chars, |chars| word_chars(&chars)),
             disabled_plugins: file.plugins.disabled,
+            keys: file.keys,
             progress_timeout: defaults.progress_timeout,
         }
     }

@@ -1319,7 +1319,7 @@ pub(crate) fn view(state: &State, theme: &tok::Theme, accent: Color) -> Option<E
                 .map(|(index, action)| {
                     let is_selected = index == selected;
                     let hint = match action {
-                        Action::Command(command) => command.hint(),
+                        Action::Command(command) => command.hint(&state.config),
                         _ => None,
                     };
                     let alternative = (is_selected && !state.command_held)
