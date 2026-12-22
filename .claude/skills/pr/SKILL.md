@@ -5,7 +5,7 @@ description: Open, update or stack pull requests in Benches, with screenshots or
 
 # Pull requests
 
-Open a PR only when the user asks. CI (`ci.yml`) checks macOS and Ubuntu, but run the checks in `AGENTS.md` first.
+Open a PR only when the user asks. CI (`ci.yml`) checks macOS and Ubuntu, but run the checks in `AGENTS.md` first. With `core.hooksPath` set to `.githooks`, `git push` runs them itself, so give it a long timeout.
 
 ## Body
 

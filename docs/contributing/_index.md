@@ -18,6 +18,14 @@ scripts/docs      # when the change touches the docs
 
 With [just](https://just.systems) installed, `just check` runs the first line and `just docs` the second. `just` lists the other recipes, such as `just snap` and `just schemas`.
 
+To run `just check` before each push, turn on the repository's Git hooks once per clone:
+
+```sh
+git config core.hooksPath .githooks
+```
+
+The hook skips pushes that change only files the tests never read, such as `scripts/`. `git push --no-verify` skips it for one push.
+
 A change is ready when it works in the real app, not only when the tests pass. [Testing](testing.md) covers checking a change by hand.
 
 These pages go into detail:

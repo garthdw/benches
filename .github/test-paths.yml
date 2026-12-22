@@ -5,7 +5,7 @@
 # pattern counts, so the negated pattern takes in all it doesn't name, and those below it add back
 # the pages that tests read.
 linux:
-  - '!{.claude/**,.vale/**,.vale.ini,.github/dependabot.yml,.github/workflows/{docs,release}.yml,assets/**,docs/**,docs-site/**,scripts/**,*.md,LICENSE-*,justfile}'
+  - '!{.claude/**,.githooks/**,.vale/**,.vale.ini,.github/dependabot.yml,.github/workflows/{docs,release}.yml,assets/**,docs/**,docs-site/**,scripts/**,*.md,LICENSE-*,justfile}'
   - docs/configuration.md
   - docs/keyboard-shortcuts.md
   - docs/plugins/reference.md
