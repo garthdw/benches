@@ -27,8 +27,8 @@ use crate::secure_input::SecureInput;
 use crate::session::{Attention, Retarget, Session};
 use crate::split::{DIVIDER, Layout};
 use crate::view::{
-    DRAWER_MARK, OVERLAY_MARK, PANE_MARK, SIDEBAR_WIDTH, TERMINAL_MARK, clamp_sidebar, view,
-    window_title,
+    DRAWER_MARK, OVERLAY_MARK, PANE_MARK, SIDEBAR_WIDTH, TERMINAL_MARK, clamp_sidebar, shown_items,
+    view, window_title,
 };
 use crate::windows::{
     Fleet, MAIN_WINDOW, ReloadToast, WindowId, adopt_config, adopt_projects,
@@ -85,6 +85,8 @@ pub(crate) struct State {
     /// Session id and scrollbar presence last built for the tab or its split's panes, the drawer
     /// and the overlay.
     pub(crate) drawn: Vec<(u64, bool)>,
+    /// The selected items last scrolled to, as `view::shown_items` lists them.
+    pub(crate) revealed: Vec<(String, Option<u64>)>,
     /// Sessions showing an attention dot, as the actors raise it without an event.
     pub(crate) alerting: Vec<u64>,
     /// The project name the window title was last set for; `Some(None)` is the title with no project.
@@ -152,6 +154,7 @@ impl Default for State {
             workspace: Default::default(),
             started: Default::default(),
             drawn: Default::default(),
+            revealed: Default::default(),
             alerting: Default::default(),
             titled: Default::default(),
             confirms: Default::default(),
@@ -1039,6 +1042,14 @@ pub(crate) fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     };
     if !alerting().eq(state.alerting.iter().copied()) {
         state.alerting = alerting().collect();
+        changed = true;
+    }
+    let shown = shown_items(state);
+    if shown != state.revealed {
+        for item in shown.iter().filter(|item| !state.revealed.contains(item)) {
+            tx.scroll_into_view(item.0.clone());
+        }
+        state.revealed = shown;
         changed = true;
     }
     changed | state.sync_secure_input()
