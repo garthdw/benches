@@ -1,8 +1,4 @@
-use memchr::memmem;
-
-const PREFIX: &[u8] = b"\x1b]133;";
-/// Longer than any prompt mark, so output that never ends one isn't gathered forever.
-const LONGEST_MARK: usize = 1024;
+use crate::osc::OscScanner;
 
 /// How the shell asked to be told about a click at its prompt.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -37,43 +33,26 @@ impl PromptClick {
 
 /// Reads from the output what the shell's prompt marks say about clicks, which libghostty keeps
 /// to itself.
-#[derive(Default)]
 pub(crate) struct PromptMarks {
-    /// The end of the last output, when it may be the start of a mark.
-    unfinished: Vec<u8>,
+    scanner: OscScanner,
     pub click: Option<PromptClick>,
+}
+
+impl Default for PromptMarks {
+    fn default() -> Self {
+        Self {
+            scanner: OscScanner::new(b"\x1b]133;"),
+            click: None,
+        }
+    }
 }
 
 impl PromptMarks {
     pub fn read(&mut self, output: &[u8]) {
-        let joined;
-        let mut rest = if self.unfinished.is_empty() {
-            output
-        } else {
-            self.unfinished.extend_from_slice(output);
-            joined = std::mem::take(&mut self.unfinished);
-            &joined
-        };
-        while let Some(start) = memmem::find(rest, PREFIX) {
-            let (_, from_mark) = rest.split_at(start);
-            let (_, mark) = from_mark.split_at(PREFIX.len());
-            let Some(end) = memchr::memchr2(b'\x07', b'\x1b', mark) else {
-                if mark.len() <= LONGEST_MARK {
-                    self.unfinished = from_mark.to_vec();
-                }
-                return;
-            };
-            let (mark, after) = mark.split_at(end);
+        self.scanner.read(output, |mark| {
             // A later mark without the option, such as a nested shell's, leaves it set, as in Ghostty.
             self.click = PromptClick::parse(mark).or(self.click);
-            rest = after;
-        }
-        if let Some(length) = (1..PREFIX.len())
-            .rev()
-            .find(|&length| rest.ends_with(&PREFIX[..length]))
-        {
-            self.unfinished = PREFIX[..length].to_vec();
-        }
+        });
     }
 }
 
@@ -145,15 +124,5 @@ mod tests {
         }
         let bytes: Vec<&[u8]> = output.chunks(1).collect();
         assert_eq!(click(&bytes), Some(PromptClick::ScreenPress));
-    }
-
-    #[test]
-    fn a_mark_that_never_ends_is_dropped() {
-        let mut marks = PromptMarks::default();
-        marks.read(b"\x1b]133;A;");
-        for _ in 0..100 {
-            marks.read(&[b'x'; 100]);
-        }
-        assert!(marks.unfinished.is_empty());
     }
 }

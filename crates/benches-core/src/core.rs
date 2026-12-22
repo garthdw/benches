@@ -6,6 +6,7 @@ pub mod grid;
 pub mod history;
 pub mod images;
 pub mod link;
+mod osc;
 pub mod plugins;
 pub mod process;
 mod prompt_click;
