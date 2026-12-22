@@ -170,6 +170,7 @@ pub struct Actor {
     pub slot: Arc<Mutex<Arc<Grid>>>,
     pub alerted: Arc<AtomicBool>,
     pub hover: Arc<AtomicU8>,
+    pub pointer_shape: Arc<Mutex<Option<mouse::Shape>>>,
     pub link_preview: Arc<Mutex<Option<LinkPreview>>>,
     pub reported_cwd: Arc<Mutex<Option<PathBuf>>>,
     pub events: Sender<Event>,
@@ -193,6 +194,15 @@ impl Actor {
             *(self.link_preview.lock()).unwrap_or_else(PoisonError::into_inner) =
                 input.preview.clone();
             self.emit(Event::Hover);
+        }
+        if let Some(shape) = input
+            .pointer_shape(terminal, mods)
+            .log_err("read pointer shape")
+        {
+            let mut shown = (self.pointer_shape.lock()).unwrap_or_else(PoisonError::into_inner);
+            if std::mem::replace(&mut *shown, shape) != shape {
+                self.emit(Event::Hover);
+            }
         }
     }
 
@@ -326,7 +336,7 @@ impl Actor {
                     Ok(bytes) => {
                         terminal.vt_write(&bytes);
                         publisher.borrow_mut().redraw.output(Instant::now());
-                        input.prompt_marks.read(&bytes);
+                        input.read_output(&terminal, &bytes).log_err("read output");
                         let effects = SessionEffects::of(&mut terminal)?;
                         let reported = std::mem::take(&mut effects.reported);
                         let state = effects.program_state;

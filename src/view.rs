@@ -186,6 +186,31 @@ fn scrollbar_strip(key: &str, pane: Pane) -> El {
         })
 }
 
+/// The cursor for a shape a program picked, or an arrow where Rune has none like it.
+fn shape_cursor(shape: mouse::Shape) -> Cursor {
+    use mouse::Shape;
+    match shape {
+        Shape::Pointer => Cursor::Pointer,
+        Shape::Text | Shape::VerticalText => Cursor::Text,
+        Shape::Grab => Cursor::Grab,
+        Shape::Grabbing => Cursor::Grabbing,
+        Shape::NotAllowed | Shape::NoDrop => Cursor::NotAllowed,
+        Shape::Move => Cursor::Move,
+        Shape::AllScroll => Cursor::AllScroll,
+        Shape::ColResize => Cursor::ResizeColumn,
+        Shape::RowResize => Cursor::ResizeRow,
+        Shape::EwResize => Cursor::ResizeEw,
+        Shape::NsResize => Cursor::ResizeNs,
+        Shape::NwseResize | Shape::NwResize | Shape::SeResize => Cursor::ResizeNwse,
+        Shape::NeswResize | Shape::NeResize | Shape::SwResize => Cursor::ResizeNesw,
+        Shape::NResize => Cursor::ResizeN,
+        Shape::EResize => Cursor::ResizeE,
+        Shape::SResize => Cursor::ResizeS,
+        Shape::WResize => Cursor::ResizeW,
+        _ => Cursor::Default,
+    }
+}
+
 /// A terminal drawn into `mark`, taking pointer input for the session `pane` shows.
 /// Pressing it sends keys to it, so the drawer and each tab take focus by click.
 fn terminal_surface(mark: u32, key: &str, state: &State, pane: Pane) -> El {
@@ -195,6 +220,7 @@ fn terminal_surface(mark: u32, key: &str, state: &State, pane: Pane) -> El {
     let cursor = match hover {
         _ if state.pointer_hidden => Cursor::Hidden,
         Hover::Link => Cursor::Pointer,
+        _ if let Some(shape) = session.and_then(Session::pointer_shape) => shape_cursor(shape),
         Hover::Report => Cursor::Default,
         Hover::Text => Cursor::Text,
     };

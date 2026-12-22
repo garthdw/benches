@@ -46,6 +46,7 @@ Benches handles what libghostty-vt parses, which is what Ghostty supports. Beyon
 | OSC 0 and 2 | Sets the tab's title. |
 | OSC 7, OSC 9;9 and OSC 1337 `CurrentDir` | Reports the shell's folder, which file links and the saved layout use. Benches ignores folders on other hosts. |
 | OSC 8 | Prints a hyperlink. |
+| OSC 22 | Sets the shape of the mouse pointer, by its CSS name. Shapes that Benches doesn't have show as an arrow. Kitty's queries and shape stack aren't supported. |
 | OSC 9 and OSC 777 | Posts a [notification](in-the-terminal.md#notifications). |
 | OSC 9;4 | Shows progress in the tab. |
 | OSC 7501 | Shows a [symbol for the program's status](in-the-terminal.md) in the tab, and tells you when it's waiting for you. |

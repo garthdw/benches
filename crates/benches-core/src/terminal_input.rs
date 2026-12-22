@@ -24,6 +24,7 @@ use libghostty_vt::{Terminal, fmt, key, mouse, paste};
 use crate::LogErr;
 use crate::grid::{Scrollbar, Surface};
 use crate::link::{self, Target};
+use crate::pointer_shape::PointerShape;
 use crate::prompt_click::{PromptClick, PromptMarks};
 
 const AUTOSCROLL: Duration = Duration::from_millis(50);
@@ -232,6 +233,7 @@ pub struct TerminalInput {
     /// The configured `cursor-click-to-move`.
     pub(crate) click_to_move: bool,
     pub(crate) prompt_marks: PromptMarks,
+    shape: PointerShape,
     /// Whether the held press gave the terminal the keys.
     focusing: bool,
     /// The viewport cells, `start..end` counted row by row, of the link `LINK_MODS` hover.
@@ -271,6 +273,7 @@ impl TerminalInput {
             word_chars: None,
             click_to_move: true,
             prompt_marks: PromptMarks::default(),
+            shape: PointerShape::default(),
             focusing: false,
             link: None,
             preview: None,
@@ -582,6 +585,23 @@ impl TerminalInput {
         self.scrollbar_grab = Some(grab);
         terminal.scroll_viewport(ScrollViewport::Row(scrollbar.row_at(y - grab, track, min)))?;
         Ok(())
+    }
+
+    /// Reads from the output what libghostty doesn't report of it, once `terminal` has parsed it.
+    pub(crate) fn read_output(&mut self, terminal: &Terminal<'_>, output: &[u8]) -> Result<()> {
+        self.prompt_marks.read(output);
+        self.shape.read(output, terminal.is_mouse_tracking()?);
+        Ok(())
+    }
+
+    /// The pointer shape the program picked, except while Shift lets a drag select text.
+    pub(crate) fn pointer_shape(
+        &self,
+        terminal: &Terminal<'_>,
+        mods: key::Mods,
+    ) -> Result<Option<mouse::Shape>> {
+        let shape = self.shape.picked(terminal.mouse_shape()?);
+        Ok(shape.filter(|_| !mods.contains(key::Mods::SHIFT)))
     }
 
     /// The hover at the last pointer position, when it or the link's preview changed.

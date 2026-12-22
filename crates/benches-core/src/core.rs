@@ -8,6 +8,7 @@ pub mod images;
 pub mod link;
 mod osc;
 pub mod plugins;
+mod pointer_shape;
 pub mod process;
 mod prompt_click;
 pub mod protocol;
