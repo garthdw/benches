@@ -340,6 +340,30 @@ impl TerminalInput {
         }
     }
 
+    /// Clears the screen and scrollback as Ghostty does: everything at a prompt, which the
+    /// returned bytes have the shell draw again, or else what is above the cursor's line. A
+    /// program on the alternate screen would lose track of what it drew, so that is left alone.
+    pub(crate) fn clear(&mut self, terminal: &mut Terminal<'_>) -> Result<Vec<u8>> {
+        if terminal.active_screen()? == Screen::Alternate {
+            return Ok(Vec::new());
+        }
+        self.select(terminal, None)?;
+        if terminal.is_cursor_at_prompt()? {
+            // Clearing a screen with a prompt scrolls it into the scrollback, so that goes last.
+            terminal.vt_write(b"\x1b[2J\x1b[3J");
+            return Ok(b"\x0c".to_vec());
+        }
+        // `3J` and Kitty's delete-all leave the cursor, and deleting the lines above moves its
+        // own to the top.
+        terminal.vt_write(b"\x1b[3J\x1b_Ga=d,d=A,q=2\x1b\\");
+        let above = terminal.cursor_y()?;
+        if above > 0 {
+            let column = terminal.cursor_x()? + 1;
+            terminal.vt_write(format!("\x1b[H\x1b[{above}M\x1b[1;{column}H").as_bytes());
+        }
+        Ok(Vec::new())
+    }
+
     /// The output of the command above the cursor's prompt, as marked by OSC 133.
     pub(crate) fn select_last_output(&mut self, terminal: &Terminal<'_>) -> Result<()> {
         let cursor_row = terminal.scrollback_rows()? as u32 + u32::from(terminal.cursor_y()?);
@@ -1405,6 +1429,46 @@ mod tests {
         b"\x1b]133;A\x07$ \x1b]133;B\x07one\r\n\x1b]133;C\x07out1\r\n\
         \x1b]133;D;0\x07\x1b]133;A\x07$ \x1b]133;B\x07two\r\n\x1b]133;C\x07out2a\r\nout2b\r\n\
         \x1b]133;D;0\x07\x1b]133;A\x07$ \x1b]133;B\x07";
+
+    #[test]
+    fn clearing_at_a_prompt_empties_the_terminal_and_has_the_shell_draw_again() {
+        let mut terminal = scrolled_terminal();
+        terminal.vt_write(TWO_COMMANDS);
+        assert_eq!(input_for_test().clear(&mut terminal).unwrap(), b"\x0c");
+        assert_eq!(terminal.scrollback_rows().unwrap(), 0);
+        assert_eq!(screen_text(&terminal), "");
+    }
+
+    #[test]
+    fn clearing_while_a_command_runs_keeps_the_cursors_line() {
+        let mut terminal = scrolled_terminal();
+        terminal.vt_write(b"above\r\nprogress 50%");
+        let mut input = input_for_test();
+        input.select_all(&terminal).unwrap();
+        assert_eq!(input.clear(&mut terminal).unwrap(), b"");
+        assert!(terminal.selection().unwrap().is_none());
+        assert_eq!(terminal.scrollback_rows().unwrap(), 0);
+        assert_eq!(screen_text(&terminal), "progress 50%");
+        terminal.vt_write(b"!");
+        assert_eq!(screen_text(&terminal), "progress 50%!");
+        input.clear(&mut terminal).unwrap();
+        assert_eq!(screen_text(&terminal), "progress 50%!");
+    }
+
+    #[test]
+    fn clearing_leaves_the_alternate_screen_alone() {
+        let mut terminal = scrolled_terminal();
+        terminal.vt_write(b"\x1b[?1049h\x1b[Hone\r\ntwo");
+        assert_eq!(input_for_test().clear(&mut terminal).unwrap(), b"");
+        assert_eq!(screen_text(&terminal), "one\ntwo");
+    }
+
+    fn screen_text(terminal: &Terminal<'_>) -> String {
+        let mut formatter = fmt::Formatter::new(terminal).unwrap();
+        formatter.set_format(fmt::Format::Plain).unwrap();
+        let bytes = formatter.format_alloc(None).unwrap();
+        String::from_utf8_lossy(&bytes).trim_end().to_owned()
+    }
 
     #[test]
     fn the_last_commands_output_can_be_selected() {

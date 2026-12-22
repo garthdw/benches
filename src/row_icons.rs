@@ -128,6 +128,26 @@ static NEXT_PROMPT_ICON: Icon = row_icon!(
     "next-prompt",
     r#"<path d="m4 8 4 4-4 4"/><path d="M16 6v12"/><path d="m12 14 4 4 4-4"/>"#
 );
+static SCROLL_PAGE_UP_ICON: Icon = row_icon!(
+    "scroll-page-up",
+    r#"<path d="m6 12 6-6 6 6"/><path d="m6 18 6-6 6 6"/>"#
+);
+static SCROLL_PAGE_DOWN_ICON: Icon = row_icon!(
+    "scroll-page-down",
+    r#"<path d="m6 6 6 6 6-6"/><path d="m6 12 6 6 6-6"/>"#
+);
+static SCROLL_TO_TOP_ICON: Icon = row_icon!(
+    "scroll-to-top",
+    r#"<path d="M5 4h14"/><path d="M12 20V8.5"/><path d="m6 14 6-6 6 6"/>"#
+);
+static SCROLL_TO_BOTTOM_ICON: Icon = row_icon!(
+    "scroll-to-bottom",
+    r#"<path d="M5 20h14"/><path d="M12 4v11.5"/><path d="m6 10 6 6 6-6"/>"#
+);
+static CLEAR_ICON: Icon = row_icon!(
+    "clear",
+    r#"<path d="m9 20-5-5a2 2 0 0 1 0-2.8L12.2 4a2 2 0 0 1 2.8 0l5 5a2 2 0 0 1 0 2.8L11.8 20z"/><path d="M20 20H9"/><path d="m8 8.2 7.8 7.8"/>"#
+);
 static SELECT_ALL_ICON: Icon = row_icon!(
     "select-all",
     r#"<path d="M4 8V6a2 2 0 0 1 2-2h2"/><path d="M16 4h2a2 2 0 0 1 2 2v2"/><path d="M20 16v2a2 2 0 0 1-2 2h-2"/><path d="M8 20H6a2 2 0 0 1-2-2v-2"/><rect x="8.5" y="8.5" width="7" height="7" rx="1"/>"#
@@ -178,6 +198,11 @@ pub(crate) fn command_icon(command: Command) -> &'static Icon {
         Command::NextTab => &NEXT_TAB_ICON,
         Command::PrevPrompt => &PREVIOUS_PROMPT_ICON,
         Command::NextPrompt => &NEXT_PROMPT_ICON,
+        Command::ScrollPageUp => &SCROLL_PAGE_UP_ICON,
+        Command::ScrollPageDown => &SCROLL_PAGE_DOWN_ICON,
+        Command::ScrollToTop => &SCROLL_TO_TOP_ICON,
+        Command::ScrollToBottom => &SCROLL_TO_BOTTOM_ICON,
+        Command::Clear => &CLEAR_ICON,
         Command::SelectAll => &SELECT_ALL_ICON,
         Command::SelectLastOutput => &SELECT_OUTPUT_ICON,
         Command::ReloadConfig => &RELOAD_ICON,

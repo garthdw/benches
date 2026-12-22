@@ -20,8 +20,9 @@ pub enum Msg {
     ScrollbarHover(bool),
     Modifiers(key::Mods),
     Copy,
-    /// Scroll to the previous (negative) or next prompt marked by the shell.
-    PromptJump(isize),
+    Scroll(Scroll),
+    /// Clear the screen and the scrollback.
+    Clear,
     SelectAll,
     SelectLastOutput,
     /// A `Paste` follows once the UI has read the clipboard; keys wait for it.
@@ -45,6 +46,16 @@ pub enum Msg {
     Visibility(Visibility),
     Configure(TerminalSettings),
     Stop,
+}
+
+/// Where the keyboard scrolls the view. Negative counts go up.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Scroll {
+    /// By prompts that the shell marked.
+    Prompts(isize),
+    Pages(isize),
+    Top,
+    Bottom,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

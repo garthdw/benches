@@ -26,7 +26,7 @@ use benches_core::actor::{Actor, store, terminate};
 use benches_core::config::Config;
 use benches_core::grid::{Grid, Surface, bundled_terminfo, terminfo_name};
 use benches_core::process::{inspect, shell_directory};
-use benches_core::protocol::{Event, Msg, Visibility};
+use benches_core::protocol::{Event, Msg, Scroll, Visibility};
 use benches_core::terminal_input::{
     Hover, KeyInput, LINK_MODS, LinkPreview, PointerInput, PointerPhase, WheelInput,
 };
@@ -500,8 +500,12 @@ impl Session {
         self.send(Msg::ScrollbarHover(hovered));
     }
 
-    pub fn jump_prompt(&self, delta: isize) {
-        self.send(Msg::PromptJump(delta));
+    pub fn scroll(&self, scroll: Scroll) {
+        self.send(Msg::Scroll(scroll));
+    }
+
+    pub fn clear(&self) {
+        self.send(Msg::Clear);
     }
 
     pub fn select_all(&self) {
@@ -1035,6 +1039,46 @@ mod tests {
         type_line(&session, "seq 100");
         wait_for_line(&session, "100");
         session
+    }
+
+    #[test]
+    fn the_keyboard_scrolls_by_pages_and_to_either_end() {
+        let session = shell_with_history();
+        // The screen's five rows end with the prompt, so 97 is its first number.
+        session.scroll(Scroll::Pages(-1));
+        wait_for_line(&session, "92");
+        assert_eq!(session.grid().lines()[4].trim_end(), "96");
+        session.scroll(Scroll::Pages(1));
+        wait_for_line(&session, "100");
+        session.scroll(Scroll::Top);
+        wait_until(
+            Duration::from_secs(5),
+            || format!("never at the top: {:#?}", session.grid().lines()),
+            || {
+                let lines = session.grid().lines();
+                let number = |line: &String| line.trim().parse::<u32>().unwrap_or_default();
+                (lines.iter().map(number).max() < Some(5)).then_some(())
+            },
+        );
+        session.scroll(Scroll::Bottom);
+        wait_for_line(&session, "100");
+    }
+
+    #[test]
+    fn clearing_leaves_only_the_prompt() {
+        let session = shell_with_history();
+        type_line(&session, "echo one; sleep 1000");
+        wait_for_line(&session, "one");
+        session.clear();
+        wait_until(
+            Duration::from_secs(5),
+            || format!("never cleared: {:#?}", session.grid().lines()),
+            || {
+                let grid = session.grid();
+                let blank = grid.lines().iter().all(|line| line.trim().is_empty());
+                (blank && grid.scrollbar.is_none()).then_some(())
+            },
+        );
     }
 
     #[cfg(target_os = "linux")]
