@@ -405,12 +405,11 @@ fn open_in_new_window(state: &State, project: Project, position: Option<(i32, i3
     let window = state.fleet.reserve_window();
     state.fleet.send(window, project);
     let (config, paths) = (state.config.clone(), state.paths.clone());
-    let transparent = config.background_opacity < 1.0;
     let app = window_app(
         &state.fleet,
         window,
         WINDOW_SIZE,
-        transparent,
+        &state.config,
         move |state| {
             state.config = config;
             state.paths = paths;

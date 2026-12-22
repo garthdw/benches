@@ -1194,13 +1194,14 @@ fn reload_menu_item() -> MenuItem<State> {
 /// A new window's size in points, unless `--window-size` sets the main window's.
 pub(crate) const WINDOW_SIZE: (f32, f32) = (960.0, 640.0);
 
-/// One window's app, with its state made by `init`. Only a `transparent` window can draw a
-/// translucent background; `windows::apply_config` switches it when the config changes.
+/// One window's app, with its state made by `init`. Only a transparent window can draw the
+/// translucent background `config` may ask for; `windows::apply_config` switches it when the
+/// config changes.
 pub(crate) fn window_app(
     fleet: &Fleet,
     window: WindowId,
     size: (f32, f32),
-    transparent: bool,
+    config: &config::Config,
     configure: impl FnOnce(&mut State) + 'static,
 ) -> App<State> {
     let spec = AppSpec::<State> {
@@ -1224,7 +1225,7 @@ pub(crate) fn window_app(
             configure(&mut state);
             state
         })
-        .transparent(transparent)
+        .transparent(config.background_opacity < 1.0)
         // The native appearance follows the theme's, which `poll` sets; until then, the default theme's.
         .color_scheme(ColorScheme::Dark)
         // Otherwise macOS moves the window when a tab is dragged.
@@ -2206,7 +2207,7 @@ mod tests {
             &Fleet::default(),
             MAIN_WINDOW,
             WINDOW_SIZE,
-            false,
+            &default_config(),
             |state| {
                 show_workspace_scene(state);
                 state.started = true;
