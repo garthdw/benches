@@ -70,7 +70,7 @@ flowchart LR
 
 ## Where it lives
 
-The host is in `benches-core`, so it stays free of Rune; only the command centre's glue sits in the app.
+The host is in `benches-core`, so it stays free of Rune; only the glue for the command centre and the panels sits in the app.
 
 | Location | Holds |
 | --- | --- |
@@ -78,6 +78,7 @@ The host is in `benches-core`, so it stays free of Rune; only the command centre
 | `benches-core::process` | `run`, `login_args` and `Cancel`, with errors naming the command |
 | `benches-core::plugins` | Discovery, manifest validation, `requires` probing, oneshot and persistent runners |
 | `src/palette.rs` and `src/plugins.rs` | `Action::Plugin`; `Page` and `Busy`; the debounced `Lookup` that folders and dynamic prefixes share; ranking bands |
+| `src/panel.rs` | The dock of each project's panels: opening and closing them, their rows, keys and selection |
 | `plugins/worktrunk/` (`benches-worktrunk`) and `plugins/places/` (`benches-places`) | The bundled plugins |
 
 **Ranking**: prefix rows first, such as `wt` and `wts`; plugin commands fuzzy-ranked with `COMMANDS`; row actions as ⌘↵ hints.

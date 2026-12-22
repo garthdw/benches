@@ -13,8 +13,9 @@ Use these terms with these meanings. When a page introduces a new term, add it h
 |------|---------|-----|---------|
 | command | One of Benches' own actions, such as **New shell tab**. | action | `Command` |
 | command centre | The search field that `⌘P` opens. | palette, command palette | `palette` |
-| contribution | What a plugin's manifest adds: a command, prefix, row action or provider. | | |
-| drawer | The panel that slides up from the bottom of the window. | tray, panel | `drawer` |
+| contribution | What a plugin's manifest adds: a command, prefix, row action, provider or panel. | | |
+| dock | The panels at the right of the window, one shown at a time. | | `Dock` |
+| drawer | The area that slides up from the bottom of the window. | tray, panel | `drawer` |
 | drawer process | A process that runs in the drawer. | tray process | tray tab |
 | effect | What a plugin asks Benches to do, such as `open_tab`. | action | `Effect` |
 | folder | A directory. | directory | |
@@ -22,10 +23,11 @@ Use these terms with these meanings. When a page introduces a new term, add it h
 | jump command | The command that finds a folder for the command centre's query. | | |
 | main window | The first window, which holds the projects when Benches starts. | | |
 | pane | A tab shown in a split. | | |
-| plugin | A folder with a `plugin.toml` and an executable, which adds rows to the command centre. | extension | |
+| panel | A list that a plugin draws in the dock, for one project. | | `OpenPanel` |
+| plugin | A folder with a `plugin.toml` and an executable, which adds rows to the command centre, and panels. | extension | |
 | project | A folder with its own tabs and drawer processes. | workspace | `Project` |
 | provider | A plugin contribution that finds folders for what you type. | | |
-| row | One line in the command centre's list. | item, result | |
+| row | One line in the list of the command centre or of a panel. | item, result | |
 | scene | A fixed terminal state, drawn headless with `--scene`. | fixture | |
 | session | The terminal, process and threads behind one tab or drawer process. | | `Session` |
 | sidebar | The list of projects at the left of the window. | | |

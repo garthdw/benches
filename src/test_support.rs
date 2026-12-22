@@ -15,13 +15,17 @@ use crate::windows::{Fleet, WindowId};
 use crate::workspace::{Project, Workspace};
 
 // `started` keeps the first poll from spawning a real shell.
-pub(crate) fn runtime_with(mut state: State) -> Runtime<State> {
+pub(crate) fn runtime_with(state: State) -> Runtime<State> {
+    runtime_sized(state, (960.0, 640.0))
+}
+
+pub(crate) fn runtime_sized(mut state: State, size: (f32, f32)) -> Runtime<State> {
     let env = Env {
         system_dark: true,
         scale: 2.0,
     };
     state.started = true;
-    let mut runtime = Runtime::new(state, view, (960.0, 640.0), env);
+    let mut runtime = Runtime::new(state, view, size, env);
     runtime.poll = Some(poll);
     runtime.on_key = Some(on_key);
     // As a window opened in front, so a click isn't taken for the one that brings it forward.

@@ -7,7 +7,7 @@ weight: 100
 
 # Plugins
 
-Plugins add rows to the [command centre](../command-centre.md): commands, rows for a prefix such as `wt`, folders for what you type, and second actions on folders. A plugin is a folder with a `plugin.toml` manifest and an executable, in any language.
+Plugins add rows to the [command centre](../command-centre.md): commands, rows for a prefix such as `wt`, folders for what you type, and second actions on folders. They can also show [panels](../projects-and-tabs.md#panels) beside the terminals. A plugin is a folder with a `plugin.toml` manifest and an executable, in any language.
 
 ## Bundled plugins
 
@@ -26,7 +26,7 @@ Benches looks for plugins, and the programs that they need, when it starts. Afte
 
 Benches doesn't sandbox plugins. A plugin runs with your permissions, as your shell config does, so it can read and change any file that you can, and run any program. Add a plugin to `~/.config/benches/plugins` only if you trust its author, or have read its code.
 
-Loading a manifest runs nothing. Benches starts a plugin's executable when you pick one of its rows, and a [provider](reference.md#providers)'s as you type in the command centre.
+Loading a manifest runs nothing. Benches starts a plugin's executable when you pick one of its rows, and a [provider](reference.md#providers)'s as you type in the command centre. A panel's plugin starts when you open the panel.
 
 ## Your own plugins
 

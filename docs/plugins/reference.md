@@ -110,7 +110,7 @@ Benches sends a `[[provider]]` a `query` request with what you type, once typing
 
 ### Panels
 
-A `[[panel]]` is a panel beside the terminals, which the plugin draws by pushing [views](#panel-views) while it's open. Its command, `Toggle {title}`, opens and closes it for the current project. Only a plugin with `mode = "persistent"` can have panels, as it keeps running to push them.
+A `[[panel]]` is a panel beside the terminals, which the plugin draws by pushing [views](#panel-views) while it's open. Its command, `Toggle {title}`, opens and closes it for the current project, or brings it to the front when another panel covers it. Only a plugin with `mode = "persistent"` can have panels, as it keeps running to push them.
 
 | Setting | Description |
 |---------|-------------|
@@ -279,6 +279,8 @@ Each row has a `key`, unique in its section, which keeps the row's place as view
 | `enter` | What pressing the row does, as for a command centre row. |
 | `select` | What selecting the row does, such as showing its diff. |
 
+`↑` and `↓` select a row, and `↵` presses it. A click selects the row and presses it too, unless the row has a `select`. Then a click only selects it, and a click on its `badge` presses it. When a view changes, the row with the same section and `key` stays selected. If that row has gone, `↓` selects the row that took its place.
+
 A `patch` is a list of operations, each with an `op`:
 
 | Operation | Does |
@@ -292,7 +294,7 @@ A `patch` is a list of operations, each with an `op`:
 
 Benches refuses a view whose sections share an `id`, or whose rows in a section share a `key`, and keeps the view that it shows. A patch that comes before any view, or that names a section or row that isn't there, stops at that operation, and those before it stay applied. Benches shows what went wrong in the panel. Push a whole view to put it right.
 
-If the plugin's process ends, its panels end too.
+If the plugin's process ends, its panels show why, with a **Reopen** button that sends `open` again. Benches also closes and opens panels again, with a new `id`, when you choose **Reload config** or move the project to another folder.
 
 ## Processes
 

@@ -20,6 +20,7 @@ use crate::find;
 use crate::input::{self, focus_on_press, pointer_phase, send_pointer};
 use crate::keymap::{Command, chord_hint};
 use crate::palette::{self, open_palette};
+use crate::panel;
 use crate::render;
 use crate::reorder::List;
 use crate::session::{Attention, Session};
@@ -55,8 +56,8 @@ const SIDEBAR_WIDTHS: (f32, f32) = (140.0, 480.0);
 /// How wide the strip along an edge is that resizes what it borders.
 const RESIZE_GRIP: f32 = 6.0;
 /// The sidebar's top padding too, so the traffic lights clear the first project.
-const TAB_STRIP_HEIGHT: f32 = 36.0;
-const TAB_MAX_WIDTH: f32 = 220.0;
+pub(crate) const TAB_STRIP_HEIGHT: f32 = 36.0;
+pub(crate) const TAB_MAX_WIDTH: f32 = 220.0;
 const CONFIRM_MAX_WIDTH: f32 = 360.0;
 const CONFIRM_MAX_NAMES: usize = 6;
 /// The collapsed sidebar: narrower than the traffic lights, which sit above its tabs.
@@ -331,7 +332,7 @@ fn button(theme: &tok::Theme, key: String, label: &str, active: bool) -> El {
 }
 
 /// Lightens a control under the pointer. Overlays, so an active control keeps its fill.
-fn reactive(theme: &tok::Theme, control: El) -> El {
+pub(crate) fn reactive(theme: &tok::Theme, control: El) -> El {
     control.hover(theme.control_track).press(theme.control_off)
 }
 
@@ -436,7 +437,7 @@ fn status_dot(theme: &tok::Theme, tab: &Tab) -> El {
 }
 
 /// Whether the sidebar shows as the rail, its width and its side padding.
-fn sidebar_metrics(state: &State) -> (bool, f32, f32) {
+pub(crate) fn sidebar_metrics(state: &State) -> (bool, f32, f32) {
     let rail = state.sidebar_hidden && state.workspace.projects.len() > 1;
     match (state.sidebar_hidden, rail) {
         (false, _) => (rail, state.sidebar_width, 8.0),
@@ -933,7 +934,10 @@ fn full_disk_access_banner(state: &State, theme: &tok::Theme) -> Option<El> {
 /// The caret, composition and confirmations belong to whichever terminal takes keys.
 fn focus_overlays(state: &State, theme: &tok::Theme) -> Vec<El> {
     let mut overlays = Vec::new();
-    if let Some([width, height]) = state.caret_size {
+    // While the dock has the keys, text must not be composed into the terminal.
+    if !state.dock_focused
+        && let Some([width, height]) = state.caret_size
+    {
         overlays.push(
             el().key("caret")
                 .absolute(0.0, 0.0)
@@ -1454,6 +1458,7 @@ pub(crate) fn view(state: &State, cx: &mut Cx<State>) -> El {
         })
         .child(sidebar(state, cx, &theme, accent, &areas))
         .child(terminal)
+        .children(panel::dock(state, cx, &theme))
         .children(palette);
     drag::drop_target(root, state, cx, &theme, areas)
 }

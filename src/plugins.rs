@@ -27,6 +27,7 @@ use crate::palette::{
     Action, CancelOnDrop, Outcome, Page, PageRow, RowAction, open_page, open_palette_with,
     rank_page, show_error, spawn_waking, start_busy,
 };
+use crate::panel::panels_of;
 use crate::session::Session;
 use crate::workspace::{Project, Workspace};
 
@@ -444,6 +445,15 @@ pub(crate) fn command_actions(plugins: &[Plugin], here: Here) -> Vec<Action> {
     actions
 }
 
+/// The commands toggling the plugins' panels that are offered here.
+pub(crate) fn panel_actions(plugins: &[Plugin], here: Here) -> Vec<Action> {
+    (plugins.iter())
+        .flat_map(|plugin| (plugin.manifest.panels.iter()).zip(panels_of(plugin)))
+        .filter(|(panel, _)| here.holds(panel.when, &panel.files))
+        .map(|(_, toggle)| Action::Panel(toggle))
+        .collect()
+}
+
 /// The first plugin's row action on `subject`, which goes before the built-in one.
 pub(crate) fn row_action(plugins: &[Plugin], subject: &Subject) -> Option<RowAction> {
     let kind = match subject {
@@ -712,7 +722,7 @@ fn spawn_call<T: Send + 'static>(
     }))
 }
 
-fn context(state: &State) -> Context {
+pub(crate) fn context(state: &State) -> Context {
     let info = |project: &Project| ProjectInfo {
         root: project.root.clone(),
         name: project.name.clone(),

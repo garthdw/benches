@@ -660,6 +660,7 @@ pub(crate) fn adopt_projects(state: &mut State) -> bool {
         for retarget in project.tabs_mut().filter_map(|tab| tab.retarget.as_ref()) {
             retarget.set(waker.clone());
         }
+        project.dock.retarget(&waker);
         let arrived =
             (state.arriving).take_if(|arriving| project.position(arriving.session).is_some());
         state.workspace.adopt_project(project);

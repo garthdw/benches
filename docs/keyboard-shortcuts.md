@@ -26,6 +26,7 @@ Each of these is also a row in the [command centre](command-centre.md).
 | Toggle sidebar | `⌘B` | `Ctrl+Shift+B` |
 | Toggle drawer | `⌘J` | `Ctrl+Shift+J` |
 | Toggle git | `⌘G` | `Ctrl+Shift+G` |
+| Focus panel | `⌘L` | `Ctrl+Shift+L` |
 | Find in scrollback | `⌘F` | `Ctrl+Shift+F` |
 | Jump to previous prompt | `⌘↑` | `Ctrl+Shift+↑` |
 | Jump to next prompt | `⌘↓` | `Ctrl+Shift+↓` |
@@ -57,6 +58,16 @@ Holding the modifier of the tab or project digits numbers the tabs or projects.
 | `Tab` or `→` | Accept the suggested `!` command. |
 | `Esc` | Close the command centre, leave a list, or stop what is running. |
 
+## In a panel
+
+These keys work while a [panel](projects-and-tabs.md#panels) has the keys:
+
+| Key | Action |
+|-----|--------|
+| `↑` `↓` | Select the previous or next row. |
+| `↵` | Press the selected row. |
+| `Esc` | Give the keys back to the terminal. |
+
 ## Line editing on macOS
 
 Benches sends the keys that shells use for these macOS text-editing keys:
@@ -82,6 +93,7 @@ The `[keys]` table and [plugins](plugins/reference.md) name Benches' commands by
 | `move_to_main_window` | Move project to main window |
 | `merge_into_main` | Merge window into main |
 | `palette` | Command centre |
+| `focus_panel` | Focus panel |
 | `find` | Find in scrollback |
 | `toggle_sidebar` | Toggle sidebar |
 | `toggle_drawer` | Toggle drawer |
