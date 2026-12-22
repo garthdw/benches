@@ -123,6 +123,8 @@ struct OpenPanel {
     /// The view's section titles and rows in order, each with its element key, which the panel
     /// lays out only near the visible part of.
     lines: Vec<(Line, String)>,
+    /// Changes with `lines`, so that Rune only compares every row's key when it does.
+    lines_version: u64,
     /// Why the last update or call failed.
     error: Option<String>,
     /// Why the panel can't go on until it opens again.
@@ -225,6 +227,7 @@ impl OpenPanel {
             let change = feed.update(&mut self.view);
             if change.changed {
                 self.lines = lines(self.view.as_ref());
+                self.lines_version += 1;
                 let found = self.selected.as_ref().and_then(|name| self.find(name));
                 if let Some((at, _)) = found {
                     self.selected_at = at;
@@ -441,6 +444,7 @@ fn open(state: &State, toggle: &PanelToggle, project: &Project) -> Result<OpenPa
         feed: None,
         view: None,
         lines: Vec::new(),
+        lines_version: 0,
         error: None,
         ended: None,
         selected: None,
@@ -625,7 +629,8 @@ pub(crate) fn dock(state: &State, cx: &Cx<State>, theme: &tok::Theme) -> Option<
                 line.map_or(Cow::Borrowed(""), |(_, key)| Cow::Borrowed(key))
             },
             move |state: &State, index| line(state, &row_theme, index).unwrap_or_else(el),
-        );
+        )
+        .virtual_rows_version((panel.id, panel.lines_version));
     Some(
         col()
             .key(dock_key(&project.root))
