@@ -85,8 +85,23 @@
       ],
       "description": "Ghostty's `macos-option-as-alt` values: which Option keys act as Alt, rather than type the\ncharacters that macOS gives them."
     },
+    "PluginTable": {
+      "additionalProperties": true,
+      "properties": {
+        "enabled": {
+          "description": "Whether to load the plugin. Goes before `plugins.disabled`.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
     "PluginsFile": {
-      "additionalProperties": false,
+      "additionalProperties": {
+        "$ref": "#/$defs/PluginTable"
+      },
       "properties": {
         "disabled": {
           "default": [],

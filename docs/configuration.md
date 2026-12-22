@@ -83,6 +83,19 @@ The `[font]` table takes Ghostty's syntax, and each setting falls back to Ghostt
 |---------|---------|-------------|
 | `disabled` | `[]` | The names of [plugins](plugins/_index.md) to leave out, such as `worktrunk` or `places`. |
 
+Each plugin can have a table of its own, such as `[plugins.worktrunk]`:
+
+| Setting | Default | Description |
+|---------|---------|-------------|
+| `enabled` | `true` | Whether to load the plugin. This goes before `disabled`. |
+
+```toml
+[plugins.worktrunk]
+enabled = false
+```
+
+The table also holds the plugin's own [settings](plugins/reference.md#settings), if it has any. A banner names a setting that the plugin doesn't have or whose value it can't take, and the plugin uses the default.
+
 ## Keyboard shortcuts
 
 | Setting | Default | Description |
