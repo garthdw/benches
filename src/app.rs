@@ -1003,6 +1003,10 @@ pub(crate) fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
                     tab.progress = progress;
                     changed = true;
                 }
+                Event::ProgramState(state) => {
+                    tab.program_state = state;
+                    changed = true;
+                }
                 Event::Notify { title, body } => notices.push((tab.session.id(), title, body)),
             }
         }

@@ -18,7 +18,7 @@ use libghostty_vt::report::{ColorScheme, SizeReportSize};
 
 use crate::LogErr;
 use crate::config::{ClipboardAccess, TerminalSettings, Theme};
-use crate::protocol::{Event, Progress, ProgressKind};
+use crate::protocol::{Event, ProgramState, Progress, ProgressKind};
 use crate::terminal_input::paste_text;
 
 pub(crate) struct Finished {
@@ -96,6 +96,8 @@ pub(crate) struct SessionEffects {
     pasted: String,
     pub render_hold: Option<RenderHold>,
     pub reported: Reported,
+    /// The state of OSC 7501's root record, which is the program as a whole.
+    pub program_state: Option<ProgramState>,
 }
 
 impl SessionEffects {
@@ -112,6 +114,7 @@ impl SessionEffects {
             pasted: String::new(),
             render_hold: None,
             reported: Reported::default(),
+            program_state: None,
         };
         effects.configure(settings);
         effects
@@ -127,6 +130,13 @@ impl SessionEffects {
         self.clipboard_read = settings.clipboard_read;
         self.clipboard_write = settings.clipboard_write;
         self.command_finish_after = settings.command_finish_after;
+    }
+
+    /// Drops the state of a program that has exited, unless it says how its work ended.
+    pub fn end_program(&mut self) {
+        self.program_state = self
+            .program_state
+            .filter(|state| matches!(state, ProgramState::Done | ProgramState::Error));
     }
 
     /// Enquiry (ENQ) is left unregistered, so it goes unanswered, as in Ghostty.
@@ -222,7 +232,19 @@ impl effect::OnDesktopNotification for SessionEffects {
 
 impl effect::OnProgramStatus for SessionEffects {
     fn on_program_status<'t>(&mut self, _: &'t Terminal<'_>, report: ProgramStatus<'t>) {
-        if !matches!(report.state(), Ok(ProgramStatusState::Blocked)) {
+        let Ok(state) = report.state() else { return };
+        if report.id().is_empty() {
+            self.program_state = match state {
+                ProgramStatusState::Idle => Some(ProgramState::Idle),
+                ProgramStatusState::Working => Some(ProgramState::Working),
+                ProgramStatusState::Blocked => Some(ProgramState::Blocked),
+                ProgramStatusState::Done => Some(ProgramState::Done),
+                ProgramStatusState::Error => Some(ProgramState::Error),
+                ProgramStatusState::Clear => None,
+                _ => return,
+            };
+        }
+        if state != ProgramStatusState::Blocked {
             return;
         }
         self.reported.alerted = true;
@@ -258,7 +280,11 @@ impl effect::OnProgressReport for SessionEffects {
 impl effect::OnSemanticPrompt for SessionEffects {
     fn on_semantic_prompt<'t>(&mut self, _: &'t Terminal<'_>, prompt: SemanticPrompt<'t>) {
         match prompt.kind() {
-            Ok(SemanticPromptKind::OutputStart) => self.commands.start(Instant::now()),
+            Ok(SemanticPromptKind::PromptStart) => self.end_program(),
+            Ok(SemanticPromptKind::OutputStart) => {
+                self.commands.start(Instant::now());
+                self.program_state = None;
+            }
             Ok(SemanticPromptKind::CommandEnd) => {
                 if let Some(command) = self.commands.finish(
                     Instant::now(),
@@ -280,6 +306,7 @@ impl effect::OnReset for SessionEffects {
         self.reported.title_changed = true;
         self.reported.pwd_changed = true;
         self.commands = CommandTimer::default();
+        self.program_state = None;
     }
 }
 
@@ -567,6 +594,36 @@ mod tests {
         let reported = &SessionEffects::of(&mut terminal).unwrap().reported;
         assert!(reported.title_changed && reported.pwd_changed);
         assert_eq!(terminal.title().unwrap(), b"");
+    }
+
+    #[test]
+    fn a_program_state_lasts_as_long_as_it_holds() {
+        use ProgramState::{Blocked, Done, Error, Idle, Working};
+        let allow = ClipboardAccess::Allow;
+        for (input, want) in [
+            ("\x1b]7501;state=idle\x07", Some(Idle)),
+            ("\x1b]7501;state=working\x07", Some(Working)),
+            ("\x1b]7501;state=blocked:kind=question\x07", Some(Blocked)),
+            // A part of the program doesn't speak for the whole.
+            (
+                "\x1b]7501;state=working\x07\x1b]7501;state=error:id=build\x07\x1b]7501;state=clear:id=build\x07",
+                Some(Working),
+            ),
+            ("\x1b]7501;state=working\x07\x1b]7501;state=clear\x07", None),
+            ("\x1b]7501;state=working\x07\x1bc", None),
+            // The next prompt, as after a crash.
+            ("\x1b]7501;state=working\x07\x1b]133;A\x07", None),
+            ("\x1b]7501;state=blocked\x07\x1b]133;A\x07", None),
+            ("\x1b]7501;state=done\x07\x1b]133;A\x07", Some(Done)),
+            ("\x1b]7501;state=error\x07\x1b]133;A\x07", Some(Error)),
+            // The next command.
+            ("\x1b]7501;state=done\x07\x1b]133;A\x07\x1b]133;C\x07", None),
+        ] {
+            let (mut terminal, _) = session(&settings(Theme::default(), allow, allow));
+            terminal.vt_write(input.as_bytes());
+            let effects = SessionEffects::of(&mut terminal).unwrap();
+            assert_eq!(effects.program_state, want, "{input:?}");
+        }
     }
 
     #[test]

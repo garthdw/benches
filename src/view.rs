@@ -30,7 +30,7 @@ use crate::windows::{
 };
 use crate::workspace::{Project, Slot, Status, Tab, Workspace};
 use benches_core::config::{OptionAsAlt, Side};
-use benches_core::protocol::{Progress, ProgressKind};
+use benches_core::protocol::{ProgramState, Progress, ProgressKind};
 use benches_core::terminal_input::{Hover, PointerPhase, WheelInput};
 use benches_plugin::abbreviate_home;
 
@@ -81,6 +81,18 @@ static LOCK_ICON: Icon = Icon {
     name: "lock",
     view: 24.0,
     body: r#"<rect x="5" y="11" width="14" height="9.5" rx="2" fill="currentColor"/><path d="M8 11V8a4 4 0 0 1 8 0v3" fill="none" stroke="currentColor" stroke-width="1.8"/>"#,
+};
+
+static HALF_MOON_ICON: Icon = Icon {
+    name: "half-moon",
+    view: 24.0,
+    body: r#"<circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 3a9 9 0 0 0 0 18z" fill="currentColor"/>"#,
+};
+
+static ASTERISK_ICON: Icon = Icon {
+    name: "asterisk",
+    view: 24.0,
+    body: r#"<path d="M12 3v18M3 12h18M5.6 5.6l12.8 12.8M18.4 5.6L5.6 18.4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>"#,
 };
 
 fn background_color(background: Rgb) -> Color {
@@ -352,11 +364,11 @@ pub(crate) fn pill(
     key: String,
     label: &str,
     active: bool,
-    marker: Option<El>,
+    markers: impl IntoIterator<Item = El>,
 ) -> El {
     let medium = active.then(|| Span::new(0, label.len()).weight(500.0));
     let spans = medium.into_iter().collect();
-    reactive(theme, pill_spans(theme, key, label, active, marker, spans))
+    reactive(theme, pill_spans(theme, key, label, active, markers, spans))
 }
 
 /// A pill whose label is styled by `spans`.
@@ -365,14 +377,14 @@ pub(crate) fn pill_spans(
     key: String,
     label: &str,
     active: bool,
-    marker: Option<El>,
+    markers: impl IntoIterator<Item = El>,
     spans: Vec<Span>,
 ) -> El {
     button(theme, key, label, active)
         .px(PILL_PADDING)
         .py(4.0)
         .radius(PILL_RADIUS)
-        .children(marker)
+        .children(markers)
         .child(
             text(label.to_owned())
                 .color(theme.text)
@@ -531,6 +543,25 @@ fn progress_bar(theme: &tok::Theme, accent: Color, progress: Option<Progress>) -
             .fill(rune::color::oklcha(0.5, 0.0, 0.0, 0.3))
             .child(fill.h_full()),
     )
+}
+
+const PROGRAM_STATE_SIZE: f32 = 11.0;
+
+/// What the tab's program says it is doing. Programs such as Claude Code leave this symbol out of
+/// their titles for terminals that take their status.
+fn program_state_icon(theme: &tok::Theme, state: Option<ProgramState>) -> Option<El> {
+    let (shape, color) = match state? {
+        ProgramState::Working => (&HALF_MOON_ICON, theme.text),
+        ProgramState::Idle | ProgramState::Done => (&ASTERISK_ICON, theme.text),
+        ProgramState::Blocked => (&ASTERISK_ICON, warning()),
+        ProgramState::Error => (&ASTERISK_ICON, danger()),
+    };
+    let symbol = icon(shape, PROGRAM_STATE_SIZE).key(shape.name).color(color);
+    Some(if state == Some(ProgramState::Working) {
+        symbol.looping(LoopSpec::rotation(2.0).fps(AnimRate::DEFAULT_ICON_FPS))
+    } else {
+        symbol
+    })
 }
 
 fn status_dot(theme: &tok::Theme, tab: &Tab) -> El {
@@ -788,7 +819,12 @@ fn tab_strip(
                     key.clone(),
                     label,
                     active,
-                    attention_dot(accent, tab.session.attention()),
+                    [
+                        attention_dot(accent, tab.session.attention()),
+                        program_state_icon(theme, tab.program_state),
+                    ]
+                    .into_iter()
+                    .flatten(),
                 )
                 .children(progress_bar(theme, accent, tab.progress))
                 .children(digit_hint(state, theme, List::Tabs, index))
@@ -1174,7 +1210,12 @@ fn tray_bar(
                 key.clone(),
                 tab.label(),
                 open,
-                Some(status_dot(theme, tab)),
+                [
+                    Some(status_dot(theme, tab)),
+                    program_state_icon(theme, tab.program_state),
+                ]
+                .into_iter()
+                .flatten(),
             )
             .children(progress_bar(theme, accent, tab.progress))
             .max_w(TAB_MAX_WIDTH)
@@ -1766,6 +1807,21 @@ mod tests {
         runtime.frame(0.3);
         let after = drawn(&runtime, "progress-segment");
         assert!(after[0] > before[0], "{before:?} then {after:?}");
+    }
+
+    #[test]
+    fn a_tab_shows_what_its_program_says_it_is_doing() {
+        let mut runtime = workspace_runtime();
+        for (state, shown) in [
+            (None, [false, false]),
+            (Some(ProgramState::Working), [true, false]),
+            (Some(ProgramState::Done), [false, true]),
+        ] {
+            runtime.update(|app, _| app.workspace.projects[0].tabs[0].program_state = state);
+            settle(&mut runtime);
+            let icons = ["half-moon", "asterisk"].map(|key| runtime.presented(key).is_some());
+            assert_eq!(icons, shown, "{state:?}");
+        }
     }
 
     const NARROW: (f32, f32) = (620.0, 300.0);

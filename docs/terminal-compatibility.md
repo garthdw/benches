@@ -48,6 +48,7 @@ Benches handles what libghostty-vt parses, which is what Ghostty supports. Beyon
 | OSC 8 | Prints a hyperlink. |
 | OSC 9 and OSC 777 | Posts a [notification](in-the-terminal.md#notifications). |
 | OSC 9;4 | Shows progress in the tab. |
+| OSC 7501 | Shows a [symbol for the program's status](in-the-terminal.md) in the tab, and tells you when it's waiting for you. |
 | OSC 52 | Reads or sets the clipboard, as the [clipboard settings](configuration.md#terminal) allow. |
 | OSC 133 | Marks prompts, commands and their output, and says how a click moves the shell's cursor. |
 | Kitty graphics protocol | Draws images. |
