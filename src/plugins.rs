@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use anyhow::{Context as _, Result, anyhow, bail, ensure};
 use benches_core::LogErr;
-use benches_core::config::Paths;
+use benches_core::config::{Config, Paths};
 use benches_core::plugins::{self, Plugin};
 use benches_core::process::Cancel;
 use benches_platform::Link;
@@ -84,13 +84,11 @@ impl PluginCall {
 /// Finds the plugins in the bundled and user folders for every window.
 pub(crate) fn load_plugins(state: &mut State) {
     let Some(paths) = &state.paths else { return };
-    let config = &state.config;
-    let dirs = plugin_dirs(paths);
-    (state.fleet).load_plugins(&dirs, &config.disabled_plugins, config.shell.clone());
+    (state.fleet).load_plugins(&plugin_dirs(paths), &state.config);
 }
 
 /// The folders plugins are found in: the bundled ones, then the user's.
-fn plugin_dirs(paths: &Paths) -> Vec<PathBuf> {
+pub(crate) fn plugin_dirs(paths: &Paths) -> Vec<PathBuf> {
     let bundled = std::env::current_exe()
         .ok()
         .and_then(|exe| benches_platform::dirs::bundled_plugins_dir(&exe));
@@ -105,11 +103,16 @@ fn plugin_dirs(paths: &Paths) -> Vec<PathBuf> {
         .collect()
 }
 
-/// The plugins in `dirs`, as `plugins::discover` finds them, with why any were left out, which
-/// is logged.
-pub(crate) fn find_plugins(dirs: &[PathBuf], disabled: &[String]) -> (Vec<Plugin>, Vec<String>) {
-    let (found, errors) = plugins::discover(dirs, disabled);
-    let errors: Vec<String> = errors.iter().map(|error| format!("{error:#}")).collect();
+/// The plugins in `dirs` that `config` leaves on, with its settings for them, and why any plugin
+/// or setting was left out, which is logged.
+pub(crate) fn find_plugins(dirs: &[PathBuf], config: &Config) -> (Vec<Plugin>, Vec<String>) {
+    let (mut found, errors) = plugins::discover(dirs, &config.disabled_plugins);
+    let mut errors: Vec<String> = errors.iter().map(|error| format!("{error:#}")).collect();
+    for plugin in &mut found {
+        if let Some(settings) = config.plugin_settings.get(plugin.name()) {
+            errors.extend(plugin.configure(settings));
+        }
+    }
     for error in &errors {
         eprintln!("benches: plugin: {error}");
     }
@@ -170,7 +173,7 @@ fn invoke_from_cli(args: &[String], paths: &Paths, out: &mut impl std::io::Write
         eprintln!("benches: config: {error:#}");
     }
     let dirs = plugin_dirs(paths);
-    let (found, _) = find_plugins(&dirs, &config.disabled_plugins);
+    let (found, _) = find_plugins(&dirs, &config);
     let Some(plugin) = found.into_iter().find(|plugin| plugin.name() == name) else {
         if config.disabled_plugins.contains(name) {
             bail!("“{name}” is disabled in config.toml");
@@ -207,6 +210,7 @@ fn invoke_from_cli(args: &[String], paths: &Paths, out: &mut impl std::io::Write
             working_directory: config.working_directory.clone(),
             platform: std::env::consts::OS.to_owned(),
             projects: vec![info],
+            ..Context::default()
         },
         ..Request::new(plugins::next_request_id(), contribution.clone())
     };
@@ -409,8 +413,13 @@ fn fill_in(template: &str, values: &[(&str, &str)]) -> String {
     filled
 }
 
-/// The plugin commands offered here, ranked with the built-in ones.
-pub(crate) fn command_actions(plugins: &[Plugin], here: Here) -> Vec<Action> {
+/// The id `[keys]` takes for a plugin's command.
+pub(crate) fn command_id(plugin: &Plugin, command: &benches_plugin::CommandContribution) -> String {
+    format!("{}:{}", plugin.name(), command.id)
+}
+
+/// The plugin commands offered here, each with its id.
+pub(crate) fn command_actions(plugins: &[Plugin], here: Here) -> Vec<(String, Action)> {
     let mut actions = Vec::new();
     for plugin in plugins {
         for command in &plugin.manifest.commands {
@@ -419,7 +428,7 @@ pub(crate) fn command_actions(plugins: &[Plugin], here: Here) -> Vec<Action> {
             }
             let label = command.label.clone();
             // The manifest check leaves exactly one of `invoke` and `fill`.
-            actions.push(match &command.invoke {
+            let action = match &command.invoke {
                 Some(invoke) => Action::Plugin(PluginCall {
                     icon: command.icon,
                     ..PluginCall::new(
@@ -439,7 +448,8 @@ pub(crate) fn command_actions(plugins: &[Plugin], here: Here) -> Vec<Action> {
                         effects: vec![Effect::Fill { text }],
                     }
                 }
-            });
+            };
+            actions.push((command_id(plugin, command), action));
         }
     }
     actions
@@ -736,6 +746,8 @@ pub(crate) fn context(state: &State) -> Context {
         working_directory: state.config.working_directory.clone(),
         platform: std::env::consts::OS.to_owned(),
         projects: state.workspace.projects.iter().map(project_info).collect(),
+        // Each plugin's own go in as its request is sent.
+        ..Context::default()
     }
 }
 
@@ -1431,6 +1443,31 @@ printf '{{"id":%s,"subjects":[{{"folder":{{"path":"/dev"}}}},{{"folder":{{"path"
         let project = workspace.project().unwrap();
         assert_eq!(project.root, Path::new("/dev/feature"));
         assert_eq!(project.name, "feature");
+        assert!(!runtime.state.palette.open);
+    }
+
+    #[test]
+    fn a_shortcut_runs_a_plugins_command_and_shows_beside_its_row() {
+        let (_dir, mut runtime) = plugin_runtime();
+        let bind = |runtime: &mut Runtime<State>, id: &str| {
+            runtime.state.config.keys = [(id.to_owned(), "mod+alt+y".to_owned())].into();
+        };
+        bind(&mut runtime, "stub:list-command");
+        press_chord(&mut runtime, "mod+alt+y");
+        assert!(runtime.state.palette.open);
+        assert!(runtime.state.palette.page.is_some());
+        press(&mut runtime, Key::Escape, Mods::default());
+        press_command(&mut runtime, crate::keymap::Command::Palette);
+        press(
+            &mut runtime,
+            Key::Text("Browse stub".into()),
+            Mods::default(),
+        );
+        assert!(runtime.find("palette-shortcut").is_some());
+        press(&mut runtime, Key::Escape, Mods::default());
+
+        bind(&mut runtime, "missing:command");
+        press_chord(&mut runtime, "mod+alt+y");
         assert!(!runtime.state.palette.open);
     }
 

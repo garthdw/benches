@@ -1,7 +1,10 @@
-use anyhow::{Context as _, Result, bail, ensure};
+use std::fmt;
+
+use anyhow::{Result, bail, ensure};
 use rune::{Chord, ChordMod, Key, KeyEvent, KeyPlatform, Mods, Tx};
 
 use crate::app::{State, run_command};
+use crate::palette::run_plugin_command;
 use crate::reorder::List;
 use crate::workspace::Workspace;
 use benches_core::config::Config;
@@ -349,8 +352,49 @@ impl Command {
     }
 }
 
+/// Whether a `[keys]` id is a plugin's command, as `plugin:command`.
+pub(crate) fn is_plugin_command(id: &str) -> bool {
+    id.contains(':')
+}
+
+/// The shortcut `[keys]` gives the plugin command `id`, as `chord_hint` draws it.
+pub(crate) fn plugin_command_hint(config: &Config, id: &str) -> Option<String> {
+    (config.keys.get(id))
+        .map(|chord| chord_hint(chord))
+        .filter(|hint| !hint.is_empty())
+}
+
+/// Why `[keys]` can't give a command its chord.
+#[derive(Debug)]
+pub(crate) enum KeyError {
+    /// Both commands have `chord`.
+    Clash {
+        chord: String,
+        ids: [String; 2],
+    },
+    Refused {
+        id: String,
+        reason: String,
+    },
+}
+
+impl std::error::Error for KeyError {}
+
+impl fmt::Display for KeyError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Clash {
+                chord,
+                ids: [first, second],
+            } => write!(formatter, "[keys] {second}: {chord} already runs {first}"),
+            Self::Refused { id, reason } => write!(formatter, "[keys] {id}: {reason}"),
+        }
+    }
+}
+
 /// Checks `[keys]`: that it names commands, and that their chords can be pressed and clash
-/// neither with each other nor with the shortcuts that aren't commands'.
+/// neither with each other nor with the shortcuts that aren't commands'. A plugin's command goes
+/// unchecked, as its plugin may not be installed here.
 pub(crate) fn check_keys(config: &Config) -> Result<()> {
     let digits = [
         (TAB_DIGIT, "selects a tab"),
@@ -363,20 +407,25 @@ pub(crate) fn check_keys(config: &Config) -> Result<()> {
     let fixed = [(COPY, "copies"), (PASTE, "pastes")]
         .into_iter()
         .map(|(keys, does)| (keys.here().to_owned(), does));
-    let mut taken = fixed
+    let fixed = fixed
         .chain(digits)
-        .map(|(chord, does)| Ok((Chord::parse(&chord)?, does.to_owned())))
+        .map(|(chord, does)| Ok((Chord::parse(&chord)?, does)))
         .collect::<Result<Vec<_>>>()?;
+    let mut bound: Vec<(Chord, &str)> = Vec::new();
     let platform = KeyPlatform::current();
     for (id, text) in &config.keys {
         ensure!(
-            Command::from_id(id).is_some(),
+            Command::from_id(id).is_some() || is_plugin_command(id),
             "[keys] names no command “{id}”"
         );
         if text.is_empty() {
             continue;
         }
-        let chord = Chord::parse(text).with_context(|| format!("[keys] {id}"))?;
+        let refused = |reason: String| KeyError::Refused {
+            id: id.clone(),
+            reason,
+        };
+        let chord = Chord::parse(text).map_err(|error| refused(error.to_string()))?;
         ensure!(
             [
                 ChordMod::Primary,
@@ -386,15 +435,21 @@ pub(crate) fn check_keys(config: &Config) -> Result<()> {
             ]
             .iter()
             .any(|modifier| chord.has(*modifier)),
-            "[keys] {id}: {text} needs mod, ctrl, alt or super, as programs take the key alone"
+            refused(format!(
+                "{text} needs mod, ctrl, alt or super, as programs take the key alone"
+            ))
         );
-        if let Some((_, does)) = taken
-            .iter()
-            .find(|(other, _)| other.same_keys(&chord, platform))
-        {
-            bail!("[keys] {id}: {} already {does}", chord.label());
+        let same = |other: &Chord| other.same_keys(&chord, platform);
+        if let Some((_, does)) = fixed.iter().find(|(other, _)| same(other)) {
+            bail!(refused(format!("{} already {does}", chord.label())));
         }
-        taken.push((chord, format!("runs {id}")));
+        if let Some((_, other)) = bound.iter().find(|(other, _)| same(other)) {
+            bail!(KeyError::Clash {
+                chord: chord.label(),
+                ids: [(*other).to_owned(), id.clone()],
+            });
+        }
+        bound.push((chord, id));
     }
     Ok(())
 }
@@ -435,7 +490,10 @@ pub fn shortcut(state: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
             state.workspace.select_tab((digit - 1).min(last));
         }
     } else {
-        return false;
+        let bound = (state.config.keys.iter())
+            .find(|(id, chord)| is_plugin_command(id) && pressed(chord))
+            .map(|(id, _)| id.clone());
+        return bound.is_some_and(|id| run_plugin_command(state, &id, tx));
     }
     true
 }
@@ -564,6 +622,11 @@ mod tests {
                 "no command “toggle_drawr”",
             ),
             (&[("find", "mod+nope")], "invalid key chord: mod+nope"),
+            (&[("stub:list", "y")], "needs mod"),
+            (
+                &[("find", "mod+alt+y"), ("stub:list", "mod+alt+y")],
+                "already runs find",
+            ),
             (&[("find", "y")], "needs mod"),
             (&[("find", "shift+y")], "needs mod"),
             (&[("find", copy)], "already copies"),

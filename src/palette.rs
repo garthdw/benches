@@ -12,7 +12,9 @@ use rune::{
 
 use crate::app::{State, open_project, open_tab, open_tray, run_command, tray_action};
 use crate::jump;
-use crate::keymap::{COMMANDS, Command, chord_hint, field_shortcut};
+use crate::keymap::{
+    COMMANDS, Command, chord_hint, field_shortcut, is_plugin_command, plugin_command_hint,
+};
 use crate::panel::{PanelToggle, toggle_panel};
 use crate::plugins::{self, Here, PluginCall, ProjectFiles, QueryRows};
 use crate::row_icons::{command_icon, icon_of};
@@ -691,6 +693,7 @@ pub(crate) fn palette_actions(
         .map(|spec| (spec.label.to_owned(), Action::Command(spec.command)));
     let from_plugins = plugins::command_actions(plugins, here)
         .into_iter()
+        .map(|(_, action)| action)
         .chain(plugins::panel_actions(plugins, here))
         .map(|action| (action.label(&config.working_directory), action));
     let mut matched: Vec<(String, Action, Match)> = built_in
@@ -895,6 +898,28 @@ fn run_palette(state: &mut State, index: usize, tray: bool, tx: &mut Tx) {
 fn close_and_run(state: &mut State, action: &Action, tx: &mut Tx) {
     state.palette.open = false;
     run_action(state, action, tx);
+}
+
+/// Runs the plugin command that `[keys]` names `id`, or answers that it isn't offered here.
+pub(crate) fn run_plugin_command(state: &mut State, id: &str, tx: &mut Tx) -> bool {
+    state.palette.files.forget();
+    let plugins = state.fleet.plugins();
+    let offered = plugins::command_actions(&plugins, state.here());
+    let Some((_, action)) = offered.into_iter().find(|(offered, _)| offered == id) else {
+        return false;
+    };
+    run_action(state, &action, tx);
+    true
+}
+
+/// The plugin commands offered here that `[keys]` gives a shortcut, each with it.
+fn plugin_hints(state: &State, plugins: &[Plugin]) -> Vec<(Action, String)> {
+    if !state.config.keys.keys().any(|id| is_plugin_command(id)) {
+        return Vec::new();
+    }
+    (plugins::command_actions(plugins, state.here()).into_iter())
+        .filter_map(|(id, action)| Some((action, plugin_command_hint(&state.config, &id)?)))
+        .collect()
 }
 
 pub(crate) fn run_action(state: &mut State, action: &Action, tx: &mut Tx) {
@@ -1263,6 +1288,7 @@ pub(crate) fn view(state: &State, theme: &tok::Theme, accent: Color) -> Option<E
                 .palette
                 .selected
                 .min(rows.actions.len().saturating_sub(1));
+            let plugin_hints = plugin_hints(state, &plugins);
             rows.actions
                 .iter()
                 .enumerate()
@@ -1270,7 +1296,9 @@ pub(crate) fn view(state: &State, theme: &tok::Theme, accent: Color) -> Option<E
                     let is_selected = index == selected;
                     let hint = match action {
                         Action::Command(command) => command.hint(&state.config),
-                        _ => None,
+                        action => (plugin_hints.iter())
+                            .find(|(offered, _)| offered == action)
+                            .map(|(_, hint)| hint.clone()),
                     };
                     let alternative = (is_selected && !state.command_held)
                         .then(|| match action {

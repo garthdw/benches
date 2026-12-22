@@ -261,8 +261,9 @@ impl Fleet {
 
     /// Finds the plugins in `dirs`, reporting broken ones, then asks the login shell off the UI
     /// thread which have what they require, waking every window once it answers.
-    pub fn load_plugins(&self, dirs: &[PathBuf], disabled: &[String], shell: PathBuf) {
-        let (found, errors) = find_plugins(dirs, disabled);
+    pub fn load_plugins(&self, dirs: &[PathBuf], config: &Config) {
+        let (found, errors) = find_plugins(dirs, config);
+        let shell = config.shell.clone();
         let (sender, receiver) = mpsc::channel();
         let wakers = {
             let mut windows = self.0.borrow_mut();
@@ -683,6 +684,13 @@ mod tests {
     use std::cell::Cell;
     use std::sync::atomic::Ordering;
 
+    fn sh_config() -> Config {
+        Config {
+            shell: "/bin/sh".into(),
+            ..Config::default()
+        }
+    }
+
     #[test]
     fn loaded_plugins_wake_the_windows_without_waiting_for_a_poll() {
         let dir = benches_core::test_support::stub_plugin("name = \"stub\"\nexec = \"run\"\n", "");
@@ -690,11 +698,7 @@ mod tests {
         let (waker, wakes) = counting_waker();
         fleet.register(MAIN_WINDOW, waker);
         let before = fleet.plugin_generation();
-        fleet.load_plugins(
-            &[dir.path().to_owned()],
-            &[],
-            Path::new("/bin/sh").to_owned(),
-        );
+        fleet.load_plugins(&[dir.path().to_owned()], &sh_config());
         wait_until(
             std::time::Duration::from_secs(15),
             || "a wake once plugins load".to_owned(),
@@ -708,9 +712,12 @@ mod tests {
     fn a_newer_plugin_load_replaces_one_still_probing() {
         let dir = benches_core::test_support::stub_plugin("name = \"stub\"\nexec = \"run\"\n", "");
         let fleet = Fleet::default();
-        let shell = Path::new("/bin/sh").to_owned();
-        fleet.load_plugins(&[dir.path().to_owned()], &[], shell.clone());
-        fleet.load_plugins(&[dir.path().to_owned()], &["stub".to_owned()], shell);
+        fleet.load_plugins(&[dir.path().to_owned()], &sh_config());
+        let disabled = Config {
+            disabled_plugins: vec!["stub".to_owned()],
+            ..sh_config()
+        };
+        fleet.load_plugins(&[dir.path().to_owned()], &disabled);
         wait_until(
             std::time::Duration::from_secs(15),
             || "the newer load".to_owned(),
@@ -729,9 +736,8 @@ mod tests {
             "echo $$ > pid\nwhile read -r line; do :; done",
         );
         let fleet = Fleet::default();
-        let shell = Path::new("/bin/sh").to_owned();
         let load = || {
-            fleet.load_plugins(&[dir.path().to_owned()], &[], shell.clone());
+            fleet.load_plugins(&[dir.path().to_owned()], &sh_config());
             wait_until(
                 std::time::Duration::from_secs(15),
                 || "plugins to load".to_owned(),
@@ -744,7 +750,7 @@ mod tests {
         load();
         let request = benches_plugin::Request::new(plugins::next_request_id(), "start");
         let started = plugins::invoke(
-            &shell,
+            Path::new("/bin/sh"),
             &fleet.plugins()[0],
             &request,
             std::time::Duration::from_millis(100),

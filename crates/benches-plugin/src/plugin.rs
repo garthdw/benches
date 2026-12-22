@@ -9,7 +9,7 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 pub use benches_platform::command::{self, Cancel};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Map, Value};
 
 pub const PROTOCOL_VERSION: u32 = 1;
 
@@ -42,6 +42,79 @@ pub struct Manifest {
     pub providers: Vec<ProviderContribution>,
     #[serde(default, rename = "panel")]
     pub panels: Vec<PanelContribution>,
+    #[serde(default, rename = "setting")]
+    pub settings: Vec<SettingContribution>,
+}
+
+/// A setting that the user gives in the plugin's table of `config.toml`, `[plugins.<name>]`, or
+/// on its page of the settings window. Every request carries its value.
+#[derive(Clone, Debug, Deserialize, JsonSchema, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct SettingContribution {
+    /// The setting's name in the plugin's table.
+    pub key: String,
+    pub title: String,
+    /// What it does, shown under the title.
+    pub description: Option<String>,
+    #[serde(rename = "type")]
+    pub kind: SettingKind,
+    /// What applies until the user sets it.
+    pub default: Value,
+    /// What a `choice` may be.
+    #[serde(default)]
+    pub choices: Vec<String>,
+    /// The least an `integer` may be.
+    pub min: Option<i64>,
+    /// The most an `integer` may be.
+    pub max: Option<i64>,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum SettingKind {
+    Bool,
+    String,
+    Integer,
+    /// One of `choices`.
+    Choice,
+    /// A list of strings.
+    List,
+}
+
+impl SettingContribution {
+    /// Why the setting can't be `value`.
+    pub fn check(&self, value: &Value) -> Result<(), String> {
+        let (takes, needs) = match self.kind {
+            SettingKind::Bool => (value.is_boolean(), "true or false".to_owned()),
+            SettingKind::String => (value.is_string(), "text".to_owned()),
+            SettingKind::Integer => {
+                let takes = value.as_i64().is_some_and(|number| {
+                    self.min.is_none_or(|min| number >= min)
+                        && self.max.is_none_or(|max| number <= max)
+                });
+                let range = match (self.min, self.max) {
+                    (Some(min), Some(max)) => format!(" from {min} to {max}"),
+                    (Some(min), None) => format!(" of at least {min}"),
+                    (None, Some(max)) => format!(" of at most {max}"),
+                    (None, None) => String::new(),
+                };
+                (takes, format!("a whole number{range}"))
+            }
+            SettingKind::Choice => (
+                (value.as_str()).is_some_and(|value| self.choices.iter().any(|one| one == value)),
+                format!("one of {}", self.choices.join(", ")),
+            ),
+            SettingKind::List => (
+                (value.as_array()).is_some_and(|items| items.iter().all(Value::is_string)),
+                "a list of text".to_owned(),
+            ),
+        };
+        if takes {
+            Ok(())
+        } else {
+            Err(format!("Needs {needs}"))
+        }
+    }
 }
 
 /// A panel docked beside the terminals, which the plugin draws by pushing views while it is
@@ -287,6 +360,9 @@ pub struct Context {
     /// `macos` or `linux`.
     pub platform: String,
     pub projects: Vec<ProjectInfo>,
+    /// Each of the plugin's settings, by its key.
+    #[serde(default)]
+    pub settings: Map<String, Value>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
@@ -907,6 +983,37 @@ tray = "just {arg}"
         let error =
             toml::from_str::<Manifest>("name = \"x\"\nexec = \"x\"\nsandbox = true").unwrap_err();
         assert!(error.to_string().contains("sandbox"), "{error}");
+    }
+
+    #[test]
+    fn a_setting_takes_only_values_of_its_type() {
+        let takes = |rest: &str, value: Value| {
+            let text = format!("key = \"x\"\ntitle = \"X\"\n{rest}");
+            let setting: SettingContribution = toml::from_str(&text).unwrap();
+            setting.check(&value)
+        };
+        let json = |text: &str| serde_json::from_str::<Value>(text).unwrap();
+        let refused = |needs: &str| Err(format!("Needs {needs}"));
+        let bool = "type = \"bool\"\ndefault = true";
+        assert_eq!(takes(bool, json("false")), Ok(()));
+        assert_eq!(takes(bool, json("1")), refused("true or false"));
+        let string = "type = \"string\"\ndefault = \"\"";
+        assert_eq!(takes(string, json("\"a\"")), Ok(()));
+        assert_eq!(takes(string, json("1")), refused("text"));
+        let integer = "type = \"integer\"\ndefault = 3\nmin = 1\nmax = 5";
+        assert_eq!(takes(integer, json("5")), Ok(()));
+        for wrong in ["6", "0", "2.5", "\"3\""] {
+            assert_eq!(
+                takes(integer, json(wrong)),
+                refused("a whole number from 1 to 5")
+            );
+        }
+        let choice = "type = \"choice\"\ndefault = \"a\"\nchoices = [\"a\", \"b\"]";
+        assert_eq!(takes(choice, json("\"b\"")), Ok(()));
+        assert_eq!(takes(choice, json("\"c\"")), refused("one of a, b"));
+        let list = "type = \"list\"\ndefault = []";
+        assert_eq!(takes(list, json("[\"a\"]")), Ok(()));
+        assert_eq!(takes(list, json("[1]")), refused("a list of text"));
     }
 
     #[test]
