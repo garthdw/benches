@@ -178,6 +178,14 @@
         "null"
       ]
     },
+    "keys": {
+      "additionalProperties": {
+        "type": "string"
+      },
+      "default": {},
+      "description": "Shortcuts for Benches' commands, such as `toggle_drawer = \"mod+shift+d\"`, where `mod` is ⌘\non macOS and Ctrl on Linux. An empty value takes a command's shortcut away.",
+      "type": "object"
+    },
     "notify-on-command-finish": {
       "description": "Whether a command finishing out of sight marks its tab: `never`, or `unfocused` or\n`always`, which mean the same here as a tab in view needs no mark. Falls back to Ghostty's\n`notify-on-command-finish`, then `never`.",
       "type": [

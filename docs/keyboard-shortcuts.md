@@ -9,6 +9,8 @@ weight: 60
 
 On Linux, Benches' shortcuts add Shift to the Ctrl chord, so that plain Ctrl chords such as Ctrl+C reach the terminal. These keys never reach the program in the terminal.
 
+To change a command's shortcut, or give one to a command without any, use the [`[keys]` table](configuration.md#keyboard-shortcuts) of the config file.
+
 ## Commands
 
 Each of these is also a row in the [command centre](command-centre.md).
@@ -64,3 +66,34 @@ Benches sends the keys that shells use for these macOS text-editing keys:
 | `⌘⌫` | Delete to the start of the line. |
 | `⌘←` `⌘→` | Move to the start or end of the line. |
 | `⌥←` `⌥→` | Move back or forward a word. |
+
+## Command ids
+
+The `[keys]` table and [plugins](plugins/reference.md) name Benches' commands by these ids:
+
+| Id | Command |
+|----|---------|
+| `new_shell` | New shell tab |
+| `toggle_git` | Toggle git |
+| `open_project` | Open project… |
+| `change_folder` | Change project folder… |
+| `move_tab_to_new_window` | Move tab to new window |
+| `move_to_new_window` | Move project to new window |
+| `move_to_main_window` | Move project to main window |
+| `merge_into_main` | Merge window into main |
+| `palette` | Command centre |
+| `find` | Find in scrollback |
+| `toggle_sidebar` | Toggle sidebar |
+| `toggle_drawer` | Toggle drawer |
+| `toggle_secure_input` | Toggle secure keyboard entry |
+| `close_tab` | Close tab |
+| `zoom_in` | Zoom in |
+| `zoom_out` | Zoom out |
+| `zoom_reset` | Reset zoom |
+| `prev_tab` | Previous tab |
+| `next_tab` | Next tab |
+| `prev_prompt` | Jump to previous prompt |
+| `next_prompt` | Jump to next prompt |
+| `select_all` | Select all |
+| `select_last_output` | Select last command output |
+| `reload_config` | Reload config |

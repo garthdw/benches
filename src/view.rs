@@ -360,8 +360,10 @@ pub(crate) fn pill_spans(
 }
 
 /// A tooltip naming `command`, with its shortcut.
-fn command_help(button: El, command: Command) -> El {
-    button.help(command.label()).help_keys(command.hint())
+fn command_help(state: &State, button: El, command: Command) -> El {
+    button
+        .help(command.label())
+        .help_keys(command.hint(&state.config))
 }
 
 fn attention_dot(accent: Color, attention: Attention) -> Option<El> {
@@ -649,7 +651,7 @@ fn tab_strip(
         .role("button")
         .label(toggle_action)
         .help(toggle_action)
-        .help_keys(Command::ToggleSidebar.hint())
+        .help_keys(Command::ToggleSidebar.hint(&state.config))
         .padding(6.0)
         .radius(6.0)
         .child(
@@ -666,7 +668,7 @@ fn tab_strip(
         .on_press(|state: &mut State| state.sidebar_hidden = !state.sidebar_hidden);
     let new_tab = state.workspace.project().map(|_| {
         let new_tab = pill(theme, "new-tab".to_owned(), "+", false, None);
-        command_help(new_tab, Command::NewShell)
+        command_help(state, new_tab, Command::NewShell)
             .on_press(|state: &mut State, tx: &mut Tx| run_command(state, Command::NewShell, tx))
     });
     row()
@@ -959,7 +961,13 @@ fn focus_overlays(state: &State, theme: &tok::Theme) -> Vec<El> {
     overlays
 }
 
-fn tray_bar(project: &Project, theme: &tok::Theme, accent: Color, opacity: f32) -> Option<El> {
+fn tray_bar(
+    state: &State,
+    project: &Project,
+    theme: &tok::Theme,
+    accent: Color,
+    opacity: f32,
+) -> Option<El> {
     (!project.tray.is_empty()).then(|| {
         let chips = project.tray.iter().enumerate().map(|(index, tab)| {
             let key = format!("chip-{index}");
@@ -997,6 +1005,7 @@ fn tray_bar(project: &Project, theme: &tok::Theme, accent: Color, opacity: f32) 
             .children(chips)
             .child(
                 command_help(
+                    state,
                     pill(theme, "tray-new".to_owned(), "+", false, None),
                     Command::Palette,
                 )
@@ -1315,10 +1324,10 @@ pub(crate) fn view(state: &State, cx: &mut Cx<State>) -> El {
                 .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
                 .center()
                 .child(
-                    text(format!(
-                        "Open a folder with {}, or drop one here",
-                        Command::OpenProject.hint().unwrap_or_default()
-                    ))
+                    text(match Command::OpenProject.hint(&state.config) {
+                        Some(hint) => format!("Open a folder with {hint}, or drop one here"),
+                        None => "Drop a folder here to open it".to_owned(),
+                    })
                     .color(theme.text_secondary),
                 ),
         );
@@ -1382,7 +1391,7 @@ pub(crate) fn view(state: &State, cx: &mut Cx<State>) -> El {
         tab_overlays = focus_overlays;
     }
     let opacity = state.config.background_opacity;
-    let tray_bar = project.and_then(|project| tray_bar(project, &theme, accent, opacity));
+    let tray_bar = project.and_then(|project| tray_bar(state, project, &theme, accent, opacity));
     let drawer =
         project.map(|project| drawer(state, &theme, project, tray_bar.is_some(), drawer_overlays));
     let overlay = project
@@ -1504,7 +1513,10 @@ mod tests {
     fn assert_help(runtime: &Runtime<State>, key: &str, label: &str, command: Command) {
         let help = help_by_key(runtime, key).unwrap_or_default();
         assert!(help.starts_with(label), "{key}: {help:?}");
-        assert!(help.ends_with(&command.hint().unwrap()), "{key}: {help:?}");
+        assert!(
+            help.ends_with(&command.hint(&runtime.state.config).unwrap()),
+            "{key}: {help:?}"
+        );
     }
 
     #[test]

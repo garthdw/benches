@@ -11,6 +11,7 @@ use crate::app::{
     window_app,
 };
 use crate::drag::Arriving;
+use crate::keymap::check_keys;
 use crate::plugins::{find_plugins, load_plugins};
 use crate::view::dark_chrome;
 use crate::workspace::{Project, SavedWorkspace, Slot};
@@ -88,10 +89,13 @@ struct Entry {
     reveal: Option<Rc<dyn Fn(u64)>>,
     flash: Option<Rc<dyn Fn()>>,
     ask_to_quit: Option<Rc<dyn Fn()>>,
+    configured: Option<Configured>,
     inbox: Vec<Project>,
     /// A config reloaded in another window, for this one to take on its next poll.
     config: Option<Config>,
 }
+
+type Configured = Rc<dyn Fn(&Config)>;
 
 impl Fleet {
     pub fn reserve_window(&self) -> WindowId {
@@ -137,6 +141,24 @@ impl Fleet {
         let flash = (self.0.borrow().entries.get(&window)).and_then(|entry| entry.flash.clone());
         if let Some(flash) = flash {
             flash();
+        }
+    }
+
+    /// `configured` applies a config to what the window keeps outside its state.
+    pub fn on_config(&self, window: WindowId, configured: impl Fn(&Config) + 'static) {
+        self.0
+            .borrow_mut()
+            .entries
+            .entry(window)
+            .or_default()
+            .configured = Some(Rc::new(configured));
+    }
+
+    fn configured(&self, window: WindowId, config: &Config) {
+        let configured =
+            (self.0.borrow().entries.get(&window)).and_then(|entry| entry.configured.clone());
+        if let Some(configured) = configured {
+            configured(config);
         }
     }
 
@@ -405,12 +427,11 @@ fn open_in_new_window(state: &State, project: Project, position: Option<(i32, i3
     let window = state.fleet.reserve_window();
     state.fleet.send(window, project);
     let (config, paths) = (state.config.clone(), state.paths.clone());
-    let transparent = config.background_opacity < 1.0;
     let app = window_app(
         &state.fleet,
         window,
         WINDOW_SIZE,
-        transparent,
+        &state.config,
         move |state| {
             state.config = config;
             state.paths = paths;
@@ -514,10 +535,15 @@ pub(crate) fn tab_strays(state: &State, screen: Option<(i32, i32)>) -> bool {
 /// The config at launch, read before any window opens, as it decides whether they are
 /// transparent. A config.toml that fails falls back to the defaults, with the reason.
 pub(crate) fn load_config(paths: Option<&Paths>) -> (Config, Option<anyhow::Error>) {
-    paths.map_or_else(
-        || (default_config(), None),
-        |paths| Config::load(paths, default_config()),
-    )
+    let Some(paths) = paths else {
+        return (default_config(), None);
+    };
+    let (mut config, error) = Config::load(paths, default_config());
+    let error = error.or_else(|| check_keys(&config).err());
+    if error.is_some() {
+        config.keys.clear();
+    }
+    (config, error)
 }
 
 /// Starts a window on the config `load_config` read, saying why config.toml was skipped.
@@ -547,7 +573,9 @@ pub(crate) enum ReloadToast {
 /// this window says why; one that applies, this window says so with a toast.
 pub(crate) fn reload_config(state: &mut State, tx: &mut Tx) {
     let Some(paths) = &state.paths else { return };
-    match Config::reload(paths, default_config()) {
+    let reloaded = Config::reload(paths, default_config())
+        .and_then(|config| check_keys(&config).map(|()| config));
+    match reloaded {
         Ok(config) => {
             report_config_error(state, None);
             state.fleet.share_config(state.window, &config);
@@ -596,6 +624,7 @@ fn apply_config(state: &mut State, config: Config, tx: &mut Tx) {
         tab.session.configure(&config, state.dark);
     }
     tx.set_window_transparent(config.background_opacity < 1.0);
+    state.fleet.configured(state.window, &config);
     state.config = config;
 }
 
@@ -843,6 +872,47 @@ mod tests {
                 .as_deref()
                 .is_some_and(|error| error.contains("shel"))
         );
+    }
+
+    #[test]
+    fn bad_keys_at_launch_keep_the_default_shortcuts_and_the_other_settings() {
+        let root = tempfile::tempdir().unwrap();
+        let paths = Paths::under(root.path());
+        std::fs::create_dir_all(&paths.dir).unwrap();
+        let text = "git-command = \"gitui\"\n[keys]\nfind = \"mod+c+c\"\n";
+        std::fs::write(paths.dir.join("config.toml"), text).unwrap();
+        let (config, error) = load_config(Some(&paths));
+        assert!(error.is_some_and(|error| format!("{error:#}").contains("[keys] find")));
+        assert_eq!(config.git_command(), Some("gitui"));
+        assert_eq!(
+            Command::Find.chord(&config),
+            Command::Find.chord(&default_config())
+        );
+    }
+
+    #[test]
+    fn reloading_keys_changes_the_shortcuts_unless_they_are_bad() {
+        let mut runtime = workspace_runtime();
+        let root = tempfile::tempdir().unwrap();
+        let paths = Paths::under(root.path());
+        std::fs::create_dir_all(&paths.dir).unwrap();
+        runtime.state.paths = Some(paths.clone());
+        let told = Rc::new(Cell::new(0));
+        runtime.state.fleet.on_config(MAIN_WINDOW, {
+            let told = told.clone();
+            move |_| told.set(told.get() + 1)
+        });
+        let mut reload = |text: &str| {
+            std::fs::write(paths.dir.join("config.toml"), text).unwrap();
+            runtime.update(reload_config);
+            let state = &runtime.state;
+            let chord = Command::Find.chord(&state.config).unwrap().to_string();
+            (chord, state.config_error.is_some())
+        };
+        let rebound = ("mod+alt+y".to_owned(), false);
+        assert_eq!(reload("[keys]\nfind = \"mod+alt+y\"\n"), rebound);
+        assert_eq!(reload("[keys]\nfind = \"y\"\n"), (rebound.0, true));
+        assert_eq!(told.get(), 1, "the menu hears of applied configs only");
     }
 
     #[test]

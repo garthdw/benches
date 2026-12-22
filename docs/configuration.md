@@ -83,6 +83,30 @@ The `[font]` table takes Ghostty's syntax, and each setting falls back to Ghostt
 |---------|---------|-------------|
 | `disabled` | `[]` | The names of [plugins](plugins/_index.md) to leave out, such as `worktrunk` or `places`. |
 
+## Keyboard shortcuts
+
+| Setting | Default | Description |
+|---------|---------|-------------|
+| `keys` | | The `[keys]` table, which gives commands other shortcuts. |
+
+Each line of the `[keys]` table names a command by its [id](keyboard-shortcuts.md#command-ids):
+
+```toml
+[keys]
+toggle_drawer = "mod+shift+d"
+find = "ctrl+alt+f"
+toggle_git = ""
+```
+
+A shortcut is a key after the modifiers to hold, joined with `+`:
+
+- The modifiers are `mod`, `ctrl`, `alt`, `shift` and `super`. `mod` is `⌘` on macOS and Ctrl on Linux. Use at least one besides `shift`, as programs in the terminal take the other keys.
+- The key is the character that it types without Shift, such as `d` or `[`, or a name, such as `enter`, `up`, `pagedown` or `f5`.
+
+An empty value takes the command's shortcut away. A shortcut that another command has by default moves to the command that you give it to. Two lines can't share a shortcut. A line can't take the shortcut to copy, to paste, or to select a tab or project by its number either.
+
+On Linux, a plain Ctrl shortcut, such as `ctrl+r`, no longer reaches the programs in the terminal.
+
 ## Files and git
 
 | Setting | Default | Description |

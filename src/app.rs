@@ -1176,15 +1176,15 @@ pub(crate) fn on_ime(state: &mut State, ime: &Ime, tx: &mut Tx) -> bool {
 }
 
 /// In the app menu, after About. The palette's chord reaches `on_key` first, so it reloads once.
-fn reload_menu_item() -> MenuItem<State> {
+fn reload_menu_item(config: &config::Config) -> MenuItem<State> {
     let item = MenuItem::new("Reload Config", |state: &mut State, tx: &mut Tx| {
         reload_config(state, tx);
     })
     .id("reload-config")
     .keys_first();
     let shortcut = Command::ReloadConfig
-        .chord()
-        .and_then(|chord| chord.parse().log_err("reload config shortcut"));
+        .chord(config)
+        .and_then(|chord| chord.to_string().parse().log_err("reload config shortcut"));
     match shortcut {
         Some(shortcut) => item.key_equivalent(shortcut),
         None => item,
@@ -1194,13 +1194,14 @@ fn reload_menu_item() -> MenuItem<State> {
 /// A new window's size in points, unless `--window-size` sets the main window's.
 pub(crate) const WINDOW_SIZE: (f32, f32) = (960.0, 640.0);
 
-/// One window's app, with its state made by `init`. Only a `transparent` window can draw a
-/// translucent background; `windows::apply_config` switches it when the config changes.
+/// One window's app, with its state made by `init`. Only a transparent window can draw the
+/// translucent background `config` may ask for; `windows::apply_config` switches it when the
+/// config changes.
 pub(crate) fn window_app(
     fleet: &Fleet,
     window: WindowId,
     size: (f32, f32),
-    transparent: bool,
+    config: &config::Config,
     configure: impl FnOnce(&mut State) + 'static,
 ) -> App<State> {
     let spec = AppSpec::<State> {
@@ -1224,7 +1225,7 @@ pub(crate) fn window_app(
             configure(&mut state);
             state
         })
-        .transparent(transparent)
+        .transparent(config.background_opacity < 1.0)
         // The native appearance follows the theme's, which `poll` sets; until then, the default theme's.
         .color_scheme(ColorScheme::Dark)
         // Otherwise macOS moves the window when a tab is dragged.
@@ -1250,7 +1251,7 @@ pub(crate) fn window_app(
                 tx.live_only();
             }
         })
-        .menu_item(reload_menu_item())
+        .menu_item(reload_menu_item(config))
         .on_placement(|state, placement, _| {
             state.placement = Some(placement);
             false
@@ -1268,6 +1269,14 @@ pub(crate) fn window_app(
             }
         });
     let handle = app.handle();
+    fleet.on_config(window, {
+        let handle = handle.clone();
+        move |config| match handle.set_menu([reload_menu_item(config)]) {
+            // Only macOS shows the menu.
+            Ok(()) | Err(rune::MenuError::Unsupported) => {}
+            Err(error) => eprintln!("benches: update the menu: {error}"),
+        }
+    });
     fleet.on_ask_to_quit(window, {
         let handle = handle.clone();
         move || {
@@ -1757,7 +1766,7 @@ mod tests {
     #[test]
     fn select_all_then_copy_takes_everything_the_program_printed() {
         let (mut runtime, clipboard) = printed(FIRST_SECOND, "second");
-        runtime.key(chord_event(Command::SelectAll.chord().unwrap()));
+        press_command(&mut runtime, Command::SelectAll);
         runtime.key(chord_event(COPY.here()));
         wait_for_copy(&mut runtime, &clipboard, "first\nsecond");
     }
@@ -2206,7 +2215,7 @@ mod tests {
             &Fleet::default(),
             MAIN_WINDOW,
             WINDOW_SIZE,
-            false,
+            &default_config(),
             |state| {
                 show_workspace_scene(state);
                 state.started = true;
@@ -2645,7 +2654,7 @@ mod tests {
         let mut state = workspace_state();
         let mut tx = Tx::default();
         for command in [Command::PrevPrompt, Command::NextPrompt] {
-            let event = chord_event(command.chord().unwrap());
+            let event = command_event(&state.config, command);
             assert!(on_key(&mut state, &event, &mut tx));
             let plain = KeyEvent {
                 key: event.key.clone(),
@@ -2653,7 +2662,7 @@ mod tests {
             };
             assert!(!shortcut(&mut state, &plain, &mut tx));
         }
-        assert_eq!(Command::SelectLastOutput.chord(), None);
+        assert_eq!(Command::SelectLastOutput.chord(&state.config), None);
     }
 
     fn tray_runtime() -> Runtime<State> {
