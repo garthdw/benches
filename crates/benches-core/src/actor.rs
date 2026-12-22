@@ -42,6 +42,14 @@ use crate::{LogErr, Waker};
 const RESIZE_SETTLE: Duration = Duration::from_millis(100);
 /// Later than `RESIZE_SETTLE`, so background tabs' programs reprint after the shown one has.
 const BACKGROUND_RESIZE_SETTLE: Duration = Duration::from_millis(400);
+/// How long after a resize a program's output counts as its redraw. Shells rerun their prompt
+/// first, which can be slow.
+const REDRAW_WINDOW: Duration = Duration::from_millis(500);
+/// How long a redraw's output must pause before it shows. Shells write one in pieces well under a
+/// millisecond apart.
+const REDRAW_GAP: Duration = Duration::from_millis(3);
+/// The longest a redraw that never pauses, such as a flood, goes without showing.
+const REDRAW_LIMIT: Duration = Duration::from_millis(24);
 const HOLD_TIMEOUT: Duration = Duration::from_secs(1);
 const PASTE_WAIT: Duration = Duration::from_millis(500);
 const BLINK: Duration = Duration::from_millis(530);
@@ -119,6 +127,34 @@ impl ResizeDebounce {
         self.due = None;
         self.applied = self.pending.take();
         self.applied
+    }
+}
+
+/// Holds frames while a program redraws after a resize. Shells return the cursor to the start of the
+/// line before they rewrite the prompt, and a frame between the two makes it jump there and back.
+#[derive(Default)]
+struct RedrawSettle {
+    window_end: Option<Instant>,
+    /// When the first output not yet shown arrived.
+    started: Option<Instant>,
+    due: Option<Instant>,
+}
+
+impl RedrawSettle {
+    fn resized(&mut self, now: Instant) {
+        self.window_end = Some(now + REDRAW_WINDOW);
+    }
+
+    fn output(&mut self, now: Instant) {
+        if self.window_end.is_some_and(|end| now < end) {
+            let started = *self.started.get_or_insert(now);
+            self.due = Some((now + REDRAW_GAP).min(started + REDRAW_LIMIT));
+        }
+    }
+
+    fn shown(&mut self) {
+        self.started = None;
+        self.due = None;
     }
 }
 
@@ -208,6 +244,7 @@ impl Actor {
             waker: self.waker.clone(),
             generation: 0,
             next_frame: Instant::now(),
+            redraw: RedrawSettle::default(),
             hold_started: None,
             presentation: Presentation::default(),
             next_blink: None,
@@ -222,7 +259,7 @@ impl Actor {
                 let mut publisher = publisher.borrow_mut();
                 publisher.hold_started = held.then(Instant::now);
                 // Keep the finished frame from before the hold, or a program that redraws constantly looks frozen.
-                if held && publisher.visible() && Instant::now() >= publisher.next_frame {
+                if held && publisher.visible() && Instant::now() >= publisher.frame_due() {
                     publisher.publish_logged(terminal);
                 }
             }
@@ -287,6 +324,7 @@ impl Actor {
                 recv(self.output) -> bytes => match bytes {
                     Ok(bytes) => {
                         terminal.vt_write(&bytes);
+                        publisher.borrow_mut().redraw.output(Instant::now());
                         input.prompt_marks.read(&bytes);
                         let reported = std::mem::take(&mut SessionEffects::of(&mut terminal)?.reported);
                         for event in reported.clipboard {
@@ -574,7 +612,11 @@ impl Actor {
                 input.surface = Some(surface);
                 // Without a surface there was no hover, so tracking that began earlier shows now.
                 self.update_hover(&mut input, &terminal, mods, publisher.borrow().visible());
-                publisher.borrow_mut().presentation.metrics = surface.metrics;
+                {
+                    let mut publisher = publisher.borrow_mut();
+                    publisher.presentation.metrics = surface.metrics;
+                    publisher.redraw.resized(Instant::now());
+                }
                 dirty = true;
             }
             let mut publisher = publisher.borrow_mut();
@@ -629,7 +671,7 @@ impl Actor {
             }
             // A selection must track the pointer even while a program is holding its frame.
             let held = publisher.hold_started.is_some() && !input.selecting;
-            if dirty && !held && publisher.visible() && Instant::now() >= publisher.next_frame {
+            if dirty && !held && publisher.visible() && Instant::now() >= publisher.frame_due() {
                 if let Some((highlights, found)) =
                     terminal.cols().log_err("read columns").and_then(|cols| {
                         searcher
@@ -719,6 +761,7 @@ struct Publisher {
     waker: Waker,
     generation: u64,
     next_frame: Instant,
+    redraw: RedrawSettle,
     hold_started: Option<Instant>,
     presentation: Presentation,
     next_blink: Option<Instant>,
@@ -735,10 +778,17 @@ impl Publisher {
         self.visible() && self.presentation.focused
     }
 
+    /// When the next frame may be published.
+    fn frame_due(&self) -> Instant {
+        self.redraw
+            .due
+            .map_or(self.next_frame, |due| due.max(self.next_frame))
+    }
+
     fn deadline(&self, dirty: bool, now: Instant) -> Instant {
         let deadline = match self.hold_started {
             Some(started) => started + HOLD_TIMEOUT,
-            None if dirty && self.visible() => self.next_frame,
+            None if dirty && self.visible() => self.frame_due(),
             None => now + Duration::from_secs(3600),
         };
         self.next_blink
@@ -789,6 +839,7 @@ impl Publisher {
     fn publish(&mut self, terminal: &Terminal<'_>) -> Result<()> {
         let now = Instant::now();
         self.next_frame = now + FRAME;
+        self.redraw.shown();
         let Some(grid) = self
             .builder
             .build(terminal, self.generation + 1, self.presentation)?
@@ -881,6 +932,7 @@ mod tests {
             waker: Arc::new(|| {}),
             generation: 0,
             next_frame: now,
+            redraw: RedrawSettle::default(),
             hold_started: None,
             presentation: Presentation::default(),
             next_blink: None,
@@ -1022,6 +1074,39 @@ mod tests {
         assert!(publisher.next_frame >= started + FRAME);
         publisher.publish(&terminal).unwrap();
         assert!(publisher.next_frame <= Instant::now());
+    }
+    #[test]
+    fn a_redraw_after_a_resize_shows_once_its_output_pauses() {
+        let resized = Instant::now();
+        let mut publisher = idle_publisher(resized);
+        publisher.redraw.resized(resized);
+        let first = resized + Duration::from_millis(10);
+        publisher.redraw.output(first);
+        let rest = first + Duration::from_millis(1);
+        publisher.redraw.output(rest);
+        assert_eq!(publisher.deadline(true, rest), rest + REDRAW_GAP);
+        publisher.publish(&new_terminal(10, 2).unwrap()).unwrap();
+        assert_eq!(publisher.frame_due(), publisher.next_frame);
+    }
+    #[test]
+    fn a_flood_after_a_resize_still_shows() {
+        let resized = Instant::now();
+        let mut publisher = idle_publisher(resized);
+        publisher.redraw.resized(resized);
+        for millisecond in 0..100 {
+            publisher
+                .redraw
+                .output(resized + Duration::from_millis(millisecond));
+        }
+        assert_eq!(publisher.frame_due(), resized + REDRAW_LIMIT);
+    }
+    #[test]
+    fn output_long_after_a_resize_shows_at_once() {
+        let resized = Instant::now();
+        let mut publisher = idle_publisher(resized);
+        publisher.redraw.resized(resized);
+        publisher.redraw.output(resized + REDRAW_WINDOW);
+        assert_eq!(publisher.frame_due(), resized);
     }
     #[test]
     fn a_held_frame_sleeps_until_the_hold_deadline() {
