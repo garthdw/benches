@@ -65,7 +65,7 @@ flowchart TB
 
 ## Fonts
 
-- **`font.rs`** handles face choice, Ghostty's metrics, run shaping and constraint placement, over a private `Backend` trait. It rasterises whole-cell premultiplied RGBA bitmaps in device pixels. Each private-use icon comes from the first font that has it (`icon_face`). A glyph with any pixel whose `rgb != alpha` counts as colour, so font smoothing must stay off. The atlas resets when the scale changes.
+- **`font.rs`** handles face choice, Ghostty's metrics, run shaping and constraint placement, over a private `Backend` trait. It rasterises whole-cell premultiplied RGBA bitmaps in device pixels. Cells round to the nearest pixel, as Ghostty's do, so a glyph can overhang its cell by a fraction of one. Each private-use icon comes from the first font that has it (`icon_face`). A glyph with any pixel whose `rgb != alpha` counts as colour, so font smoothing must stay off. The atlas resets when the scale changes.
 - **`coretext.rs`** (macOS) and **`swash.rs`** (Linux, or macOS with the `swash` feature) are the backends. CoreText falls back through `CTLine`.
 - The **swash** backend finds fonts with fontique, shapes with harfrust and draws with swash. It falls back for each grapheme cluster: the emoji font, the script's fallback, the generic families, every family, then a monochrome pass for emoji. It synthesises missing bold and italic as Ghostty's FreeType path does, except for colour glyphs, which stay upright and regular as CoreText draws them. It draws outlines, bitmap strikes and COLR v0, CBDT and sbix emoji.
 - **`colr.rs`**, ported from Rune, paints COLR v1 glyphs (gradients, transforms, composite layers) through skrifa's paint graph, ahead of swash's sources.

@@ -376,11 +376,13 @@ impl Font {
         // Cell and icon metrics follow Ghostty's `Metrics.calc` in `src/font/Metrics.zig`
         // (MIT, © Mitchell Hashimoto, Ghostty contributors).
         let face_height = ascent + descent + leading;
-        let cell_height = face_height.ceil() as u32;
-        let cell_width = advance.ceil() as u32;
-        let baseline = (descent + leading / 2.0).round();
+        let cell_height = (face_height.round() as u32).max(1);
+        let cell_width = (advance.round() as u32).max(1);
+        let face_baseline = descent + leading / 2.0;
+        // Centres the face in the rounded cell.
+        let baseline = (face_baseline - (f64::from(cell_height) - face_height) / 2.0).round();
         let baseline_from_top = f64::from(cell_height) - baseline;
-        let line_thickness = (underline_thickness.round() as u32).max(1);
+        let line_thickness = (underline_thickness.ceil() as u32).max(1);
         let half_line = f64::from(line_thickness) / 2.0;
         // Room for the second line of a double underline.
         let lowest_underline = cell_height.saturating_sub(3 * line_thickness);
@@ -398,7 +400,7 @@ impl Font {
                 cell_height: f64::from(cell_height),
                 face_width: advance,
                 face_height,
-                face_y: baseline - (leading / 2.0 + descent),
+                face_y: baseline - face_baseline,
                 icon_height: face_height,
                 icon_height_single: (2.0 * cap_height + face_height) / 3.0,
             },
@@ -503,10 +505,12 @@ impl Font {
 
     /// Centres a line in `width` pixels on the baseline, shrinking it to fit if it's wider.
     fn centred(&self, line_width: f64, width: u32) -> Placement {
-        let available = f64::from(width);
+        let width = f64::from(width);
+        // The face's own glyphs overhang a cell rounded down from their advance.
+        let overhang = (self.metrics.face_width - self.metrics.cell_width).max(0.0);
+        let shrink = ((width + overhang) / line_width).min(1.0);
         // Fallback faces such as CJK are narrower than two terminal cells.
-        let centred = ((available - line_width) / 2.0).max(0.0);
-        let shrink = (available / line_width).min(1.0);
+        let centred = (width - line_width * shrink) / 2.0;
         Placement {
             offset: (centred, self.baseline),
             scale: (shrink, shrink),
@@ -920,6 +924,28 @@ mod tests {
             ink_height(&font, &pixels, 1),
             font.cell_height as usize,
             "a vertical line must leave no gap between rows"
+        );
+    }
+
+    #[test]
+    fn cells_and_lines_round_as_ghosttys_do() {
+        // 22.32 by 44.82 pixels, with 1.296 pixel lines.
+        let font = Font::new(DEFAULT_FONT_FAMILY, 18.0, 2.0).unwrap();
+        assert_eq!((font.cell_width, font.cell_height), (22, 45));
+        assert_eq!(font.line_thickness, 2);
+    }
+
+    #[test]
+    fn text_keeps_its_size_in_a_cell_rounded_narrower_than_its_advance() {
+        let font = Font::new(DEFAULT_FONT_FAMILY, 18.0, 2.0).unwrap();
+        for cells in 1..=2 {
+            let width = font.cell_width * cells;
+            let placement = font.centred(font.advance * f64::from(cells), width);
+            assert!((placement.scale.0 - 1.0).abs() < 0.01, "{cells} cells");
+        }
+        assert_eq!(
+            font.centred(font.advance, font.cell_width).scale,
+            (1.0, 1.0)
         );
     }
 

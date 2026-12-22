@@ -39,7 +39,7 @@ A change to rendering, the UI or what the terminal does with input gets media. I
 ```
 
 - Give the shell about 2 s to start, and begin filming with `--start` after the setup.
-- The default font's cells are 11.5 by 22.5 points and the terminal's text starts at (206, 42), so column `c` of row `r` is centred on `206 + 11.5 * (c + 0.5)`, `42 + 22.5 * (r + 0.5)`.
+- The default font's cells are 11 by 22.5 points and the terminal's text starts at (206, 42), so column `c` of row `r` is centred on `206 + 11 * (c + 0.5)`, `42 + 22.5 * (r + 0.5)`.
 - Leave about a second on each state and keep the film under 15 s. The default size is 720x330; pass `--size` when the change needs more room.
 - Look at the result before attaching it: take frames with `ffmpeg -ss 2 -i OUT.mp4 -frames:v 1 frame.png` and read them.
 

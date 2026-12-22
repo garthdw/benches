@@ -41,7 +41,7 @@ const SCENE_EMOJI: &str = concat!(
 );
 
 /// The default font's cell at the scale the snapshots render at, so images span whole cells.
-const IMAGE_SCENE_CELL: (u32, u32) = (23, 45);
+const IMAGE_SCENE_CELL: (u32, u32) = (22, 45);
 const SCENE_IMAGE_PIXELS: &str =
     "/wAA//8AAP8A/wD/AP8A//8AAP//AAD/AP8A/wD/AP8AAP//AAD//////4D///+AAAD//wAA//////+A////gA==";
 
