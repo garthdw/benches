@@ -20,6 +20,8 @@ use benches_platform::FALLBACK_SHELL;
 use benches_platform::dirs::{self, Env};
 
 const DEFAULT_FONT_SIZE: f64 = 18.0;
+/// Ghostty's default for `undo-timeout`.
+const DEFAULT_UNDO_TIMEOUT: Duration = Duration::from_secs(5);
 /// Ghostty's default for `notify-on-command-finish-after`.
 const DEFAULT_COMMAND_FINISH_AFTER: Duration = Duration::from_secs(5);
 /// Ghostty's default `selection-word-chars`.
@@ -67,6 +69,8 @@ pub struct Config {
     /// `cursor-style-blink`: whether that cursor blinks.
     pub cursor_blink: bool,
     pub option_as_alt: OptionAsAlt,
+    /// `undo-timeout`: how long a closed tab's process runs on, so that it can be reopened.
+    pub undo_timeout: Duration,
     /// `cursor-click-to-move`: move the shell's cursor to a click at its prompt.
     pub click_to_move: bool,
     /// `mouse-hide-while-typing`: hide the pointer over a terminal from a key until it moves.
@@ -230,6 +234,7 @@ impl Default for Config {
             selection_word_chars: word_chars(DEFAULT_SELECTION_WORD_CHARS),
             cursor_style: CursorShape::Block,
             cursor_blink: false,
+            undo_timeout: DEFAULT_UNDO_TIMEOUT,
             click_to_move: true,
             option_as_alt: OptionAsAlt::Both(true),
             hide_pointer_while_typing: false,
@@ -304,6 +309,10 @@ struct File {
     /// Ghostty's `notify-on-command-finish-after`, then `5s`.
     #[serde(rename = "notify-on-command-finish-after")]
     notify_on_command_finish_after: Option<String>,
+    /// How long a closed tab can be reopened, such as `5s` or `1m30s`, while its process runs on.
+    /// `0s` ends it at once. Falls back to Ghostty's setting, then `5s`.
+    #[serde(rename = "undo-timeout")]
+    undo_timeout: Option<String>,
     /// Whether programs may read the clipboard through OSC 52: `allow`, `deny` or `ask`
     /// (the default). Falls back to Ghostty's setting.
     #[serde(rename = "clipboard-read")]
@@ -537,6 +546,9 @@ fn default_config_text() -> String {
          # it must have run, as in Ghostty; unset uses Ghostty's, then `never` and 5s.\n\
          # notify-on-command-finish = \"unfocused\"\n\
          # notify-on-command-finish-after = \"30s\"\n\
+         # How long a closed tab can be reopened, its process running on; unset uses Ghostty's,\n\
+         # then \"5s\".\n\
+         # undo-timeout = \"1m\"\n\
          # Whether programs may read or set the clipboard through OSC 52: \"allow\", \"deny\" or\n\
          # \"ask\". Unset uses Ghostty's, then \"ask\" for reads and \"allow\" for writes.\n\
          # clipboard-read = \"ask\"\n\
@@ -764,6 +776,11 @@ impl Config {
                 file.notify_on_command_finish_after
                     .or_else(|| ghostty_value("notify-on-command-finish-after")),
             ),
+            undo_timeout: file
+                .undo_timeout
+                .or_else(|| ghostty_value("undo-timeout"))
+                .and_then(|timeout| parse_duration(&timeout).log_err("undo-timeout"))
+                .unwrap_or(defaults.undo_timeout),
             clipboard_read: clipboard(
                 file.clipboard_read,
                 "clipboard-read",
@@ -1563,6 +1580,21 @@ mod tests {
                 usize::MAX
             )
         );
+    }
+
+    #[test]
+    fn undo_timeout_reads_ghostty_and_config_toml_replaces_it() {
+        let timeout = |config: Option<&str>, ghostty: Option<&str>| {
+            let (_root, paths) = paths(config, ghostty);
+            Config::load(&paths, Config::default()).0.undo_timeout
+        };
+        let ghostty = Some("undo-timeout = 1m30s\n");
+        assert_eq!(timeout(None, None), Duration::from_secs(5));
+        assert_eq!(timeout(None, ghostty), Duration::from_secs(90));
+        let off = Some("undo-timeout = \"0s\"\n");
+        assert_eq!(timeout(off, ghostty), Duration::ZERO);
+        let invalid = Some("undo-timeout = \"soon\"\n");
+        assert_eq!(timeout(invalid, None), Duration::from_secs(5));
     }
 
     #[test]

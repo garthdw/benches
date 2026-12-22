@@ -224,6 +224,23 @@ impl Project {
         neighbour
     }
 
+    /// Puts `session` back into `split`, unless its other panes were rearranged since.
+    fn rejoin_split(&mut self, session: u64, split: Layout<u64>) {
+        match split.renamed(&|pane| (pane != session).then_some(pane)) {
+            Some(Layout::Pane(other)) => {
+                if self.position(other).is_some() && self.split_of(other).is_none() {
+                    self.splits.push(split);
+                }
+            }
+            Some(rest) => {
+                if let Some(here) = self.splits.iter_mut().find(|here| **here == rest) {
+                    *here = split;
+                }
+            }
+            None => {}
+        }
+    }
+
     /// The tab a drop of `dragged` on the pane showing `shown` splits with. The active tab,
     /// dragged over itself, splits with the tab beside it.
     pub fn split_partner(&self, dragged: u64, shown: u64) -> Option<u64> {
@@ -278,6 +295,19 @@ impl Project {
     }
 }
 
+/// A closed tab, which can be reopened as it was while its process still runs.
+struct ClosedTab {
+    /// Holds only the tab, or the whole project that closed with its last one.
+    project: Project,
+    session: u64,
+    project_index: usize,
+    tab_index: usize,
+    /// The split it was in.
+    split: Option<Layout<u64>>,
+    /// When its process ends, in window time, which `expire_closed_tabs` sets.
+    until: Option<f64>,
+}
+
 /// Every selection change goes through here, so only the shown session publishes and has focus.
 #[derive(Default)]
 pub struct Workspace {
@@ -287,6 +317,8 @@ pub struct Workspace {
     /// Whether an element of the window, such as the command centre's field, has the keys
     /// rather than a terminal.
     keys_elsewhere: bool,
+    /// The last one closed is last.
+    closed_tabs: Vec<ClosedTab>,
 }
 
 impl Workspace {
@@ -363,8 +395,15 @@ impl Workspace {
             .map(|tab| &tab.session)
     }
 
+    /// Closed tabs that can be reopened too, as their processes still run.
     pub fn tabs_mut(&mut self) -> impl Iterator<Item = &mut Tab> {
-        self.projects.iter_mut().flat_map(Project::tabs_mut)
+        let closed = self
+            .closed_tabs
+            .iter_mut()
+            .map(|closed| &mut closed.project);
+        (self.projects.iter_mut())
+            .chain(closed)
+            .flat_map(Project::tabs_mut)
     }
 
     /// Names each tab and tray process that runs a program, with its project.
@@ -436,11 +475,72 @@ impl Workspace {
         }
     }
 
-    /// Closes the active tab, and the project with its last tab. Dropping the session ends its process.
+    /// Closes the active tab, and the project with its last tab. Its process runs on until
+    /// `expire_closed_tabs` drops it, so that `reopen_tab` can bring it back.
     pub fn close_tab(&mut self) {
-        if let Some(project) = self.project() {
-            self.take_tab(project.active_tab);
+        let (Some(project), Some(tab)) = (self.project(), self.active_tab()) else {
+            return;
+        };
+        let session = tab.session.id();
+        let split = project.split_of(session).cloned();
+        let (project_index, tab_index) = (self.active, project.active_tab);
+        let closed = if project.tabs.len() == 1 {
+            self.take_project(project_index)
+        } else {
+            let root = project.root.clone();
+            self.take_tab(tab_index)
+                .map(|tab| Project::new(root, vec![tab]))
+        };
+        let Some(project) = closed else {
+            return;
+        };
+        for tab in project.tabs() {
+            tab.session.set_visibility(Visibility::Hidden);
+            tab.session.focus(false);
         }
+        self.closed_tabs.push(ClosedTab {
+            project,
+            session,
+            project_index,
+            tab_index,
+            split,
+            until: None,
+        });
+    }
+
+    pub fn can_reopen_tab(&self) -> bool {
+        !self.closed_tabs.is_empty()
+    }
+
+    /// Brings the last closed tab back where it was, with the project that closed with it.
+    pub fn reopen_tab(&mut self) {
+        let Some(closed) = self.closed_tabs.pop() else {
+            return;
+        };
+        let session = closed.session;
+        let gone = self.project_index(&closed.project.root).is_none();
+        self.adopt_project(closed.project);
+        if gone {
+            self.move_project(self.active, closed.project_index.min(self.active));
+        }
+        if let Some(project) = self.project_mut() {
+            let last = project.tabs.len() - 1;
+            let (from, to) = (project.active_tab, closed.tab_index.min(last));
+            move_item(&mut project.tabs, &mut project.active_tab, from, to);
+            if let Some(split) = closed.split {
+                project.rejoin_split(session, split);
+            }
+        }
+        self.reveal(session);
+    }
+
+    /// Ends the processes of tabs closed `timeout` seconds ago. Answers when the next one is due.
+    pub fn expire_closed_tabs(&mut self, now: f64, timeout: f64) -> Option<f64> {
+        self.closed_tabs
+            .retain_mut(|closed| *closed.until.get_or_insert(now + timeout) > now);
+        (self.closed_tabs.iter())
+            .filter_map(|closed| closed.until)
+            .reduce(f64::min)
     }
 
     /// Removes tab `index` of the active project with its process still running, and the project
@@ -727,6 +827,7 @@ impl Workspace {
     pub fn shutdown(&mut self, timeout: std::time::Duration) {
         let finished: Vec<_> = self.tabs_mut().map(|tab| tab.session.finished()).collect();
         self.projects.clear();
+        self.closed_tabs.clear();
         let deadline = std::time::Instant::now() + timeout;
         for receiver in finished {
             // Only disconnection comes, once the process is gone.
@@ -1165,6 +1266,124 @@ mod tests {
         assert_eq!(workspace.projects.len(), 1);
         assert_eq!(workspace.active, 0);
         assert_eq!(active_title(&workspace), Some("claude"));
+    }
+
+    fn titles(workspace: &Workspace) -> Vec<&str> {
+        let tabs = workspace
+            .project()
+            .into_iter()
+            .flat_map(|project| &project.tabs);
+        tabs.map(|tab| tab.title.as_str()).collect()
+    }
+
+    #[test]
+    fn reopening_a_tab_puts_it_back_running_where_it_was() {
+        let mut workspace = workspace();
+        workspace.select_project(0);
+        workspace.select_tab(0);
+        let session = workspace.active_session().map(Session::id);
+        workspace.close_tab();
+        workspace.select_project(1);
+        assert!(workspace.can_reopen_tab());
+        workspace.reopen_tab();
+        assert_eq!(workspace.active, 0);
+        assert_eq!(titles(&workspace), ["claude", "shell"]);
+        assert_eq!(workspace.active_session().map(Session::id), session);
+        assert!(!workspace.can_reopen_tab());
+        workspace.reopen_tab();
+        assert_eq!(titles(&workspace), ["claude", "shell"]);
+    }
+
+    #[test]
+    fn closed_tabs_reopen_newest_first() {
+        let mut workspace = workspace();
+        workspace.select_project(0);
+        workspace.add_tab(tab("vim"));
+        workspace.close_tab();
+        workspace.close_tab();
+        assert_eq!(titles(&workspace), ["claude"]);
+        workspace.reopen_tab();
+        assert_eq!(titles(&workspace), ["claude", "shell"]);
+        workspace.reopen_tab();
+        assert_eq!(titles(&workspace), ["claude", "shell", "vim"]);
+    }
+
+    #[test]
+    fn reopening_a_projects_last_tab_brings_the_project_back() {
+        let mut workspace = workspace();
+        workspace.select_project(0);
+        workspace.close_tab();
+        workspace.add_tray(tab("server"));
+        workspace.close_tab();
+        assert_eq!(workspace.projects.len(), 1);
+        workspace.reopen_tab();
+        let names: Vec<_> = (workspace.projects.iter())
+            .map(|project| project.name.as_str())
+            .collect();
+        assert_eq!((names, workspace.active), (vec!["a", "b"], 0));
+        assert_eq!(workspace.projects[0].tray.len(), 1);
+
+        workspace.close_tab();
+        workspace.add_project(Project::new("/a".into(), vec![tab("new")]));
+        workspace.reopen_tab();
+        assert_eq!(
+            workspace.projects.len(),
+            2,
+            "joins the project opened since"
+        );
+        assert_eq!(titles(&workspace), ["shell", "new"]);
+    }
+
+    #[test]
+    fn reopening_a_split_tab_restores_the_split() {
+        for rearranged in [false, true] {
+            let mut workspace = workspace();
+            workspace.select_project(0);
+            workspace.add_tab(tab("vim"));
+            let ids: Vec<_> = workspace.projects[0]
+                .tabs
+                .iter()
+                .map(|tab| tab.session.id())
+                .collect();
+            workspace.split_tab(ids[1], ids[0], Edge::Right);
+            workspace.split_tab(ids[2], ids[1], Edge::Bottom);
+            let before = workspace.projects[0].splits.clone();
+            workspace.close_tab();
+            assert_ne!(workspace.projects[0].splits, before);
+            if rearranged {
+                workspace.unsplit_tab(0);
+            }
+            workspace.reopen_tab();
+            if rearranged {
+                assert!(workspace.projects[0].splits.is_empty());
+            } else {
+                assert_eq!(workspace.projects[0].splits, before);
+                workspace.close_tab();
+                workspace.close_tab();
+                assert!(workspace.projects[0].splits.is_empty());
+                workspace.reopen_tab();
+                workspace.reopen_tab();
+                assert_eq!(workspace.projects[0].splits, before);
+            }
+        }
+    }
+
+    #[test]
+    fn a_closed_tab_goes_once_its_time_is_up() {
+        let mut workspace = workspace();
+        workspace.select_project(0);
+        workspace.add_tab(tab("vim"));
+        assert_eq!(workspace.expire_closed_tabs(0.0, 5.0), None);
+        workspace.close_tab();
+        assert_eq!(workspace.expire_closed_tabs(1.0, 5.0), Some(6.0));
+        workspace.close_tab();
+        assert_eq!(workspace.expire_closed_tabs(3.0, 5.0), Some(6.0));
+        assert_eq!(workspace.expire_closed_tabs(6.0, 5.0), Some(8.0));
+        workspace.reopen_tab();
+        assert_eq!(titles(&workspace), ["claude", "shell"], "vim is gone");
+        workspace.close_tab();
+        assert_eq!(workspace.expire_closed_tabs(9.0, 0.0), None, "turned off");
+        assert!(!workspace.can_reopen_tab());
     }
 
     #[test]

@@ -322,6 +322,13 @@
         "null"
       ]
     },
+    "undo-timeout": {
+      "description": "How long a closed tab can be reopened, such as `5s` or `1m30s`, while its process runs on.\n`0s` ends it at once. Falls back to Ghostty's setting, then `5s`.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
     "working-directory": {
       "description": "The folder new projects start in: an absolute path, `~/...`, `home`, or `inherit` (the\nfolder Benches was launched from, which is home unless that was a terminal). Falls back to\nGhostty's `working-directory`, then home.",
       "type": [

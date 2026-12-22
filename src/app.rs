@@ -9,7 +9,7 @@ use libghostty_vt::key::Mods as VtMods;
 use rune::{
     App, AppSpec, Chrome, ClipboardContent, ColorScheme, FileDialogOptions, Ime, Key, KeyEvent,
     KeyPlatform, KeyboardDispatch, Live, MenuItem, Modifier, Mods, PointerDispatch, PopupItem,
-    PopupMenu, Tx, Waker, WindowPlacement,
+    PopupMenu, Tx, WakeKey, Waker, WindowPlacement,
 };
 
 use crate::drag::{Arriving, Dragging, Place};
@@ -326,6 +326,7 @@ impl TerminalSource for State {
     }
 }
 
+const CLOSED_TABS: WakeKey = WakeKey::new(6);
 const MIN_FONT_SIZE: f64 = 6.0;
 const MAX_FONT_SIZE: f64 = 72.0;
 
@@ -838,6 +839,7 @@ pub(crate) fn run_command(state: &mut State, command: Command, tx: &mut Tx) {
         Command::ToggleDrawer => toggle_last_drawer(state),
         Command::FocusPanel => panel::cycle_focus(state, tx),
         Command::CloseTab => request_close(state),
+        Command::ReopenTab => state.workspace.reopen_tab(),
         Command::ToggleSecureInput => {
             state.secure_input.manual = !state.secure_input.manual;
             state.sync_secure_input();
@@ -896,6 +898,10 @@ pub(crate) fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
         tx.close_window();
     }
     launch_active(state);
+    let undo_timeout = state.config.undo_timeout.as_secs_f64();
+    if let Some(due) = state.workspace.expire_closed_tabs(now, undo_timeout) {
+        tx.wake_at_key(CLOSED_TABS, due);
+    }
     state.workspace.set_keys_elsewhere(tx.focused().is_some());
     let active = state.session().map(Session::id);
     changed |= poll_selection(state);
@@ -2537,6 +2543,36 @@ mod tests {
             .map(|tab| tab.title.as_str())
             .collect();
         assert_eq!(titles, ["shell", "lazygit"]);
+    }
+
+    #[test]
+    fn a_closed_tab_reopens_with_its_process_until_the_undo_timeout() {
+        let folder = tempfile::tempdir().unwrap();
+        let pid_file = folder.path().join("pid");
+        let command = format!("echo $$ > '{}'; exec sleep 60", pid_file.display());
+        let mut state = workspace_state();
+        let tab = state.spawn_tab("sleep", Some(&command), folder.path());
+        state.workspace.add_tab(tab);
+        let mut runtime = runtime_with(state);
+        let pid = wait_for_pid(&pid_file);
+        let close = |runtime: &mut Runtime<State>| {
+            press_command(runtime, Command::CloseTab);
+            press(runtime, Key::Enter, Mods::default());
+            assert_eq!(tab_titles(runtime), ["claude", "shell", "lazygit"]);
+        };
+        close(&mut runtime);
+        press_command(&mut runtime, Command::ReopenTab);
+        assert_eq!(
+            tab_titles(&runtime),
+            ["claude", "shell", "lazygit", "sleep"]
+        );
+        let running = nix::sys::signal::kill(nix::unistd::Pid::from_raw(pid), None);
+        assert_eq!(running, Ok(()));
+        close(&mut runtime);
+        runtime.frame(6.0);
+        wait_for_pid_exit(pid, Duration::from_secs(10), "the closed tab");
+        press_command(&mut runtime, Command::ReopenTab);
+        assert_eq!(tab_titles(&runtime), ["claude", "shell", "lazygit"]);
     }
 
     #[test]

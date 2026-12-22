@@ -20,6 +20,7 @@ Each of these is also a row in the [command centre](command-centre.md).
 | Command centre | `⌘P` | `Ctrl+Shift+P` |
 | New shell tab | `⌘T` | `Ctrl+Shift+T` |
 | Close tab | `⌘W` | `Ctrl+Shift+W` |
+| Reopen closed tab | `⇧⌘T` | `Ctrl+Shift+Z` |
 | Open project… | `⌘N` | `Ctrl+Shift+N` |
 | Previous tab | `⇧⌘[` | `Ctrl+Page Up` |
 | Next tab | `⇧⌘]` | `Ctrl+Page Down` |
@@ -106,6 +107,7 @@ The `[keys]` table and [plugins](plugins/reference.md) name Benches' commands by
 | `toggle_drawer` | Toggle drawer |
 | `toggle_secure_input` | Toggle secure keyboard entry |
 | `close_tab` | Close tab |
+| `reopen_tab` | Reopen closed tab |
 | `zoom_in` | Zoom in |
 | `zoom_out` | Zoom out |
 | `zoom_reset` | Reset zoom |
