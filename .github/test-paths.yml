@@ -1,6 +1,16 @@
-# Changes to these paths run the macOS CI job. A path filter can't see inside a file, so macOS
-# code lives in whole files, and `.github/check-test-paths` fails when a Rust file it should list
-# is missing, or a listed path doesn't exist.
+# Which of CI's test jobs a pull request runs. `.github/check-test-paths` fails when a file these
+# filters should list is missing, or a listed path doesn't exist.
+
+# The Linux job runs unless every changed file is one it never reads. A file matching any one
+# pattern counts, so the negated pattern takes in all it doesn't name, and those below it add back
+# the pages that tests read.
+linux:
+  - '!{.claude/**,.vale/**,.vale.ini,.github/dependabot.yml,.github/workflows/{docs,release}.yml,assets/**,docs/**,docs-site/**,scripts/**,*.md,LICENSE-*,justfile}'
+  - docs/configuration.md
+  - docs/keyboard-shortcuts.md
+  - docs/plugins/reference.md
+
+# A path filter can't see inside a file, so macOS code lives in whole files.
 macos:
   # The macOS backends, the files that pick them by cfg, and the modules the backends use.
   - crates/benches-core/src/actor.rs
@@ -27,12 +37,8 @@ macos:
   - src/render.rs
   - src/session.rs
   - crates/benches-font/assets/**
-  - scripts/**
-  - assets/**
-  - about.toml
-  - about.hbs
   - .github/test-paths.yml
-  - .github/workflows/**
+  - .github/workflows/ci.yml
   - rust-toolchain.toml
   - Cargo.lock
   - '**/Cargo.toml'

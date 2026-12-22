@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Fails when `.github/test-paths.yml` misses a Rust file whose behaviour differs on macOS, or
-# lists a path that doesn't exist, so a renamed file isn't silently dropped.
+# Fails when `.github/test-paths.yml` misses a Rust file whose behaviour differs on macOS or a docs
+# page that a test reads, or lists a path that doesn't exist, so a renamed file isn't silently
+# dropped.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -32,7 +33,9 @@ while [ -n "$new" ]; do
   used_by_macos=$(printf '%s\n' "$used_by_macos" "$new")
 done
 
-required=$(printf '%s\n' "$platform_dependent" "$used_by_macos" | sort -u | sed '/^$/d')
+tested_docs=$(git grep -hoE 'include_str!\("[./]*docs/[^"]+' -- '*.rs' | sed 's|.*"[./]*||')
+
+required=$(printf '%s\n' "$platform_dependent" "$used_by_macos" "$tested_docs" | sort -u | sed '/^$/d')
 missing=$(grep -vxF -f <(echo "$listed") <<<"$required" || true)
 stale=$(grep -v '\*' <<<"$listed" | while read -r path; do
   [ -e "$path" ] || echo "$path"
