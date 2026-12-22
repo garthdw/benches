@@ -18,7 +18,7 @@ use self::swash::Swash as Os;
 compile_error!("benches-font supports Linux and macOS only");
 
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::hash::{BuildHasherDefault, Hash, Hasher};
 use std::ops::Range;
 use std::rc::Rc;
@@ -207,6 +207,24 @@ pub struct ShapedRun {
     /// Per cell, a hash of the glyphs that paint it, or 0 for a cell drawn as it would be alone.
     /// Equal signatures draw equal bitmaps, so the atlas shares them between runs.
     signatures: Box<[u64]>,
+    /// Ink to draw over cells that are drawn as they would be alone.
+    pub spills: Box<[Spill]>,
+}
+
+/// The ink that a run's glyphs leave in a cell other than their own.
+pub struct Spill {
+    /// Counted from the start of the run, so -1 and the run's length are the cells around it.
+    pub cell: i32,
+    /// A hash of those glyphs, as `ShapedRun::signature` is.
+    pub signature: u64,
+}
+
+/// Which of the glyphs that reach into a cell to draw.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Ink {
+    All,
+    /// All but the cell's own glyph, for a `Spill`.
+    Spilled,
 }
 
 impl ShapedRun {
@@ -604,19 +622,18 @@ impl Font {
             .collect()
     }
 
-    /// The cells of a run that a glyph's ink reaches into, by more than antialiasing's half pixel.
-    /// The end can lie past the run's last cell.
-    fn cells_reached(&self, placed: &Placed) -> Range<usize> {
+    /// The cells that a glyph's ink reaches into, by more than antialiasing's half pixel, counted
+    /// from the start of the run. They can lie outside it.
+    fn cells_reached(&self, placed: &Placed) -> Range<i32> {
         let width = f64::from(self.cell_width);
         placed.ink.map_or(0..0, |(low, high)| {
-            // The casts saturate, so ink left of the run counts from its first cell.
-            ((low + 0.5) / width).floor() as usize..((high - 0.5) / width).ceil() as usize
+            ((low + 0.5) / width).floor() as i32..((high - 0.5) / width).ceil() as i32
         })
     }
 
     /// Which cells of `run` (see `joins_run`) come out differently from standing alone, such as
-    /// the cells of a ligature, or a space that a widened glyph beside it reaches into. The rest
-    /// can be drawn as plain cells, so the atlas stores nothing for them.
+    /// the cells of a ligature, and the ink its glyphs spill into the others. The rest can be drawn
+    /// as plain cells, so the atlas stores nothing for them.
     pub fn shaped_cells(&self, run: &str, style: FontStyle) -> Rc<ShapedRun> {
         let face = Self::face_index(style);
         if let Some(cells) = self.runs.borrow()[face].get(run) {
@@ -638,6 +655,7 @@ impl Font {
             return ShapedRun {
                 text,
                 signatures: vec![0; length].into(),
+                spills: Box::default(),
             };
         };
         // A monospaced font gives a ligature one glyph per character, though the shaper may
@@ -656,43 +674,56 @@ impl Font {
         } else {
             vec![true; length]
         };
-        if !differs.contains(&true) {
-            return ShapedRun {
-                text,
-                signatures: vec![0; length].into(),
-            };
-        }
         // The glyphs that paint a cell, and where, say everything about its bitmap, so the same
-        // ligature shares one atlas entry wherever it appears.
+        // ligature or spill shares one atlas entry wherever it appears.
         let mut hasher = Fnv::default();
         face.hash(&mut hasher);
-        let mut hashers = vec![hasher; length];
-        let mut drawn_shaped = differs.clone();
-        for (index, placed) in self.placed(face, &shaped).iter().enumerate() {
-            let reshaped = differs.get(index) == Some(&true);
-            let cells = self.cells_reached(placed);
-            for cell in cells.start..cells.end.min(length) {
-                let origin = cell as f64 * f64::from(self.cell_width);
-                let offset = ((placed.glyph.x - origin) * 8.0).round() as i32;
-                (placed.glyph.id, offset).hash(&mut hashers[cell]);
-                drawn_shaped[cell] |= reshaped;
+        let mut hashers: BTreeMap<i32, Fnv> = BTreeMap::new();
+        let is_shaped =
+            |cell| usize::try_from(cell).is_ok_and(|cell| differs.get(cell) == Some(&true));
+        for (index, placed) in (0..).zip(&self.placed(face, &shaped)) {
+            for cell in self.cells_reached(placed) {
+                // A plain cell draws its own glyph.
+                if cell != index || is_shaped(cell) {
+                    let origin = f64::from(cell) * f64::from(self.cell_width);
+                    let offset = ((placed.glyph.x - origin) * 8.0).round() as i32;
+                    let cell_hasher = hashers.entry(cell).or_insert_with(|| hasher.clone());
+                    (placed.glyph.id, offset).hash(cell_hasher);
+                }
             }
         }
-        let signatures = drawn_shaped
-            .iter()
-            .zip(&hashers)
-            .map(|(&shaped, hasher)| if shaped { hasher.finish() | 1 } else { 0 })
+        let signatures = (0..)
+            .zip(&differs)
+            .map(|(cell, differs)| {
+                if *differs {
+                    hashers.remove(&cell).as_ref().unwrap_or(&hasher).finish() | 1
+                } else {
+                    0
+                }
+            })
             .collect();
-        ShapedRun { text, signatures }
+        ShapedRun {
+            text,
+            signatures,
+            // What is left reaches into plain cells and those around the run.
+            spills: hashers
+                .into_iter()
+                .map(|(cell, hasher)| Spill {
+                    cell,
+                    signature: hasher.finish(),
+                })
+                .collect(),
+        }
     }
 
-    /// The bitmap of cell `index` of `run`, shaped together with its neighbours, in the format
-    /// of `rasterize`. Ink a glyph spills into a neighbouring cell goes with that cell.
+    /// The bitmap of `cell` of `run`, shaped together with its neighbours, in the format of
+    /// `rasterize`. Ink a glyph spills into a neighbouring cell goes with that cell.
     pub fn rasterize_shaped(
         &self,
         run: &str,
         style: FontStyle,
-        index: usize,
+        cell: i32,
+        ink: Ink,
         out: &mut Vec<u8>,
     ) -> Option<GlyphKind> {
         let face = Self::face_index(style);
@@ -700,11 +731,13 @@ impl Font {
         let placed = self.placed(face, &self.backend.shape(font, run)?);
         out.clear();
         out.resize((self.cell_width * self.cell_height * 4) as usize, 0);
-        let origin = index as f64 * f64::from(self.cell_width);
-        let glyphs = placed
-            .iter()
-            .filter(|placed| self.cells_reached(placed).contains(&index))
-            .map(|placed| Glyph {
+        let origin = f64::from(cell) * f64::from(self.cell_width);
+        let glyphs = (0..)
+            .zip(&placed)
+            .filter(|(index, placed)| {
+                (ink == Ink::All || *index != cell) && self.cells_reached(placed).contains(&cell)
+            })
+            .map(|(_, placed)| Glyph {
                 x: placed.glyph.x - origin,
                 ..placed.glyph
             });
@@ -1211,11 +1244,11 @@ mod tests {
         assert_eq!(parsed("nopes, -liga"), [feature(b"liga", 0)]);
     }
 
-    fn cells(font: &Font, text: &str) -> Vec<Vec<u8>> {
-        (0..text.chars().count())
-            .map(|index| {
+    fn cells(font: &Font, text: &str, style: FontStyle) -> Vec<Vec<u8>> {
+        (0..text.chars().count() as i32)
+            .map(|cell| {
                 let mut pixels = Vec::new();
-                font.rasterize_shaped(text, REGULAR, index, &mut pixels)
+                font.rasterize_shaped(text, style, cell, Ink::All, &mut pixels)
                     .unwrap();
                 pixels
             })
@@ -1276,8 +1309,8 @@ mod tests {
     fn a_ligature_looks_the_same_in_a_long_run() {
         let font = with_features(&[]);
         assert_eq!(
-            &cells(&font, "some text != more")[10..12],
-            &cells(&font, "!=")[..]
+            &cells(&font, "some text != more", REGULAR)[10..12],
+            &cells(&font, "!=", REGULAR)[..]
         );
     }
 
@@ -1285,7 +1318,7 @@ mod tests {
     fn a_ligature_changes_both_of_its_cells() {
         let font = with_features(&[]);
         assert_eq!(differing(&font, "!="), [true, true]);
-        let (shaped, plain) = (cells(&font, "!="), alone(&font, "!=", REGULAR));
+        let (shaped, plain) = (cells(&font, "!=", REGULAR), alone(&font, "!=", REGULAR));
         assert_ne!(shaped[0], plain[0]);
         assert_ne!(shaped[1], plain[1]);
         assert_eq!(shaped[0].len(), plain[0].len());
@@ -1295,7 +1328,7 @@ mod tests {
     fn disabling_liga_leaves_a_run_unshaped_and_enabling_a_set_shapes_it() {
         let font = with_features(&["-liga"]);
         assert_eq!(differing(&font, "!="), [false, false]);
-        assert_eq!(cells(&font, "!="), alone(&font, "!=", REGULAR));
+        assert_eq!(cells(&font, "!=", REGULAR), alone(&font, "!=", REGULAR));
         // Monaspace builds `!=` from `liga`, so `calt` alone doesn't change it.
         assert_eq!(differing(&with_features(&["-calt"]), "!="), [true, true]);
         // `ss01` redraws `==`, which is plain by default.
@@ -1322,13 +1355,13 @@ mod tests {
         let shaped = differing(&font, "→é!=");
         assert_eq!(shaped.len(), 4);
         assert_eq!(&shaped[2..], [true, true]);
-        assert_eq!(cells(&font, "→é!=").len(), 4);
+        assert_eq!(cells(&font, "→é!=", REGULAR).len(), 4);
     }
 
     #[test]
     fn every_cell_of_a_multi_cell_ligature_keeps_its_ink() {
         let font = with_features(&[]);
-        let dots = |text: &str| cells(&font, text);
+        let dots = |text: &str| cells(&font, text, REGULAR);
         // The font draws all three dots with the last glyph, so cells need glyphs beyond neighbours.
         for (cell, pixels) in dots("...").iter().enumerate() {
             assert!(ink_height(&font, pixels, 1) > 0, "cell {cell}");
@@ -1337,20 +1370,87 @@ mod tests {
         assert_eq!(&long[26..], &dots("...")[..]);
     }
 
+    /// `over` drawn on top of `under`, as the renderer blends coverage.
+    fn blended(under: &[u8], over: &[u8]) -> Vec<u8> {
+        under
+            .iter()
+            .zip(over)
+            .map(|(&under, &over)| {
+                let rest = u32::from(under) * (255 - u32::from(over));
+                over + (rest as f64 / 255.0).round() as u8
+            })
+            .collect()
+    }
+
     #[test]
-    fn a_glyph_widened_into_a_neighbour_keeps_the_ink_it_spills() {
-        // Monaspace's texture healing widens `m` and `w` into a space or narrow letter beside them.
-        let font = with_features(&[]);
-        for text in ["both modes", "so we not", "a m b", "im", "mi"] {
-            let (whole, plain) = (cells(&font, text), alone(&font, text, REGULAR));
-            for (index, differs) in differing(&font, text).into_iter().enumerate() {
-                assert!(
-                    differs || whole[index] == plain[index],
-                    "cell {index} of {text:?}"
-                );
+    fn plain_cells_with_their_spills_look_like_the_shaped_run() {
+        // Monaspace's texture healing widens `m` and `w` into a space or narrow letter beside them,
+        // and its italics lean out of their cells.
+        for points in [13.0, 18.0] {
+            let font = Font::new(DEFAULT_FONT_FAMILY, points, 2.0).unwrap();
+            for style in [REGULAR, ITALIC] {
+                for text in [
+                    "both modes",
+                    "so we mimic",
+                    "a window",
+                    "WAVY Kiwi f",
+                    "a != b",
+                ] {
+                    let run = font.shaped_cells(text, style);
+                    let whole = cells(&font, text, style);
+                    let plain = alone(&font, text, style);
+                    for (index, (whole, plain)) in whole.iter().zip(plain).enumerate() {
+                        if run.signature(index).is_some() {
+                            continue;
+                        }
+                        let mut drawn = plain;
+                        for spill in run.spills.iter().filter(|spill| spill.cell == index as i32) {
+                            let mut pixels = Vec::new();
+                            font.rasterize_shaped(
+                                text,
+                                style,
+                                spill.cell,
+                                Ink::Spilled,
+                                &mut pixels,
+                            );
+                            drawn = blended(&drawn, &pixels);
+                        }
+                        let difference = whole.iter().zip(&drawn).map(|(a, b)| a.abs_diff(*b));
+                        assert!(
+                            difference.max() <= Some(2),
+                            "cell {index} of {text:?}, {style:?} at {points}pt"
+                        );
+                    }
+                }
             }
         }
-        assert!(differing(&font, "both modes")[4]);
+    }
+
+    fn spilled(font: &Font, text: &str, style: FontStyle) -> Vec<i32> {
+        let run = font.shaped_cells(text, style);
+        run.spills.iter().map(|spill| spill.cell).collect()
+    }
+
+    #[test]
+    fn a_glyph_spills_into_the_cells_around_its_run() {
+        let font = Font::new(DEFAULT_FONT_FAMILY, 18.0, 2.0).unwrap();
+        assert_eq!(spilled(&font, "both modes", REGULAR), [4]);
+        assert_eq!(spilled(&font, "so w", REGULAR), [2]);
+        assert_eq!(spilled(&font, "w", ITALIC), [1]);
+        assert_eq!(spilled(&font, "A", ITALIC), [-1]);
+        assert!(spilled(&font, "hello, plain text", REGULAR).is_empty());
+    }
+
+    #[test]
+    fn a_glyph_spills_the_same_ink_wherever_it_is() {
+        let font = Font::new(DEFAULT_FONT_FAMILY, 18.0, 2.0).unwrap();
+        let last = |text| {
+            let run = font.shaped_cells(text, ITALIC);
+            run.spills.last().map(|spill| spill.signature)
+        };
+        assert!(last("f").is_some());
+        assert_eq!(last("f"), last("beef"));
+        assert_ne!(last("f"), last("K"));
     }
 
     #[test]
@@ -1418,7 +1518,7 @@ mod tests {
         {
             let mut pixels = Vec::new();
             if shaped.signature(index).is_some() {
-                font.rasterize_shaped(run, ITALIC, index, &mut pixels)
+                font.rasterize_shaped(run, ITALIC, index as i32, Ink::All, &mut pixels)
             } else {
                 font.rasterize(&character.to_string(), ITALIC, 1, &mut pixels)
             }
