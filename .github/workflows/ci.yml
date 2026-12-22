@@ -9,6 +9,12 @@ on:
 permissions:
   contents: read
 
+# A push to a pull request cancels the run it replaces, which may still be queued for a scarce
+# macOS runner. Each other run is a group of its own, so every merge to `main` is tested.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
 jobs:
   changes:
     if: github.event_name == 'pull_request'
@@ -17,20 +23,21 @@ jobs:
       contents: read
       pull-requests: read
     outputs:
+      linux: ${{ steps.filter.outputs.linux }}
       macos: ${{ steps.filter.outputs.macos }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - run: .github/check-macos-paths
+      - run: .github/check-test-paths
 
       - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
         id: filter
         with:
-          filters: .github/macos-paths.yml
+          filters: .github/test-paths.yml
 
-  # `test` is the check the `main` ruleset requires, and a skipped job counts as passing. Pushes
-  # to `main` and manual runs always test on macOS, as does a PR whose `changes` job failed, such
-  # as when the filter misses a file.
+  # The `main` ruleset requires `test` and `linux`, and a skipped job counts as passing. Pushes to
+  # `main` and manual runs always run both, as does a PR whose `changes` job failed, such as when
+  # a filter misses a file.
   test:
     needs: changes
     if: >-
@@ -60,8 +67,12 @@ jobs:
       - run: cargo test -p benches-font --features swash
 
   # Rune has no Linux CI, so this is also the first to catch its Linux regressions. rustfmt checks
-  # every file whatever the cfg, so `cargo fmt --check` runs only here, on every change.
+  # every file whatever the cfg, so `cargo fmt --check` runs only here.
   linux:
+    needs: changes
+    if: >-
+      ${{ !cancelled() && (github.event_name != 'pull_request'
+      || needs.changes.result != 'success' || needs.changes.outputs.linux == 'true') }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
