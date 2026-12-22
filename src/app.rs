@@ -1269,15 +1269,14 @@ pub(crate) fn window_app(
             }
         });
     let handle = app.handle();
-    // Only macOS shows the menu.
-    if cfg!(target_os = "macos") {
+    fleet.on_config(window, {
         let handle = handle.clone();
-        fleet.on_config(window, move |config| {
-            handle
-                .set_menu([reload_menu_item(config)])
-                .log_err("update the menu");
-        });
-    }
+        move |config| match handle.set_menu([reload_menu_item(config)]) {
+            // Only macOS shows the menu.
+            Ok(()) | Err(rune::MenuError::Unsupported) => {}
+            Err(error) => eprintln!("benches: update the menu: {error}"),
+        }
+    });
     fleet.on_ask_to_quit(window, {
         let handle = handle.clone();
         move || {
