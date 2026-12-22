@@ -16,6 +16,7 @@ macos:
   - src/view.rs
   # Behaviour picked at run time by `KeyPlatform`, `LINK_MODIFIER` or `SECURE_INPUT_SUPPORTED`.
   - crates/benches-core/src/terminal_input.rs
+  - src/app.rs
   - src/input.rs
   - src/keymap.rs
   - src/secure_input.rs

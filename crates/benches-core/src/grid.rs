@@ -897,7 +897,7 @@ mod tests {
     fn settings_limit_the_scrollback_and_style_the_cursor() {
         let mut terminal = new_terminal(115, 47).unwrap();
         let config = Config {
-            scrollback_lines: 500,
+            scrollback_lines: 2_000,
             cursor_style: CursorShape::Underline,
             cursor_blink: true,
             ..Config::default()
@@ -917,7 +917,7 @@ mod tests {
         }
         // Trimmed by whole pages, as above.
         let rows = terminal.scrollback_rows().unwrap();
-        assert!((250..1_000).contains(&rows), "{rows} scrollback rows");
+        assert!((1_000..3_000).contains(&rows), "{rows} scrollback rows");
     }
 
     #[test]
