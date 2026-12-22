@@ -272,6 +272,7 @@ impl Actor {
         let mut title_changed = false;
         let mut progress = None;
         let mut progress_due: Option<Instant> = None;
+        let mut program_state = None;
         let mut echo_due: Option<Instant> = None;
         let mut notified = false;
 
@@ -326,7 +327,12 @@ impl Actor {
                         terminal.vt_write(&bytes);
                         publisher.borrow_mut().redraw.output(Instant::now());
                         input.prompt_marks.read(&bytes);
-                        let reported = std::mem::take(&mut SessionEffects::of(&mut terminal)?.reported);
+                        let effects = SessionEffects::of(&mut terminal)?;
+                        let reported = std::mem::take(&mut effects.reported);
+                        let state = effects.program_state;
+                        if std::mem::replace(&mut program_state, state) != state {
+                            self.emit(Event::ProgramState(state));
+                        }
                         for event in reported.clipboard {
                             self.emit(event);
                         }
@@ -377,6 +383,11 @@ impl Actor {
                         self.output = never();
                         if progress_due.take().is_some() {
                             self.emit(Event::Progress(None));
+                        }
+                        let effects = SessionEffects::of(&mut terminal)?;
+                        effects.end_program();
+                        if effects.program_state != program_state {
+                            self.emit(Event::ProgramState(effects.program_state));
                         }
                         forget(&self.pid);
                         if let Some(status) = self.child.wait().log_err("wait for process") {

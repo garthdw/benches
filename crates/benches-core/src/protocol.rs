@@ -73,6 +73,16 @@ pub struct Progress {
     pub percent: u8,
 }
 
+/// What a program says it is doing (OSC 7501).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ProgramState {
+    Idle,
+    Working,
+    Blocked,
+    Done,
+    Error,
+}
+
 /// Sent from the actor for the UI to pick up in `poll`.
 pub enum Event {
     Copied(String),
@@ -108,6 +118,8 @@ pub enum Event {
     },
     /// The program's progress, or `None` once it removes it, lets it go stale or exits.
     Progress(Option<Progress>),
+    /// What the program says it is doing, or `None` once that no longer holds.
+    ProgramState(Option<ProgramState>),
     /// A command ended, by the shell's OSC 133 D; `failed` is a non-zero exit code.
     CommandFinished {
         failed: bool,

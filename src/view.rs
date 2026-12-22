@@ -1,14 +1,16 @@
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::time::Duration;
 
 use libghostty_vt::color::Rgb;
 use libghostty_vt::mouse;
 use rune::color::srgb_decode;
 use rune::tok;
 use rune::{
-    Anim, Color, Cursor, Cx, Drag, El, Icon, ImePurpose, IntoTextStr, Phase, PointerButton,
-    PointerEvent, PopupItem, PopupMenu, PressActivation, ScrollSpec, Span, SystemMaterial,
-    Transition, Tx, WheelEvent, WindowBackdrop, col, effect, el, icon, row, text,
+    Anim, AnimRate, Beat, Color, Cursor, Cx, Drag, El, Icon, ImePurpose, IntoTextStr, LoopSpec,
+    Phase, PointerButton, PointerEvent, PopupItem, PopupMenu, PressActivation, ScrollSpec,
+    Sequence, Span, SystemMaterial, Transition, Tx, WheelEvent, WindowBackdrop, col, effect, el,
+    icon, row, text,
 };
 
 use crate::app::{
@@ -30,7 +32,7 @@ use crate::windows::{
 };
 use crate::workspace::{Project, Slot, Status, Tab, Workspace};
 use benches_core::config::{OptionAsAlt, Side};
-use benches_core::protocol::{Progress, ProgressKind};
+use benches_core::protocol::{ProgramState, Progress, ProgressKind, Visibility};
 use benches_core::terminal_input::{Hover, PointerPhase, WheelInput};
 use benches_plugin::abbreviate_home;
 
@@ -81,6 +83,12 @@ static LOCK_ICON: Icon = Icon {
     name: "lock",
     view: 24.0,
     body: r#"<rect x="5" y="11" width="14" height="9.5" rx="2" fill="currentColor"/><path d="M8 11V8a4 4 0 0 1 8 0v3" fill="none" stroke="currentColor" stroke-width="1.8"/>"#,
+};
+
+static ASTERISK_ICON: Icon = Icon {
+    name: "asterisk",
+    view: 24.0,
+    body: r#"<path d="M12 3v18M3 12h18M5.6 5.6l12.8 12.8M18.4 5.6L5.6 18.4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>"#,
 };
 
 fn background_color(background: Rgb) -> Color {
@@ -352,11 +360,11 @@ pub(crate) fn pill(
     key: String,
     label: &str,
     active: bool,
-    marker: Option<El>,
+    markers: impl IntoIterator<Item = El>,
 ) -> El {
     let medium = active.then(|| Span::new(0, label.len()).weight(500.0));
     let spans = medium.into_iter().collect();
-    reactive(theme, pill_spans(theme, key, label, active, marker, spans))
+    reactive(theme, pill_spans(theme, key, label, active, markers, spans))
 }
 
 /// A pill whose label is styled by `spans`.
@@ -365,14 +373,14 @@ pub(crate) fn pill_spans(
     key: String,
     label: &str,
     active: bool,
-    marker: Option<El>,
+    markers: impl IntoIterator<Item = El>,
     spans: Vec<Span>,
 ) -> El {
     button(theme, key, label, active)
         .px(PILL_PADDING)
         .py(4.0)
         .radius(PILL_RADIUS)
-        .children(marker)
+        .children(markers)
         .child(
             text(label.to_owned())
                 .color(theme.text)
@@ -391,7 +399,7 @@ fn command_help(state: &State, button: El, command: Command) -> El {
 fn attention_dot(accent: Color, attention: Attention) -> Option<El> {
     match attention {
         Attention::None => None,
-        Attention::Alert => Some(dot(accent)),
+        Attention::Alert => Some(dot(accent).key("attention")),
     }
 }
 
@@ -497,14 +505,34 @@ fn chip_key(index: usize) -> String {
 }
 
 const PROGRESS_WIDTH: f32 = 28.0;
+/// The part of the bar that slides along it while the program can't tell how far it is.
+const PROGRESS_SEGMENT_WIDTH: f32 = 10.0;
 
-fn progress_bar(theme: &tok::Theme, accent: Color, progress: Option<Progress>) -> Option<El> {
-    let progress = progress?;
-    let (color, width) = match progress.kind {
-        ProgressKind::Normal => (accent, f32::from(progress.percent)),
-        ProgressKind::Error => (danger(), f32::from(progress.percent)),
-        ProgressKind::Paused => (warning(), f32::from(progress.percent)),
-        ProgressKind::Indeterminate => (theme.text_secondary, 100.0),
+fn progress_bar(theme: &tok::Theme, accent: Color, tab: &Tab) -> Option<El> {
+    let working = (tab.program_state == Some(ProgramState::Working)).then_some(Progress {
+        kind: ProgressKind::Indeterminate,
+        percent: 0,
+    });
+    let progress = tab.progress.or(working)?;
+    let filled = |color| {
+        el().w(PROGRESS_WIDTH * f32::from(progress.percent) / 100.0)
+            .fill(color)
+    };
+    let fill = match progress.kind {
+        ProgressKind::Normal => filled(accent),
+        ProgressKind::Error => filled(danger()),
+        ProgressKind::Paused => filled(warning()),
+        ProgressKind::Indeterminate => {
+            let past_the_end = PROGRESS_WIDTH / PROGRESS_SEGMENT_WIDTH;
+            el().key("progress-segment")
+                .w(PROGRESS_SEGMENT_WIDTH)
+                .radius(2.0)
+                .fill(theme.text_secondary)
+                .looping(
+                    LoopSpec::slide(1.4, [-1.0, 0.0], [past_the_end, 0.0])
+                        .fps(AnimRate::DEFAULT_ICON_FPS),
+                )
+        }
     };
     Some(
         row()
@@ -513,7 +541,96 @@ fn progress_bar(theme: &tok::Theme, accent: Color, progress: Option<Progress>) -
             .radius(2.0)
             .clip_rounded(2.0)
             .fill(rune::color::oklcha(0.5, 0.0, 0.0, 0.3))
-            .child(el().w(PROGRESS_WIDTH * width / 100.0).h_full().fill(color)),
+            .child(fill.h_full()),
+    )
+}
+
+const PROGRAM_STATE_SIZE: f32 = 11.0;
+/// How long after a change its animation may start. An animation plays whenever its element
+/// appears, so without this, showing another project would replay its tabs' old changes.
+const STATE_CHANGE: Duration = Duration::from_secs(1);
+
+const POP: &[Beat] = &[
+    Beat::new(0.0).scale(0.4).rotate(-1.6),
+    Beat::new(0.2).scale(1.4),
+    Beat::new(0.4),
+];
+const SHAKE: &[Beat] = &[
+    Beat::new(0.0),
+    Beat::new(0.07).translate(-2.5, 0.0),
+    Beat::new(0.16).translate(2.5, 0.0),
+    Beat::new(0.25).translate(-1.5, 0.0),
+    Beat::new(0.34).translate(1.5, 0.0),
+    Beat::new(0.42),
+];
+const PULSE: &[Beat] = &[Beat::new(0.0), Beat::new(0.8).opacity(0.3), Beat::new(1.6)];
+const FLASH: &[Beat] = &[Beat::new(0.0), Beat::new(0.8).opacity(0.0)];
+
+fn just_changed(tab: &Tab) -> bool {
+    tab.state_changed
+        .is_some_and(|changed| changed.elapsed() < STATE_CHANGE)
+}
+
+fn in_background(tab: &Tab) -> bool {
+    tab.session.visibility() != Visibility::Shown
+}
+
+/// What the tab's program says it is doing, unless it is working, which `progress_bar` shows.
+/// Programs such as Claude Code leave this symbol out of their titles for terminals that take
+/// their status.
+fn program_state_icon(theme: &tok::Theme, tab: &Tab) -> Option<El> {
+    let symbol = |key, color| {
+        icon(&ASTERISK_ICON, PROGRAM_STATE_SIZE)
+            .key(key)
+            .color(color)
+    };
+    Some(match tab.program_state? {
+        ProgramState::Working => return None,
+        ProgramState::Idle => symbol("state-idle", theme.text),
+        ProgramState::Done => {
+            let done = symbol("state-done", theme.text);
+            if just_changed(tab) && in_background(tab) {
+                done.sequence(Sequence::new(POP).release())
+            } else {
+                done
+            }
+        }
+        ProgramState::Blocked => {
+            let blocked = symbol("state-blocked", warning());
+            if in_background(tab) {
+                let pulse = Sequence::new(PULSE).repeating();
+                blocked.sequence(pulse.fps(AnimRate::DEFAULT_ICON_FPS))
+            } else {
+                blocked
+            }
+        }
+        ProgramState::Error => {
+            let error = symbol("state-error", danger());
+            if just_changed(tab) {
+                error.sequence(Sequence::new(SHAKE).release())
+            } else {
+                error
+            }
+        }
+    })
+}
+
+/// Draws the eye to a tab whose program has just finished or failed, behind its label.
+fn state_change_backdrop(accent: Color, tab: &Tab) -> Option<El> {
+    let light = |key, color: Color| el().key(key).w_full().h_full().fill(color.alpha(0.35));
+    let light = match tab.program_state? {
+        _ if !just_changed(tab) => return None,
+        ProgramState::Done if in_background(tab) => light("done-sweep", accent)
+            .looping(LoopSpec::slide(0.7, [-1.0, 0.0], [1.0, 0.0]))
+            .loop_times(1),
+        ProgramState::Error => light("error-flash", danger()).sequence(Sequence::new(FLASH)),
+        _ => return None,
+    };
+    Some(
+        row()
+            .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+            .clip_rounded(PILL_RADIUS)
+            .child(light),
     )
 }
 
@@ -772,9 +889,17 @@ fn tab_strip(
                     key.clone(),
                     label,
                     active,
-                    attention_dot(accent, tab.session.attention()),
+                    [
+                        state_change_backdrop(accent, tab),
+                        // The pulsing asterisk of a program that waits already asks for attention.
+                        attention_dot(accent, tab.session.attention())
+                            .filter(|_| tab.program_state != Some(ProgramState::Blocked)),
+                        program_state_icon(theme, tab),
+                    ]
+                    .into_iter()
+                    .flatten(),
                 )
-                .children(progress_bar(theme, accent, tab.progress))
+                .children(progress_bar(theme, accent, tab))
                 .children(digit_hint(state, theme, List::Tabs, index))
                 .max_w(TAB_MAX_WIDTH);
                 let tab = if !active && split.is_some_and(|split| split.contains(session)) {
@@ -1158,9 +1283,15 @@ fn tray_bar(
                 key.clone(),
                 tab.label(),
                 open,
-                Some(status_dot(theme, tab)),
+                [
+                    state_change_backdrop(accent, tab),
+                    Some(status_dot(theme, tab)),
+                    program_state_icon(theme, tab),
+                ]
+                .into_iter()
+                .flatten(),
             )
-            .children(progress_bar(theme, accent, tab.progress))
+            .children(progress_bar(theme, accent, tab))
             .max_w(TAB_MAX_WIDTH)
             .on_press(move |state: &mut State| state.workspace.toggle_drawer(index))
             .on_secondary_press(move |_: &mut State, _, tx: &mut Tx| {
@@ -1735,6 +1866,80 @@ mod tests {
         state.workspace.projects[1].name = long.to_owned();
         let runtime = runtime_with(state);
         assert_eq!(help_by_text(&runtime, long), None);
+    }
+
+    #[test]
+    fn progress_of_unknown_length_slides_along_its_bar() {
+        let mut state = workspace_state();
+        state.workspace.projects[0].tabs[0].progress = Some(Progress {
+            kind: ProgressKind::Indeterminate,
+            percent: 0,
+        });
+        let mut runtime = runtime_with(state);
+        runtime.frame(0.3);
+        let before = drawn(&runtime, "progress-segment");
+        runtime.frame(0.3);
+        let after = drawn(&runtime, "progress-segment");
+        assert!(after[0] > before[0], "{before:?} then {after:?}");
+    }
+
+    #[test]
+    fn a_tab_shows_what_its_program_says_it_is_doing() {
+        let mut runtime = workspace_runtime();
+        for (state, shown) in [
+            (None, [false, false]),
+            (Some(ProgramState::Working), [true, false]),
+            (Some(ProgramState::Done), [false, true]),
+        ] {
+            runtime.update(|app, _| app.workspace.projects[0].tabs[0].program_state = state);
+            settle(&mut runtime);
+            let drawn =
+                ["progress-segment", "state-done"].map(|key| runtime.presented(key).is_some());
+            assert_eq!(drawn, shown, "{state:?}");
+        }
+    }
+
+    #[test]
+    fn a_waiting_tab_has_an_asterisk_in_place_of_the_attention_dot() {
+        let mut runtime = workspace_runtime();
+        for (state, shown) in [
+            (Some(ProgramState::Done), [true, false]),
+            (Some(ProgramState::Blocked), [false, true]),
+        ] {
+            runtime.update(|app, _| {
+                let tab = &mut app.workspace.projects[0].tabs[1];
+                tab.program_state = state;
+                tab.session.alert();
+            });
+            settle(&mut runtime);
+            let tab = List::Tabs.key(1);
+            let drawn = ["attention", "state-blocked"]
+                .map(|key| runtime.presented(&format!("{tab}/{key}")).is_some());
+            assert_eq!(drawn, shown, "{state:?}");
+        }
+    }
+
+    #[test]
+    fn only_a_recent_change_animates_and_finishing_only_in_the_background() {
+        use std::time::Instant;
+        let shown = |state, background: bool, changed: Option<Instant>| {
+            let mut runtime = workspace_runtime();
+            runtime.update(|app, _| {
+                let tab = &mut app.workspace.projects[0].tabs[usize::from(background)];
+                tab.program_state = Some(state);
+                tab.state_changed = changed;
+            });
+            runtime.frame(0.1);
+            ["done-sweep", "error-flash"].map(|key| runtime.presented(key).is_some())
+        };
+        let now = Some(Instant::now() + STATE_CHANGE);
+        assert_eq!(shown(ProgramState::Done, true, now), [true, false]);
+        assert_eq!(shown(ProgramState::Done, false, now), [false, false]);
+        assert_eq!(shown(ProgramState::Error, true, now), [false, true]);
+        assert_eq!(shown(ProgramState::Error, false, now), [false, true]);
+        let old = Instant::now().checked_sub(STATE_CHANGE);
+        assert_eq!(shown(ProgramState::Done, true, old), [false, false]);
+        assert_eq!(shown(ProgramState::Error, true, old), [false, false]);
     }
 
     const NARROW: (f32, f32) = (620.0, 300.0);

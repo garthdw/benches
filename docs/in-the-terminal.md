@@ -61,7 +61,17 @@ Click the notification to show the tab. The tab you're typing in posts none, unl
 
 To also mark a tab when a long command finishes in it, set [`notify-on-command-finish`](configuration.md#terminal) to `unfocused`. [`notify-on-command-finish-after`](configuration.md#terminal) sets how long counts as long.
 
-Programs can also show progress in their tab with OSC 9;4.
+Programs can also show progress in their tab with OSC 9;4. When a program doesn't say how far along it is, a short segment slides along the bar.
+
+When a program such as Claude Code reports its status with OSC 7501, its tab shows the sliding bar while the program works, and otherwise a symbol before the title:
+
+| Symbol | Meaning |
+| --- | --- |
+| Asterisk | It's idle or done. |
+| Yellow asterisk | It's waiting for you. |
+| Red asterisk | It failed. |
+
+A tab in the background lights up briefly when its program finishes, and its yellow asterisk pulses until you open the tab. Any tab flashes red when its program fails.
 
 ## Held keys
 

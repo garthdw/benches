@@ -647,7 +647,7 @@ mod tests {
     use crate::test_support::{installed, wait_until};
     use benches_core::config::{Theme, Themes};
     use benches_core::grid::{FRAME, GridBuilder, Presentation, Scrollbar, new_terminal};
-    use benches_core::protocol::{Progress, ProgressKind};
+    use benches_core::protocol::{ProgramState, Progress, ProgressKind};
     use benches_core::terminal_input::TerminalInput;
     use benches_core::test_support::{TEST_SURFACE, pointer_at, wheel_by};
     use libghostty_vt::color::Rgb;
@@ -1740,6 +1740,28 @@ mod tests {
             },
         );
         assert_eq!(events.last(), Some(&None));
+    }
+
+    #[test]
+    fn a_program_state_ends_when_the_process_exits() {
+        let session = spawn_shell();
+        type_line(&session, "printf '\\033]7501;state=working\\a'; exit");
+        let mut states = Vec::new();
+        wait_until(
+            Duration::from_secs(15),
+            || "the process never exited".to_owned(),
+            || {
+                while let Some(event) = session.next_event() {
+                    match event {
+                        Event::ProgramState(state) => states.push(state),
+                        Event::Exited(_) => return Some(()),
+                        _ => {}
+                    }
+                }
+                None
+            },
+        );
+        assert_eq!(states, [Some(ProgramState::Working), None]);
     }
 
     #[test]

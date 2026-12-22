@@ -13,7 +13,7 @@ use crate::split::Edge;
 use crate::windows::ReloadToast;
 use crate::workspace::{Project, Status, Tab};
 use benches_core::grid::{Grid, GridBuilder, Presentation, new_terminal};
-use benches_core::protocol::{Progress, ProgressKind};
+use benches_core::protocol::{ProgramState, Progress, ProgressKind};
 use benches_core::search::Searcher;
 use benches_core::terminal_input::LinkPreview;
 use benches_plugin::{Effect, RowIcon};
@@ -212,6 +212,10 @@ fn show_progress_scene(state: &mut State) {
     project.tabs[1].progress = progress(ProgressKind::Error, 30);
     project.tabs[2].progress = progress(ProgressKind::Indeterminate, 0);
     project.tray[0].progress = progress(ProgressKind::Paused, 80);
+    project.tabs[0].program_state = Some(ProgramState::Done);
+    project.tabs[1].program_state = Some(ProgramState::Error);
+    project.tabs[2].program_state = Some(ProgramState::Working);
+    project.tray[0].program_state = Some(ProgramState::Blocked);
     project.tabs[1].session.alert();
 }
 
