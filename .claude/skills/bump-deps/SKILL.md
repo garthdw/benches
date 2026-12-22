@@ -39,7 +39,7 @@ If Rune moved, install the new rev's `rune` CLI into the scratchpad, for phase 5
 cargo install --git https://github.com/anomalyco/rune --rev NEW rune-cli --root <scratchpad>/rune-cli
 ```
 
-Read the new `GHOSTTY_COMMIT` from the new libghostty-rs rev's `crates/libghostty-vt-sys/build.rs` (`git -C … show NEW:crates/libghostty-vt-sys/build.rs`).
+Read the new `GHOSTTY_COMMIT` from the new libghostty-rs rev's `crates/libghostty-vt-sys/build.rs` (`git -C … show NEW:crates/libghostty-vt-sys/build.rs`). If it moves past a Ghostty release (`.version` in its `build.zig.zon`, less any `-dev`, is the next one), set `GHOSTTY_VERSION` in `src/session.rs` to the latest `v*` tag it contains.
 
 If neither Rune nor libghostty-rs moved, skip to phase 5 and say so.
 
