@@ -9,6 +9,12 @@ on:
 permissions:
   contents: read
 
+# A push to a pull request cancels the run it replaces, which may still be queued for a scarce
+# macOS runner. Each other run is a group of its own, so every merge to `main` is tested.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
 jobs:
   changes:
     if: github.event_name == 'pull_request'
