@@ -12,7 +12,7 @@ use libghostty_vt::grid_ref::GridRef;
 use libghostty_vt::key::{Key as Vt, Mods as VtMods};
 use libghostty_vt::mode::Mode;
 use libghostty_vt::point::{Coordinate, Point, Space};
-use libghostty_vt::screen::{CellWide, Screen};
+use libghostty_vt::screen::{CellSemanticContent, CellWide, RowSemanticPrompt, Screen};
 use libghostty_vt::selection::gesture::{
     Autoscroll, AutoscrollTickEvent, Behavior, Behaviors, DragEvent, Geometry, Gesture, PressEvent,
     ReleaseEvent,
@@ -24,6 +24,7 @@ use libghostty_vt::{Terminal, fmt, key, mouse, paste};
 use crate::LogErr;
 use crate::grid::{Scrollbar, Surface};
 use crate::link::{self, Target};
+use crate::prompt_click::{PromptClick, PromptMarks};
 
 const AUTOSCROLL: Duration = Duration::from_millis(50);
 const MULTI_CLICK: Duration = Duration::from_millis(500);
@@ -54,6 +55,9 @@ pub struct PointerInput {
     pub x: f32,
     pub y: f32,
     pub mods: key::Mods,
+    /// For a press, whether it also gave the terminal the keys, which then leaves the shell's
+    /// cursor alone.
+    pub focuses: bool,
 }
 
 /// Held to hover and open links.
@@ -225,6 +229,11 @@ pub struct TerminalInput {
     hover: Hover,
     /// The configured `selection-word-chars`; unset uses libghostty's default, Ghostty's.
     word_chars: Option<Vec<char>>,
+    /// The configured `cursor-click-to-move`.
+    pub(crate) click_to_move: bool,
+    pub(crate) prompt_marks: PromptMarks,
+    /// Whether the held press gave the terminal the keys.
+    focusing: bool,
     /// The viewport cells, `start..end` counted row by row, of the link `LINK_MODS` hover.
     pub(crate) link: Option<Cells>,
     pub(crate) preview: Option<LinkPreview>,
@@ -260,6 +269,9 @@ impl TerminalInput {
             selection_changed: false,
             hover: Hover::Text,
             word_chars: None,
+            click_to_move: true,
+            prompt_marks: PromptMarks::default(),
+            focusing: false,
             link: None,
             preview: None,
             directory: Box::new(|| None),
@@ -396,6 +408,17 @@ impl TerminalInput {
             .set_macos_option_as_alt(option_as_alt)
             .encode_to_vec(&self.key_event, &mut encoded)?;
         Ok(encoded)
+    }
+
+    fn arrows(&mut self, terminal: &Terminal<'_>, arrow: Vt, count: usize) -> Result<Vec<u8>> {
+        let press = KeyInput {
+            key: arrow,
+            mods: VtMods::empty(),
+            consumed: VtMods::empty(),
+            text: None,
+            unshifted: '\0',
+        };
+        Ok(self.encode_key(terminal, press)?.repeat(count))
     }
 
     pub fn key(&mut self, terminal: &mut Terminal<'_>, input: KeyInput) -> Result<Vec<u8>> {
@@ -771,6 +794,7 @@ impl TerminalInput {
         let grid_ref_point = Point::Viewport(viewport);
         let to_report = match input.phase {
             PointerPhase::Press => {
+                self.focusing = input.focuses;
                 let reporting = reports_presses(terminal, input.mods)?;
                 self.selecting = !reporting && input.button == Some(mouse::Button::Left);
                 if self.selecting {
@@ -840,7 +864,16 @@ impl TerminalInput {
                 self.release.apply(&mut self.gesture, terminal, grid_ref)?;
                 self.selecting = false;
                 self.next_autoscroll = None;
-                None
+                let gesture = self.gesture.query(terminal);
+                let clicked = !self.focusing
+                    && gesture.click_count()? > 0
+                    && !gesture.dragged()?
+                    && terminal.selection()?.is_none();
+                return if clicked {
+                    self.click_prompt(terminal, viewport)
+                } else {
+                    Ok(Vec::new())
+                };
             }
             PointerPhase::Release if self.pressed.is_some() => {
                 Some((mouse::Action::Release, self.pressed.take()))
@@ -857,6 +890,103 @@ impl TerminalInput {
             return Ok(Vec::new());
         };
         self.report(terminal, surface, action, button, input.mods)
+    }
+
+    /// What tells the shell to move its cursor to a click at its prompt, as Ghostty does.
+    fn click_prompt(&mut self, terminal: &Terminal<'_>, position: Coordinate) -> Result<Vec<u8>> {
+        let Some(report) = self.prompt_marks.click else {
+            return Ok(Vec::new());
+        };
+        if !self.click_to_move || !terminal.is_cursor_at_prompt()? {
+            return Ok(Vec::new());
+        }
+        let clicked = terminal.grid_ref(Point::Viewport(position))?;
+        let Some(click) = terminal.point_from_grid_ref(clicked, Space::Screen)? else {
+            return Ok(Vec::new());
+        };
+        let screen_top = u32::try_from(terminal.scrollback_rows()?)?;
+        let cursor = Coordinate {
+            x: terminal.cursor_x()?,
+            y: screen_top + u32::from(terminal.cursor_y()?),
+        };
+        let mut prompt = cursor.y;
+        while terminal
+            .grid_ref(Point::Screen(Coordinate { x: 0, y: prompt }))?
+            .row()?
+            .semantic_prompt()?
+            != RowSemanticPrompt::Prompt
+        {
+            let Some(above) = prompt.checked_sub(1) else {
+                return Ok(Vec::new());
+            };
+            prompt = above;
+        }
+        if click.y < prompt {
+            return Ok(Vec::new());
+        }
+        let first_row = match report {
+            PromptClick::ScreenPress => screen_top,
+            PromptClick::PromptPress => prompt,
+            PromptClick::Arrows => return self.arrows_between(terminal, cursor, click),
+        };
+        // The shell can't place a click on rows of its prompt that scrolled off the screen.
+        Ok(click.y.checked_sub(first_row).map_or_else(Vec::new, |row| {
+            format!("\x1b[<0;{};{}M", click.x + 1, row + 1).into_bytes()
+        }))
+    }
+
+    /// The arrow keys that move the shell's cursor to `click` within the line being typed. The
+    /// shell steps over each typed character, however wide, and skips what it drew around them.
+    fn arrows_between(
+        &mut self,
+        terminal: &Terminal<'_>,
+        cursor: Coordinate,
+        click: Coordinate,
+    ) -> Result<Vec<u8>> {
+        let grid_ref = |x, y| terminal.grid_ref(Point::Screen(Coordinate { x, y }));
+        let mut first = cursor.y;
+        while first > 0 && grid_ref(0, first)?.row()?.is_wrap_continuation()? {
+            first -= 1;
+        }
+        let mut stops = Vec::new();
+        let mut y = first;
+        loop {
+            for x in 0..terminal.cols()? {
+                let cell = grid_ref(x, y)?.cell()?;
+                if cell.semantic_content()? == CellSemanticContent::Input
+                    && matches!(cell.wide()?, CellWide::Narrow | CellWide::Wide)
+                {
+                    stops.push((y, x));
+                }
+            }
+            if !grid_ref(0, y)?.row()?.is_wrapped()? {
+                break;
+            }
+            y += 1;
+        }
+        let target = match grid_ref(click.x, click.y)?.cell()?.wide()? {
+            CellWide::SpacerTail => (click.y, click.x.saturating_sub(1)),
+            CellWide::SpacerHead => (click.y + 1, 0),
+            _ => (click.y, click.x),
+        };
+        let cursor = (cursor.y, cursor.x);
+        if target < cursor {
+            let steps = stops
+                .iter()
+                .filter(|&&stop| (target..cursor).contains(&stop));
+            return self.arrows(terminal, Vt::ArrowLeft, steps.count());
+        }
+        let steps = stops
+            .iter()
+            .filter(|&&stop| cursor < stop && stop <= target);
+        // One more step leaves the last character for the end of the line.
+        let past_the_end =
+            stops.contains(&cursor) && stops.last().is_some_and(|&last| last < target);
+        self.arrows(
+            terminal,
+            Vt::ArrowRight,
+            steps.count() + usize::from(past_the_end),
+        )
     }
 
     fn drag_selection(
@@ -942,22 +1072,11 @@ impl TerminalInput {
         let toward_history = lines > 0;
         if terminal.active_screen()? == Screen::Alternate && terminal.mode(Mode::ALT_SCROLL)? {
             let arrow = if toward_history {
-                key::Key::ArrowUp
+                Vt::ArrowUp
             } else {
-                key::Key::ArrowDown
+                Vt::ArrowDown
             };
-            for _ in 0..lines.unsigned_abs() {
-                bytes.extend(self.encode_key(
-                    terminal,
-                    KeyInput {
-                        key: arrow,
-                        mods: key::Mods::empty(),
-                        consumed: key::Mods::empty(),
-                        text: None,
-                        unshifted: '\0',
-                    },
-                )?);
-            }
+            bytes = self.arrows(terminal, arrow, lines.unsigned_abs() as usize)?;
         } else {
             terminal.scroll_viewport(ScrollViewport::Delta(-(lines as isize)))?;
             return Ok(None);
@@ -1263,6 +1382,128 @@ mod tests {
             ..command_press(3, 0)
         };
         assert_eq!(input.link_under(&terminal, right).unwrap(), None);
+    }
+
+    fn click_at(
+        input: &mut TerminalInput,
+        terminal: &Terminal<'_>,
+        column: u16,
+        row: u16,
+    ) -> String {
+        let mut bytes = Vec::new();
+        for phase in [PointerPhase::Press, PointerPhase::Release] {
+            bytes.extend(
+                input
+                    .pointer(terminal, pointer_at(phase, column, row))
+                    .unwrap(),
+            );
+        }
+        bytes.escape_ascii().to_string()
+    }
+
+    fn prompt(output: &str) -> (Terminal<'static>, TerminalInput) {
+        let mut terminal = new_terminal(20, 5).unwrap();
+        let mut input = input_for_test();
+        terminal.vt_write(output.as_bytes());
+        input.prompt_marks.read(output.as_bytes());
+        (terminal, input)
+    }
+
+    #[test]
+    fn a_click_at_the_prompt_reaches_a_shell_that_takes_presses() {
+        let shell = |option| {
+            prompt(&format!(
+                "out\r\n\x1b]133;A;click_events={option}\x07$ \x1b]133;B\x07echo"
+            ))
+        };
+        let (terminal, mut input) = shell(1);
+        assert_eq!(click_at(&mut input, &terminal, 3, 1), r"\x1b[<0;4;2M");
+        assert_eq!(click_at(&mut input, &terminal, 9, 4), r"\x1b[<0;10;5M");
+        assert_eq!(
+            click_at(&mut input, &terminal, 1, 0),
+            "",
+            "above the prompt"
+        );
+        let (terminal, mut input) = shell(2);
+        assert_eq!(click_at(&mut input, &terminal, 3, 1), r"\x1b[<0;4;1M");
+    }
+
+    #[test]
+    fn a_click_moves_the_cursor_only_at_a_prompt_that_asked() {
+        let (terminal, mut input) = prompt("\x1b]133;A\x07$ \x1b]133;B\x07echo");
+        assert_eq!(click_at(&mut input, &terminal, 3, 0), "", "no option");
+        let line = "\x1b]133;A;cl=line\x07$ \x1b]133;B\x07echo";
+        let (terminal, mut input) = prompt(line);
+        input.click_to_move = false;
+        assert_eq!(click_at(&mut input, &terminal, 3, 0), "", "turned off");
+        for (what, after) in [
+            ("a running command", "\r\n\x1b]133;C\x07out"),
+            ("the alternate screen", "\x1b[?1049h"),
+        ] {
+            let (terminal, mut input) = prompt(&format!("{line}{after}"));
+            assert_eq!(click_at(&mut input, &terminal, 3, 0), "", "{what}");
+        }
+    }
+
+    #[test]
+    fn a_click_that_gives_the_terminal_the_keys_leaves_the_cursor() {
+        let (terminal, mut input) =
+            prompt("\x1b]133;A;click_events=1\x07$ \x1b]133;B\x07echo hello");
+        let press = PointerInput {
+            focuses: true,
+            ..pointer_at(PointerPhase::Press, 3, 0)
+        };
+        input.pointer(&terminal, press).unwrap();
+        let release = pointer_at(PointerPhase::Release, 3, 0);
+        assert_eq!(input.pointer(&terminal, release).unwrap(), b"");
+        // Beyond the first click's cell, or the two would make a double-click.
+        assert_eq!(click_at(&mut input, &terminal, 9, 0), r"\x1b[<0;10;1M");
+    }
+
+    #[test]
+    fn selecting_at_the_prompt_leaves_the_cursor() {
+        let (terminal, mut input) =
+            prompt("\x1b]133;A;click_events=1\x07$ \x1b]133;B\x07echo hello");
+        for (phase, column) in [
+            (PointerPhase::Press, 2),
+            (PointerPhase::Drag, 6),
+            (PointerPhase::Release, 6),
+        ] {
+            let sent = input.pointer(&terminal, pointer_at(phase, column, 0));
+            assert_eq!(sent.unwrap(), b"");
+        }
+        assert_eq!(selection_text(&terminal).unwrap().as_deref(), Some("echo"));
+    }
+
+    #[test]
+    fn a_click_moves_the_cursor_with_arrow_keys() {
+        let arrows = |typed: &str, column, row| {
+            let (terminal, mut input) =
+                prompt(&format!("\x1b]133;A;cl=line\x07$ \x1b]133;B\x07{typed}"));
+            let sent = click_at(&mut input, &terminal, column, row);
+            let count = |arrow| sent.matches(arrow).count();
+            let (left, right) = (count(r"\x1b[D"), count(r"\x1b[C"));
+            assert_eq!(sent.len(), (left + right) * r"\x1b[D".len(), "{sent}");
+            (left, right)
+        };
+        assert_eq!(arrows("echo", 3, 0), (3, 0));
+        assert_eq!(arrows("echo", 0, 0), (4, 0), "on the prompt");
+        assert_eq!(arrows("echo", 9, 0), (0, 0), "already at the end");
+        assert_eq!(arrows("echo\x1b[4D", 4, 0), (0, 2));
+        assert_eq!(arrows("echo\x1b[4D", 9, 3), (0, 4), "past the end");
+        // Cells 2 to 5 hold two wide characters.
+        for column in [2, 3] {
+            assert_eq!(arrows("日本", column, 0), (2, 0));
+        }
+        for column in [4, 5] {
+            assert_eq!(arrows("日本\x1b[4D", column, 0), (0, 1));
+        }
+        let wrapped = "abcdefghijklmnopqrstuvwxyz";
+        assert_eq!(arrows(wrapped, 19, 0), (9, 0), "a wrapped line");
+        let back = format!("{wrapped}\x1b[A\r\x1b[2C");
+        assert_eq!(arrows(&back, 3, 1), (0, 21));
+        let right_prompt = "echo\x1b7\x1b[1;18H\x1b]133;P;k=r\x07git\x1b]133;B\x07\x1b8\x1b[4D";
+        assert_eq!(arrows(right_prompt, 18, 0), (0, 4), "a right prompt");
     }
 
     #[test]

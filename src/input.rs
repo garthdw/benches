@@ -188,6 +188,7 @@ pub(crate) fn send_pointer(
     x: f32,
     y: f32,
     mods: Mods,
+    focuses: bool,
 ) {
     if let Some(session) = session {
         session.pointer(PointerInput {
@@ -196,6 +197,7 @@ pub(crate) fn send_pointer(
             x,
             y,
             mods: vt_mods(mods),
+            focuses,
         });
     }
 }
@@ -219,8 +221,13 @@ pub(crate) fn pointer_phase(phase: Phase) -> PointerPhase {
     }
 }
 
-/// Pressing a terminal that doesn't have the keys gives it them.
-pub(crate) fn focus_on_press(state: &mut State, pane: Pane, phase: PointerPhase, tx: &mut Tx) {
+/// Pressing a terminal that doesn't have the keys gives it them. Answers whether it did.
+pub(crate) fn focus_on_press(
+    state: &mut State,
+    pane: Pane,
+    phase: PointerPhase,
+    tx: &mut Tx,
+) -> bool {
     let pressed = pane
         .session(&state.workspace)
         .map(Session::id)
@@ -228,8 +235,12 @@ pub(crate) fn focus_on_press(state: &mut State, pane: Pane, phase: PointerPhase,
     match pressed {
         Some(session) if state.session().map(Session::id) != Some(session) => {
             state.workspace.reveal(session);
+            true
         }
-        _ => pointer_used(state, tx),
+        _ => {
+            pointer_used(state, tx);
+            false
+        }
     }
 }
 

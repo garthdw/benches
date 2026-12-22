@@ -23,6 +23,7 @@ pub enum Command {
     FocusPanel,
     ToggleSecureInput,
     CloseTab,
+    ReopenTab,
     ZoomIn,
     ZoomOut,
     ZoomReset,
@@ -187,6 +188,14 @@ pub const COMMANDS: &[CommandSpec] = &[
         "Close tab",
         Some(keys("mod+w", "ctrl+shift+w")),
     ),
+    CommandSpec {
+        enabled: |workspace, _, _| workspace.can_reopen_tab(),
+        ..spec(
+            Command::ReopenTab,
+            "Reopen closed tab",
+            Some(keys("mod+shift+t", "ctrl+shift+z")),
+        )
+    },
     spec(
         Command::ZoomIn,
         "Zoom in",
@@ -290,6 +299,7 @@ impl Command {
             Command::FocusPanel => "focus_panel",
             Command::ToggleSecureInput => "toggle_secure_input",
             Command::CloseTab => "close_tab",
+            Command::ReopenTab => "reopen_tab",
             Command::ZoomIn => "zoom_in",
             Command::ZoomOut => "zoom_out",
             Command::ZoomReset => "zoom_reset",

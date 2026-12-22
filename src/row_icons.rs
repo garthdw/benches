@@ -60,6 +60,10 @@ static CLOSE_TAB_ICON: Icon = row_icon!(
     "close-tab",
     r#"<path d="M12 19H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v5"/><path d="M3 9.5h8V5"/><path d="m16 16 5 5"/><path d="m21 16-5 5"/>"#
 );
+static REOPEN_TAB_ICON: Icon = row_icon!(
+    "reopen-tab",
+    r#"<path d="M4 9h10.5a5 5 0 0 1 0 10H10"/><path d="M8 5 4 9l4 4"/>"#
+);
 static OPEN_PROJECT_ICON: Icon = row_icon!(
     "open-project",
     r#"<path d="M12 19H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v3"/><path d="M18 15v6"/><path d="M15 18h6"/>"#
@@ -191,6 +195,7 @@ pub(crate) fn command_icon(command: Command) -> &'static Icon {
         Command::FocusPanel => &FOCUS_PANEL_ICON,
         Command::ToggleSecureInput => &SECURE_INPUT_ICON,
         Command::CloseTab => &CLOSE_TAB_ICON,
+        Command::ReopenTab => &REOPEN_TAB_ICON,
         Command::ZoomIn => &ZOOM_IN_ICON,
         Command::ZoomOut => &ZOOM_OUT_ICON,
         Command::ZoomReset => &ZOOM_RESET_ICON,

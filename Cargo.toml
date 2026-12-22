@@ -86,6 +86,7 @@ libghostty-vt = { git = "https://github.com/Uzaaft/libghostty-rs", rev = "2ebb50
 anyhow = "1.0.105"
 crossbeam-channel = "0.5"
 libc = "0.2"
+memchr = "2.8.4"
 nix = { version = "0.32", features = ["term", "fs", "signal", "poll", "hostname", "user"] }
 objc2-core-foundation = "0.3"
 # The swash font backend.

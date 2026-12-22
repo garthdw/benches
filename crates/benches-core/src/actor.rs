@@ -240,6 +240,7 @@ impl Actor {
 
         let mut input = TerminalInput::new()?;
         input.set_word_chars(&self.settings.selection_word_chars)?;
+        input.click_to_move = self.settings.click_to_move;
         input.directory = Box::new({
             let (reported, pid) = (self.reported_cwd.clone(), self.pid.clone());
             move || shell_directory(&reported, &pid)
@@ -286,6 +287,7 @@ impl Actor {
                 recv(self.output) -> bytes => match bytes {
                     Ok(bytes) => {
                         terminal.vt_write(&bytes);
+                        input.prompt_marks.read(&bytes);
                         let reported = std::mem::take(&mut SessionEffects::of(&mut terminal)?.reported);
                         for event in reported.clipboard {
                             self.emit(event);
@@ -502,6 +504,7 @@ impl Actor {
                         input
                             .set_word_chars(&self.settings.selection_word_chars)
                             .log_err("set word chars");
+                        input.click_to_move = self.settings.click_to_move;
                         dirty = true;
                     }
                     Ok(Msg::Visibility(visibility)) => {
