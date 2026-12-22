@@ -31,6 +31,8 @@ When the tabs don't fit across the window, the tab strip scrolls. Turn the mouse
 
 A tab that you aren't looking at keeps running, but costs nothing to draw. When a command finishes in it, the tab can [show a mark or a notification](in-the-terminal.md#notifications).
 
+To move a tab to another project, drag it onto that project in the sidebar. When its shell is in a folder that has no open project, a dashed **New project** zone shows below the projects while you drag. Drop the tab there to open that folder as a project with the tab in it. The tab's program keeps running. A project closes when its last tab leaves, and its drawer processes and panels go with that tab.
+
 ## The drawer
 
 The drawer slides up from the bottom of the window for side processes, such as a dev server, that you want near your tabs without giving them a tab. Press `⌘J` to open or close it.
@@ -61,6 +63,6 @@ Benches saves the width of the dock when it quits, but not which panels were ope
 
 To move a project into a window of its own, drag it out of the sidebar, or choose **Move project to new window** in the command centre. Drag a tab out of the window, or choose **Move tab to new window**, to do the same with one tab.
 
-Drag tabs and projects between windows to move them, and within a window to reorder them. A tab dropped in a window that already has a project for its folder joins that project.
+Drag tabs and projects between windows to move them, and within a window to reorder them. A tab dropped on another window's tab strip or terminal joins the project that shows there. In another window's sidebar, it [goes to a project](#tabs) as it does in its own.
 
 Closing a window that you moved projects into moves its projects back to the main window, as does **Merge window into main**. Closing the main window quits Benches. Benches saves the projects of every window, but brings them all back in the main window.

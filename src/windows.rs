@@ -43,7 +43,7 @@ struct Windows {
 /// Where an item dragged into another window goes.
 pub(crate) struct Destination {
     pub(crate) window: WindowId,
-    /// The folder of the project it joins there, unless it stays with its own.
+    /// The folder of the project a tab joins there, or opens if there is none.
     pub(crate) root: Option<PathBuf>,
 }
 

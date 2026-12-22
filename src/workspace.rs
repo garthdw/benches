@@ -422,6 +422,23 @@ impl Workspace {
             .position(|project| project.root == root)
     }
 
+    /// The folder the shell of the tab running `session` is in, else the one it started in.
+    pub fn tab_folder(&self, session: u64) -> Option<PathBuf> {
+        let (index, Slot::Tab(tab)) = self.locate(session)? else {
+            return None;
+        };
+        let project = self.projects.get(index)?;
+        let tab = project.tabs.get(tab)?;
+        let folder = (tab.session.cwd())
+            .or_else(|| tab.cwd.clone())
+            .unwrap_or_else(|| project.root.clone());
+        // The system names a shell's folder with symlinks resolved, which a project's may have.
+        let open = std::iter::once(project).chain(&self.projects).find(|it| {
+            it.root == folder || it.root.canonicalize().is_ok_and(|root| root == folder)
+        });
+        Some(open.map_or(folder, |project| project.root.clone()))
+    }
+
     /// Moves the active project to `root`. Open tabs keep their folder. If another project already
     /// has `root`, that one is selected instead.
     pub fn change_root(&mut self, root: PathBuf) {
@@ -569,6 +586,15 @@ impl Workspace {
         let root = project.root.clone();
         self.select_project(index);
         Some(Project::new(root, vec![self.take_tab(tab)?]))
+    }
+
+    /// Moves the tab running `session` to the project for `root`, opening one if there is none,
+    /// and shows it there.
+    pub fn move_tab_to_project(&mut self, session: u64, root: PathBuf) {
+        if let Some(mut project) = self.detach_tab(session) {
+            project.move_to(root);
+            self.adopt_project(project);
+        }
     }
 
     /// Shows the active project's tab `session` at `edge` of its tab `target`, beside it in the
@@ -1564,6 +1590,24 @@ mod tests {
         assert_eq!(tray_visibilities(&workspace)[0], Visibility::Shown);
         workspace.toggle_drawer(0);
         assert_eq!(tray_visibilities(&workspace)[0], Visibility::Hidden);
+    }
+
+    #[test]
+    fn a_tabs_folder_is_named_as_the_project_open_for_it() {
+        let folder = tempfile::tempdir().unwrap();
+        let link = folder.path().join("link");
+        std::os::unix::fs::symlink(folder.path(), &link).unwrap();
+        let mut inside = tab("shell");
+        inside.cwd = folder.path().canonicalize().ok();
+        let session = inside.session.id();
+        let mut workspace = Workspace::default();
+        workspace.add_project(Project::new("/dev/benches".into(), vec![inside]));
+        assert_eq!(
+            workspace.tab_folder(session),
+            folder.path().canonicalize().ok()
+        );
+        workspace.add_project(Project::new(link.clone(), Vec::new()));
+        assert_eq!(workspace.tab_folder(session), Some(link));
     }
 
     #[test]

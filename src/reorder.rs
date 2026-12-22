@@ -59,7 +59,7 @@ pub(crate) struct Span {
 }
 
 impl Span {
-    fn end(self) -> f32 {
+    pub(crate) fn end(self) -> f32 {
         self.start + self.length
     }
 
