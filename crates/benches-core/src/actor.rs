@@ -24,7 +24,7 @@ use nix::sys::termios::{LocalFlags, tcgetattr};
 use nix::unistd::Pid;
 
 use crate::config::TerminalSettings;
-use crate::effects::{SessionEffects, color_scheme, osc52_reply};
+use crate::effects::{SessionEffects, color_scheme};
 use crate::grid::{
     ECHO_WAIT, FRAME, Grid, GridBuilder, Presentation, ScrollbarFade, Surface, apply_settings,
     new_terminal,
@@ -501,9 +501,8 @@ impl Actor {
                         input.select_last_output(&terminal).log_err("select output");
                         dirty = true;
                     }
-                    Ok(Msg::ClipboardReply { location, text }) => {
-                        let reply = osc52_reply(location, text.as_deref().unwrap_or_default());
-                        self.input.send(reply).log_err("queue clipboard reply");
+                    Ok(Msg::ClipboardReply { read, text }) => {
+                        self.input.send(read.answer(text.as_deref())).log_err("queue clipboard reply");
                     }
                     Ok(Msg::Focus(focused)) => {
                         let mut publisher = publisher.borrow_mut();

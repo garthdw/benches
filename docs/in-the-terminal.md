@@ -22,7 +22,7 @@ Click in the command that you are typing to move the shell's cursor there. This 
 
 Right-click selects the word or link under the pointer, and opens a menu with Copy, Paste and Select All.
 
-Programs can read and set the clipboard with OSC 52. By default, Benches lets them set it, and asks before they read it. The [`clipboard-read` and `clipboard-write`](configuration.md#terminal) settings change this.
+Programs can read and set the clipboard's text with OSC 52, or with Kitty's clipboard protocol, OSC 5522. By default, Benches lets them set it, and asks before they read it. The [`clipboard-read` and `clipboard-write`](configuration.md#terminal) settings change this.
 
 ## Find and prompts
 

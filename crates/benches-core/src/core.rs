@@ -1,4 +1,5 @@
 pub mod actor;
+pub mod clipboard;
 pub mod config;
 mod config_edit;
 mod effects;

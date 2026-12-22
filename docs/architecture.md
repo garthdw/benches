@@ -46,6 +46,7 @@ flowchart TB
 ```
 
 - **`session.rs`** holds the PTY, the process and the `Session` handle. The actor thread itself is in `actor.rs` (`Actor`, `ResizeDebounce`, `Titles`, `Publisher`).
+- **`clipboard.rs`** holds a clipboard read until the UI answers it. libghostty-vt doesn't say whether OSC 52 or OSC 5522 asked, so `ClipboardRequest` works it out from its busy reply, and answers in the same protocol.
 - **`effects.rs`** holds `SessionEffects`, the terminal's one effect handler. It covers the terminal's replies to the program (queries, OSC 52) and what the program reports (title, folder, bell, notifications, progress, OSC 133 commands). The actor drains it after each write.
 - **`osc.rs`** finds the OSC sequences in the raw output that the two modules below read, which need what libghostty-vt doesn't report. It makes one pass for all of them, so add a sequence to its `Osc` enum instead of searching the output again.
 - **`pointer_shape.rs`** tracks whether the program picked the pointer's shape (OSC 22). libghostty-vt holds the shape, but not whether a program asked for it. `TerminalInput::pointer_shape` gives the result, and `shape_cursor` in `view.rs` maps it to a cursor.

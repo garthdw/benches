@@ -4,7 +4,6 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use libghostty_vt::effect::ClipboardLocation;
 use libghostty_vt::key::Mods as VtMods;
 use rune::{
     App, AppSpec, Chrome, ClipboardContent, ColorScheme, FileDialogOptions, Ime, Key, KeyEvent,
@@ -40,6 +39,7 @@ use crate::windows::{
 use crate::workspace::{Project, SavedWorkspace, Slot, Status, Tab, Workspace};
 use anyhow::Context;
 use benches_core::LogErr;
+use benches_core::clipboard::ClipboardRequest;
 use benches_core::config::{self, OptionAsAlt, Side};
 use benches_core::grid::{ECHO_WAIT, Grid, Metrics, Surface};
 use benches_core::link::{Opener, opener};
@@ -591,10 +591,10 @@ pub(crate) enum Confirm {
     Paste { session: u64, text: String },
     /// A program's OSC 52 write, held until the user agrees to replace the clipboard.
     ClipboardWrite { session: u64, text: String },
-    /// A program's OSC 52 read; it stays blocked until this is answered, even when refused.
+    /// A program's clipboard read; it stays blocked until this is answered, even when refused.
     ClipboardRead {
         session: u64,
-        location: ClipboardLocation,
+        read: ClipboardRequest,
     },
     /// The session whose close waits, and the program it would end, where known.
     Close {
@@ -644,9 +644,29 @@ fn request_close(state: &mut State) {
     }
 }
 
+/// Closes the tab running `session`, leaving the shown tab as it is unless a program is running
+/// in the closing one, which then shows to ask first.
+pub(crate) fn request_close_tab(state: &mut State, session: u64) {
+    let Some(tab) = (state.workspace.projects.iter())
+        .flat_map(|project| &project.tabs)
+        .find(|tab| tab.session.id() == session)
+    else {
+        return;
+    };
+    if tab.runs_program() {
+        state.workspace.reveal(session);
+        request_close(state);
+    } else {
+        state.workspace.close_tab(session);
+    }
+}
+
 fn close_focused(state: &mut State) {
     match state.workspace.focused_tab() {
-        Some((Slot::Tab(_), _)) => state.workspace.close_tab(),
+        Some((Slot::Tab(_), tab)) => {
+            let session = tab.session.id();
+            state.workspace.close_tab(session);
+        }
         Some((Slot::Tray(index), _)) => state.workspace.remove_tray(index),
         Some((Slot::Overlay, tab)) => {
             let session = tab.session.id();
@@ -678,10 +698,10 @@ fn asks_to_read(confirms: &[Confirm], session: u64) -> bool {
 }
 
 /// Hands the program its clipboard once the UI has read it.
-fn read_clipboard_for(tx: &mut Tx, session: u64, location: ClipboardLocation) {
+fn read_clipboard_for(tx: &mut Tx, session: u64, read: ClipboardRequest) {
     tx.read_clipboard(
         move |state: &mut State, content: &ClipboardContent, _: &mut Tx| {
-            answer_clipboard_read(state, session, location, Some(content.text().to_owned()));
+            answer_clipboard_read(state, session, read, Some(content.text().to_owned()));
         },
     );
 }
@@ -697,8 +717,8 @@ pub(crate) fn dismiss_confirms(
     state.confirms = kept;
     let any = !dismissed.is_empty();
     for confirm in dismissed {
-        if let Confirm::ClipboardRead { session, location } = confirm {
-            answer_clipboard_read(state, session, location, None);
+        if let Confirm::ClipboardRead { session, read } = confirm {
+            answer_clipboard_read(state, session, read, None);
         }
     }
     any
@@ -707,11 +727,11 @@ pub(crate) fn dismiss_confirms(
 fn answer_clipboard_read(
     state: &State,
     session: u64,
-    location: ClipboardLocation,
+    read: ClipboardRequest,
     text: Option<String>,
 ) {
     if let Some(session) = state.workspace.session_by_id(session) {
-        session.clipboard_reply(location, text);
+        session.clipboard_reply(read, text);
     }
 }
 
@@ -722,11 +742,11 @@ pub(crate) fn resolve_confirm(state: &mut State, index: usize, confirmed: bool, 
     let confirm = state.confirms.remove(index);
     let active = confirm.session() == state.session().map(Session::id);
     match confirm {
-        Confirm::ClipboardRead { session, location } => {
+        Confirm::ClipboardRead { session, read } => {
             if confirmed && active {
-                read_clipboard_for(tx, session, location);
+                read_clipboard_for(tx, session, read);
             } else {
-                answer_clipboard_read(state, session, location, None);
+                answer_clipboard_read(state, session, read, None);
             }
         }
         _ if !confirmed => {}
@@ -955,27 +975,20 @@ pub(crate) fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
                     changed = true;
                 }
                 Event::ClipboardWrite { .. } => {}
-                Event::ClipboardRead {
-                    location,
-                    ask: false,
-                } => {
-                    read_clipboard_for(tx, tab.session.id(), location);
+                Event::ClipboardRead { read, ask: false } => {
+                    read_clipboard_for(tx, tab.session.id(), read);
                 }
-                Event::ClipboardRead {
-                    location,
-                    ask: true,
-                } if Some(tab.session.id()) == active
-                    && !asks_to_read(&state.confirms, tab.session.id()) =>
+                Event::ClipboardRead { read, ask: true }
+                    if Some(tab.session.id()) == active
+                        && !asks_to_read(&state.confirms, tab.session.id()) =>
                 {
                     let session = tab.session.id();
                     state
                         .confirms
-                        .push(Confirm::ClipboardRead { session, location });
+                        .push(Confirm::ClipboardRead { session, read });
                     changed = true;
                 }
-                Event::ClipboardRead { location, .. } => {
-                    tab.session.clipboard_reply(location, None)
-                }
+                Event::ClipboardRead { read, .. } => tab.session.clipboard_reply(read, None),
                 Event::Title(title) => {
                     tab.program_title = Some(title).filter(|title| !title.is_empty());
                     changed = true;
@@ -1394,9 +1407,11 @@ mod tests {
     use crate::test_support::*;
     use crate::view::{DRAWER_HEIGHT, RAIL_WIDTH, SIDEBAR_WIDTH};
     use crate::workspace;
+    use benches_core::clipboard::Terminator;
     use benches_core::protocol::{Progress, ProgressKind};
     use benches_core::terminal_input::{Hover, LinkPreview};
     use benches_core::test_support::TEST_SURFACE;
+    use libghostty_vt::effect::ClipboardLocation;
     use rune::{
         Cursor, Env, KeyFallback, KeyModifierState, PhysicalInput, PhysicalKeyCode, PointerButton,
         Runtime, WheelEvent,
@@ -2576,6 +2591,51 @@ mod tests {
     }
 
     #[test]
+    fn a_tab_closes_from_its_button_a_middle_click_or_its_menu() {
+        let closes: [fn(&mut Runtime<State>); 3] = [
+            |runtime| click(runtime, "tab-close-1"),
+            |runtime| {
+                let (x, y) = runtime.find("tab-1").unwrap();
+                runtime.button_down(x, y, PointerButton::Middle);
+                runtime.button_up(x, y, PointerButton::Middle);
+                runtime.frame(1.0 / 60.0);
+            },
+            |runtime| {
+                let (x, y) = runtime.find("tab-1").unwrap();
+                runtime.secondary_down(x, y);
+                runtime.secondary_up(x, y);
+                runtime.frame(1.0 / 60.0);
+                runtime.resolve_popup(Some("close")).unwrap();
+                runtime.frame(1.0 / 60.0);
+            },
+        ];
+        for close in closes {
+            let mut runtime = workspace_runtime();
+            press_command(&mut runtime, Command::NextTab);
+            press_command(&mut runtime, Command::NextTab);
+            settle(&mut runtime);
+            close(&mut runtime);
+            assert_eq!(tab_titles(&runtime), ["claude", "lazygit"]);
+            let project = &runtime.state.workspace.projects[0];
+            assert_eq!(project.active_tab, 1, "lazygit stays shown");
+            press_command(&mut runtime, Command::ReopenTab);
+            assert_eq!(tab_titles(&runtime), ["claude", "shell", "lazygit"]);
+        }
+    }
+
+    #[test]
+    fn closing_a_background_tab_with_a_program_shows_it_and_asks() {
+        let mut runtime = workspace_runtime();
+        runtime.state.workspace.projects[0].tabs[1].command = Some("vim".to_owned());
+        click(&mut runtime, "tab-close-1");
+        settle(&mut runtime);
+        assert!(runtime.find("close-confirm").is_some());
+        assert_eq!(runtime.state.workspace.projects[0].active_tab, 1);
+        press(&mut runtime, Key::Enter, Mods::default());
+        assert_eq!(tab_titles(&runtime), ["claude", "lazygit"]);
+    }
+
+    #[test]
     fn a_closed_tab_reopens_with_its_process_until_the_undo_timeout() {
         let folder = tempfile::tempdir().unwrap();
         let pid_file = folder.path().join("pid");
@@ -3301,7 +3361,10 @@ mod tests {
     fn pending_read(session: u64) -> Confirm {
         Confirm::ClipboardRead {
             session,
-            location: ClipboardLocation::Standard,
+            read: ClipboardRequest::Osc52 {
+                location: ClipboardLocation::Standard,
+                terminator: Terminator::StringTerminator,
+            },
         }
     }
 
