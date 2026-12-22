@@ -29,6 +29,7 @@ use crate::windows::{
     ReloadToast, move_tab_to_new_window, move_to_main_window, move_to_new_window,
 };
 use crate::workspace::{Project, Slot, Status, Tab, Workspace};
+use benches_core::config::{OptionAsAlt, Side};
 use benches_core::protocol::{Progress, ProgressKind};
 use benches_core::terminal_input::{Hover, PointerPhase, WheelInput};
 use benches_plugin::abbreviate_home;
@@ -183,6 +184,7 @@ fn terminal_surface(mark: u32, key: &str, state: &State, pane: Pane) -> El {
     let scrollable = session.is_some_and(|session| session.grid().scrollbar.is_some());
     let hover = session.map_or(Hover::Text, Session::hover);
     let cursor = match hover {
+        _ if state.pointer_hidden => Cursor::Hidden,
         Hover::Link => Cursor::Pointer,
         Hover::Report => Cursor::Default,
         Hover::Text => Cursor::Text,
@@ -242,11 +244,11 @@ fn terminal_surface(mark: u32, key: &str, state: &State, pane: Pane) -> El {
                     mods: input::vt_mods(event.mods),
                 });
             }
-            tx.live_only();
+            pointer_used(state, tx);
             true
         });
     // Rune draws a frame for each move a handler takes, and over plain text a move does nothing.
-    if hover == Hover::Text && !state.command_held {
+    if hover == Hover::Text && !state.command_held && !state.pointer_hidden {
         return surface;
     }
     surface.on_pointer_move_local(move |state: &mut State, event: PointerEvent, tx: &mut Tx| {
@@ -259,8 +261,15 @@ fn terminal_surface(mark: u32, key: &str, state: &State, pane: Pane) -> El {
             event.y,
             tx.mods(),
         );
-        tx.live_only();
+        pointer_used(state, tx);
     })
+}
+
+/// Shows the pointer that typing hid, or else leaves the view as it is.
+pub(crate) fn pointer_used(state: &mut State, tx: &mut Tx) {
+    if !std::mem::take(&mut state.pointer_hidden) {
+        tx.live_only();
+    }
 }
 
 /// Where the hovered link goes, as a browser shows it: in a bottom corner, or at the top when the
@@ -946,7 +955,11 @@ fn focus_overlays(state: &State, theme: &tok::Theme) -> Vec<El> {
                 .ime_cursor()
                 // Lets Wayland virtual keyboards drop accent popups that would block key repeat.
                 .ime_purpose(ImePurpose::Terminal)
-                .ime_option_as_alt(true),
+                .ime_option_as_alt_mode(match state.config.option_as_alt {
+                    OptionAsAlt::Both(alt) => alt.into(),
+                    OptionAsAlt::One(Side::Left) => rune::OptionAsAlt::Left,
+                    OptionAsAlt::One(Side::Right) => rune::OptionAsAlt::Right,
+                }),
         );
         if !state.preedit.is_empty() {
             overlays.push(

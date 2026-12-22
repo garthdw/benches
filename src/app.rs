@@ -5,10 +5,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use libghostty_vt::effect::ClipboardLocation;
+use libghostty_vt::key::Mods as VtMods;
 use rune::{
     App, AppSpec, Chrome, ClipboardContent, ColorScheme, FileDialogOptions, Ime, Key, KeyEvent,
-    KeyboardDispatch, Live, MenuItem, Mods, PointerDispatch, PopupItem, PopupMenu, Tx, Waker,
-    WindowPlacement,
+    KeyPlatform, KeyboardDispatch, Live, MenuItem, Modifier, Mods, PointerDispatch, PopupItem,
+    PopupMenu, Tx, Waker, WindowPlacement,
 };
 
 use crate::drag::{Arriving, Dragging, Place};
@@ -38,7 +39,7 @@ use crate::windows::{
 use crate::workspace::{Project, SavedWorkspace, Slot, Status, Tab, Workspace};
 use anyhow::Context;
 use benches_core::LogErr;
-use benches_core::config;
+use benches_core::config::{self, OptionAsAlt, Side};
 use benches_core::grid::{ECHO_WAIT, Grid, Metrics, Surface};
 use benches_core::link::{Opener, opener};
 use benches_core::process::{quote, run_until_exit};
@@ -135,11 +136,21 @@ pub(crate) struct State {
     pub(crate) secure_input: SecureInput,
     /// Whether ⌘ is held, as the window last reported, which turns `!` rows into tray runs.
     pub(crate) command_held: bool,
+    pub(crate) options_held: OptionsHeld,
+    /// Typing hid the pointer over the terminals, until it's used.
+    pub(crate) pointer_hidden: bool,
     /// The list whose items show their digits, as the modifiers that pick from it are held.
     pub(crate) digits_shown: Option<List>,
     /// The session and window point of a right-click, whose menu opens once the session says
     /// the program left the click and whether there is a selection to copy.
     pub(crate) pending_menu: Option<(u64, (f32, f32))>,
+}
+
+/// The Option keys held.
+#[derive(Default)]
+pub(crate) struct OptionsHeld {
+    left: bool,
+    right: bool,
 }
 
 impl Default for State {
@@ -183,6 +194,8 @@ impl Default for State {
             paths: Default::default(),
             secure_input: Default::default(),
             command_held: Default::default(),
+            options_held: Default::default(),
+            pointer_hidden: Default::default(),
             digits_shown: Default::default(),
             pending_menu: Default::default(),
         }
@@ -216,6 +229,16 @@ impl State {
         let (left, top) = placement.content_position;
         let pixels = |points: f32| (f64::from(points) * placement.scale).round() as i32;
         Some((left + pixels(x), top + pixels(y)))
+    }
+
+    /// Whether the held Option picks the character a key types, rather than acting as Alt.
+    fn option_types(&self) -> bool {
+        KeyPlatform::current() == KeyPlatform::Mac
+            && match self.config.option_as_alt {
+                OptionAsAlt::Both(alt) => !alt,
+                OptionAsAlt::One(Side::Left) => !self.options_held.left,
+                OptionAsAlt::One(Side::Right) => !self.options_held.right,
+            }
     }
 
     pub(crate) fn font_size(&self) -> f64 {
@@ -1102,6 +1125,15 @@ fn open_terminal_menu(tx: &mut Tx, session: u64, at: (f32, f32), selected: bool)
 }
 
 pub(crate) fn on_key(state: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
+    if let Key::Modifier { modifier, pressed } = event.key {
+        match modifier {
+            Modifier::AltLeft => state.options_held.left = pressed,
+            Modifier::AltRight => state.options_held.right = pressed,
+            _ => {}
+        }
+        tx.live_only();
+        return false;
+    }
     if !state.confirms.is_empty() && matches!(event.key, Key::Enter | Key::Escape) {
         resolve_confirm(state, state.confirms.len() - 1, event.key == Key::Enter, tx);
         return true;
@@ -1144,9 +1176,17 @@ pub(crate) fn on_key(state: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     ) {
         (Some(session), Some(mut key)) => {
             key.mods |= crate::input::lock_mods(tx.key_modifier_state());
+            let types = key.text.is_some();
+            if types && state.option_types() {
+                key.consumed |= key.mods & VtMods::ALT;
+            }
             session.key(key);
             tx.hold_frame(ECHO_WAIT);
-            tx.live_only();
+            if types && state.config.hide_pointer_while_typing && !state.pointer_hidden {
+                state.pointer_hidden = true;
+            } else {
+                tx.live_only();
+            }
             true
         }
         _ => false,
@@ -1253,6 +1293,8 @@ pub(crate) fn window_app(
         // A panic would end every shell. Debug builds still crash, so that tests and snapshots fail.
         .recover_panics(!cfg!(debug_assertions))
         .on_ime(on_ime)
+        // For which side's Option is held, which a key press doesn't say.
+        .modifier_keys()
         .on_modifiers(|state, mods, tx| {
             if modifiers_changed(state, mods) {
                 // A window reports modifiers without input causing the change, which Rune would
@@ -1324,8 +1366,8 @@ mod tests {
     use benches_core::terminal_input::{Hover, LinkPreview};
     use benches_core::test_support::TEST_SURFACE;
     use rune::{
-        Cursor, Env, KeyFallback, KeyModifierState, PhysicalInput, PointerButton, Runtime,
-        WheelEvent,
+        Cursor, Env, KeyFallback, KeyModifierState, PhysicalInput, PhysicalKeyCode, PointerButton,
+        Runtime, WheelEvent,
     };
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::time::Duration;
@@ -1514,6 +1556,81 @@ mod tests {
         });
         runtime.frame(2.0 / 60.0);
         assert_eq!(runtime.cursor(), Cursor::Pointer);
+    }
+
+    #[test]
+    fn typing_hides_the_pointer_until_it_moves() {
+        let mut state = State::default();
+        state.config.hide_pointer_while_typing = true;
+        show_scene(&mut state, b"$ ");
+        let mut runtime = runtime_with(state);
+        let (x, y) = runtime.find("terminal").unwrap();
+        let moved = |runtime: &mut Runtime<State>, x| {
+            runtime.pointer_move(x, y);
+            runtime.frame(1.0 / 60.0);
+            runtime.cursor()
+        };
+        assert_eq!(moved(&mut runtime, x), Cursor::Text);
+        press(&mut runtime, Key::Up, Mods::default());
+        assert_eq!(runtime.cursor(), Cursor::Text);
+        press(&mut runtime, Key::Text("a".to_owned()), Mods::default());
+        assert_eq!(runtime.cursor(), Cursor::Hidden);
+        assert_eq!(moved(&mut runtime, x + 5.0), Cursor::Text);
+
+        press(&mut runtime, Key::Text("a".to_owned()), Mods::default());
+        runtime.wheel_event(WheelEvent::new(0.0, 10.0).at(x, y));
+        runtime.frame(2.0 / 60.0);
+        assert_eq!(runtime.cursor(), Cursor::Text);
+
+        runtime.state.config.hide_pointer_while_typing = false;
+        press(&mut runtime, Key::Text("a".to_owned()), Mods::default());
+        assert_eq!(runtime.cursor(), Cursor::Text);
+    }
+
+    #[test]
+    fn an_option_key_that_isnt_alt_types_its_character() {
+        let mut runtime = app_runtime();
+        press_command(&mut runtime, Command::Palette);
+        runtime.state.palette.error = Some("failed".to_owned());
+        let mut hold = |key, pressed| {
+            let event = PhysicalInput::Key {
+                key,
+                mods: Mods {
+                    alt: pressed,
+                    ..Mods::default()
+                },
+                pressed,
+                repeat: false,
+                text: None,
+                consumed_mods: Mods::default(),
+            };
+            runtime.physical_key_input_with_modifier(event, None, None, None);
+            runtime.frame(1.0 / 60.0);
+            assert!(runtime.state.palette.error.is_some());
+            [
+                OptionAsAlt::Both(true),
+                OptionAsAlt::Both(false),
+                OptionAsAlt::One(Side::Left),
+                OptionAsAlt::One(Side::Right),
+            ]
+            .map(|setting| {
+                runtime.state.config.option_as_alt = setting;
+                runtime.state.option_types()
+            })
+        };
+        let mac = KeyPlatform::current() == KeyPlatform::Mac;
+        assert_eq!(
+            hold(PhysicalKeyCode::AltRight, true),
+            [false, mac, mac, false]
+        );
+        assert_eq!(
+            hold(PhysicalKeyCode::AltLeft, true),
+            [false, mac, false, false]
+        );
+        assert_eq!(
+            hold(PhysicalKeyCode::AltRight, false),
+            [false, mac, false, mac]
+        );
     }
 
     #[test]
@@ -2214,10 +2331,8 @@ mod tests {
         assert_eq!(runtime.state.workspace.active, 1);
     }
 
-    #[test]
-    fn holding_a_digit_chords_modifiers_numbers_its_list() {
-        // Built from the app, so held modifiers go through its `on_modifiers` hook and its rules
-        // for what animates.
+    /// Built from the app, so input goes through its own hooks and rules for what animates.
+    fn app_runtime() -> Runtime<State> {
         let env = Env {
             system_dark: true,
             scale: 2.0,
@@ -2235,6 +2350,12 @@ mod tests {
         .headless_runtime(WINDOW_SIZE, env);
         runtime.window_focus(true);
         runtime.frame(0.0);
+        runtime
+    }
+
+    #[test]
+    fn holding_a_digit_chords_modifiers_numbers_its_list() {
+        let mut runtime = app_runtime();
         let mut shown_after = |mods, seconds: f64| {
             // As a window reports them: no input causes the change, so nothing animates unasked.
             let modifiers = PhysicalInput::Modifiers(mods);

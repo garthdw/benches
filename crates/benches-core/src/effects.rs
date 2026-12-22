@@ -391,16 +391,15 @@ impl effect::OnSize for SessionEffects {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::config::Config;
     use crate::grid::new_terminal;
 
     fn settings(theme: Theme, read: ClipboardAccess, write: ClipboardAccess) -> TerminalSettings {
         TerminalSettings {
             theme,
-            command_finish_after: None,
             clipboard_read: read,
             clipboard_write: write,
-            selection_word_chars: Vec::new(),
-            progress_timeout: Duration::ZERO,
+            ..Config::default().terminal(true)
         }
     }
 

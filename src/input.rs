@@ -6,7 +6,7 @@ use rune::{
 
 use crate::app::State;
 use crate::session::Session;
-use crate::view::Pane;
+use crate::view::{Pane, pointer_used};
 use benches_core::grid::Grid;
 use benches_core::terminal_input::{KeyInput, PointerInput, PointerPhase};
 
@@ -229,7 +229,7 @@ pub(crate) fn focus_on_press(state: &mut State, pane: Pane, phase: PointerPhase,
         Some(session) if state.session().map(Session::id) != Some(session) => {
             state.workspace.reveal(session);
         }
-        _ => tx.live_only(),
+        _ => pointer_used(state, tx),
     }
 }
 
@@ -428,6 +428,26 @@ mod tests {
                 .unwrap(),
             b"\x1bb"
         );
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn an_option_that_picked_the_character_sends_it_alone() {
+        let option = Mods {
+            alt: true,
+            ..Mods::default()
+        };
+        let mut input = map_text("∫", option, Some(Code::KeyB), Some('b'));
+        input.consumed |= VtMods::ALT;
+        for modes in ["", "\x1b[>1u"] {
+            let mut terminal = new_terminal(20, 5).unwrap();
+            terminal.vt_write(modes.as_bytes());
+            let bytes = TerminalInput::new()
+                .unwrap()
+                .key(&mut terminal, input.clone())
+                .unwrap();
+            assert_eq!(bytes, "∫".as_bytes(), "{modes:?}");
+        }
     }
 
     #[test]

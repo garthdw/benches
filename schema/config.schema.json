@@ -9,6 +9,16 @@
       ],
       "type": "string"
     },
+    "CursorShape": {
+      "description": "Ghostty's `cursor-style` values.",
+      "enum": [
+        "block",
+        "bar",
+        "underline",
+        "block_hollow"
+      ],
+      "type": "string"
+    },
     "FontFile": {
       "additionalProperties": false,
       "properties": {
@@ -64,6 +74,17 @@
       },
       "type": "object"
     },
+    "OptionAsAlt": {
+      "anyOf": [
+        {
+          "type": "boolean"
+        },
+        {
+          "$ref": "#/$defs/Side"
+        }
+      ],
+      "description": "Ghostty's `macos-option-as-alt` values: which Option keys act as Alt, rather than type the\ncharacters that macOS gives them."
+    },
     "PluginsFile": {
       "additionalProperties": false,
       "properties": {
@@ -77,6 +98,13 @@
         }
       },
       "type": "object"
+    },
+    "Side": {
+      "enum": [
+        "left",
+        "right"
+      ],
+      "type": "string"
     },
     "TabSpec": {
       "properties": {
@@ -146,6 +174,24 @@
       ],
       "description": "Whether programs may set the clipboard through OSC 52: `allow` (the default), `deny` or\n`ask`. Falls back to Ghostty's setting."
     },
+    "cursor-style": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/CursorShape"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "The cursor's shape until a program asks for another: `block`, `bar`, `underline` or\n`block_hollow`. Falls back to Ghostty's setting, then `block`."
+    },
+    "cursor-style-blink": {
+      "description": "Whether the cursor blinks until a program says otherwise. Falls back to Ghostty's setting,\nthen false.",
+      "type": [
+        "boolean",
+        "null"
+      ]
+    },
     "editor-command": {
       "description": "The command that opens a text file clicked in the terminal, run through `shell`. `{path}`\nbecomes the file's path, already quoted, and `{line}` the line number, or 1; a command\nwithout `{path}` gets it at the end. Unset shows the file in the file manager.\nImages and PDFs open in their default app, and other binary files are only shown.",
       "type": [
@@ -186,6 +232,13 @@
       "description": "Shortcuts for Benches' commands, such as `toggle_drawer = \"mod+shift+d\"`, where `mod` is ⌘\non macOS and Ctrl on Linux. An empty value takes a command's shortcut away.",
       "type": "object"
     },
+    "mouse-hide-while-typing": {
+      "description": "Whether typing hides the pointer over a terminal until it moves. Falls back to Ghostty's\nsetting, then false.",
+      "type": [
+        "boolean",
+        "null"
+      ]
+    },
     "notify-on-command-finish": {
       "description": "Whether a command finishing out of sight marks its tab: `never`, or `unfocused` or\n`always`, which mean the same here as a tab in view needs no mark. Falls back to Ghostty's\n`notify-on-command-finish`, then `never`.",
       "type": [
@@ -200,9 +253,29 @@
         "null"
       ]
     },
+    "option-as-alt": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/OptionAsAlt"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "Which Option keys act as Alt on macOS, rather than type characters such as `å`: `true` for\nboth, `false` for neither, `\"left\"` or `\"right\"`. Falls back to Ghostty's\n`macos-option-as-alt`, then true."
+    },
     "plugins": {
       "$ref": "#/$defs/PluginsFile",
       "description": "Command palette plugins."
+    },
+    "scrollback-limit-lines": {
+      "description": "About how many lines above the screen each terminal keeps. Falls back to Ghostty's\nsetting, then 10000.",
+      "format": "uint",
+      "minimum": 0,
+      "type": [
+        "integer",
+        "null"
+      ]
     },
     "selection-word-chars": {
       "description": "The characters a double-click's word stops at, as Ghostty's `selection-word-chars`.\nFalls back to Ghostty's setting, then its default.",

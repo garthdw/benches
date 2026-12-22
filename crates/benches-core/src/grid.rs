@@ -12,7 +12,7 @@ use libghostty_vt::terminal::CursorStyle;
 use libghostty_vt::{RenderState, Terminal};
 
 use crate::LogErr;
-use crate::config::Theme;
+use crate::config::{TerminalSettings, Theme};
 use crate::images::{ImageReader, Placement};
 
 pub const FRAME: Duration = Duration::from_millis(8);
@@ -22,6 +22,7 @@ pub const ECHO_WAIT: Duration = Duration::from_millis(2);
 const SCROLLBAR_HOLD: Duration = Duration::from_secs(1);
 const SCROLLBAR_FADE: Duration = Duration::from_millis(200);
 const MESSAGE_COLS: u16 = 80;
+pub const DEFAULT_SCROLLBACK_LINES: usize = 10_000;
 pub const DEFAULT_FG: Rgb = Rgb {
     r: 0xd8,
     g: 0xd9,
@@ -808,7 +809,7 @@ pub fn new_terminal(cols: u16, rows: u16) -> Result<Terminal<'static>> {
     terminal
         // libghostty also caps scrollback at one page by default, which would win over the line limit.
         .set_scrollback_max_bytes(Some(usize::MAX))?
-        .set_scrollback_max_lines(Some(10_000))?
+        .set_scrollback_max_lines(Some(DEFAULT_SCROLLBACK_LINES))?
         .set_terminfo_name(
             terminfo_name(
                 std::env::current_exe()
@@ -830,6 +831,18 @@ pub fn new_terminal(cols: u16, rows: u16) -> Result<Terminal<'static>> {
     Ok(terminal)
 }
 
+pub(crate) fn apply_settings(
+    terminal: &mut Terminal<'_>,
+    settings: &TerminalSettings,
+) -> Result<()> {
+    apply_theme(terminal, &settings.theme)?;
+    terminal
+        .set_scrollback_max_lines(Some(settings.scrollback_lines))?
+        .set_default_cursor_style(CursorStyle::from(settings.cursor_style))?
+        .enable_default_cursor_blink(settings.cursor_blink)?;
+    Ok(())
+}
+
 pub(crate) fn apply_theme(terminal: &mut Terminal<'_>, theme: &Theme) -> Result<()> {
     let mut palette = terminal.default_color_palette()?;
     for &(index, color) in &theme.palette {
@@ -846,7 +859,7 @@ pub(crate) fn apply_theme(terminal: &mut Terminal<'_>, theme: &Theme) -> Result<
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::Theme;
+    use crate::config::{Config, CursorShape};
 
     use crate::test_support::{THEME_BLUE, THEME_RED, fractional_metrics, scrolled_terminal};
     use libghostty_vt::render::ImageLayer;
@@ -878,6 +891,33 @@ mod tests {
         // libghostty trims whole pages, so the count lands near the cap rather than on it.
         let rows = terminal.scrollback_rows().unwrap();
         assert!((9_000..11_000).contains(&rows), "{rows} scrollback rows");
+    }
+
+    #[test]
+    fn settings_limit_the_scrollback_and_style_the_cursor() {
+        let mut terminal = new_terminal(115, 47).unwrap();
+        let config = Config {
+            scrollback_lines: 500,
+            cursor_style: CursorShape::Underline,
+            cursor_blink: true,
+            ..Config::default()
+        };
+        apply_settings(&mut terminal, &config.terminal(true)).unwrap();
+        let grid = GridBuilder::new()
+            .unwrap()
+            .build(&terminal, 1, Presentation::default())
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            (grid.cursor_style, grid.cursor_blinking),
+            (CursorStyle::Underline, true)
+        );
+        for line in 0..5_000 {
+            terminal.vt_write(format!("line {line}\r\n").as_bytes());
+        }
+        // Trimmed by whole pages, as above.
+        let rows = terminal.scrollback_rows().unwrap();
+        assert!((250..1_000).contains(&rows), "{rows} scrollback rows");
     }
 
     #[test]

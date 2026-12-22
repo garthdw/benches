@@ -1044,6 +1044,9 @@ fn palette_key(state: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     // A key's own modifiers win should `on_modifiers` miss a change, which would leave every
     // run row in the tray.
     state.command_held = event.mods.cmd;
+    if matches!(event.key, Key::Modifier { .. }) {
+        return false;
+    }
     if state.palette.busy.is_some() {
         if event.key == Key::Escape {
             state.palette.busy = None;
