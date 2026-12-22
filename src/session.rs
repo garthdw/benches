@@ -1044,8 +1044,12 @@ mod tests {
 
     #[test]
     fn the_keyboard_scrolls_by_pages_and_to_either_end() {
-        let session = shell_with_history();
-        // The screen's five rows end with the prompt, so 97 is its first number.
+        let session = spawn_shell();
+        session.resize(TEST_SURFACE);
+        // `cat` holds back the prompt, which a long hostname wraps onto several rows. The screen's
+        // five rows then end with a blank one, so 97 is its first number.
+        type_line(&session, "seq 100; cat");
+        wait_for_line(&session, "100");
         session.scroll(Scroll::Pages(-1));
         wait_for_line(&session, "92");
         assert_eq!(session.grid().lines()[4].trim_end(), "96");
