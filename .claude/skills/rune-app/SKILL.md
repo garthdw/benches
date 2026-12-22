@@ -5,8 +5,8 @@ description: Rune app structure as used by Benches - AppSpec, App hooks, the vie
 
 # Rune app structure
 
-Verified against Rune rev `37278d5` (the pin in `Cargo.toml`). If the pin has moved, check anything you rely on.
-Source, when this isn't enough: `~/.cargo/git/checkouts/rune-c9b805e9ed8a3730/37278d5/crates/`. `rune` there is a facade that re-exports the split crates; use the file map at the end. Many builders are macro-generated, so `rg 'fn on_focus'` can miss one: search `docs/api-index.md` at the checkout's root, which lists every public `El`, `Cx`, `Tx`, `App` and `AppSpec` method with its source file and line (and marks `[cfg(feature = ...)]` stubs).
+Verified against Rune rev `1a3acd4` (the pin in `Cargo.toml`). If the pin has moved, check anything you rely on.
+Source, when this isn't enough: `~/.cargo/git/checkouts/rune-c9b805e9ed8a3730/1a3acd4/crates/`. `rune` there is a facade that re-exports the split crates; use the file map at the end. Many builders are macro-generated, so `rg 'fn on_focus'` can miss one: search `docs/api-index.md` at the checkout's root, which lists every public `El`, `Cx`, `Tx`, `App` and `AppSpec` method with its source file and line (and marks `[cfg(feature = ...)]` stubs).
 
 ## Feature set
 
@@ -23,6 +23,7 @@ Benches depends on `rune` with `default-features = false` and lists what it need
 - `poll(&mut S, now_secs, &mut Tx) -> bool` runs at the start of every frame, except loop-only frames (only `El` loop animations ticking), which on macOS, Linux and Windows skip `poll`, view and layout. Return true **only** if visible state changed: false means no view re-run and no frame. An idle window draws nothing.
 - Background threads call the `Waker` from `setup` (`Arc<dyn Fn() + Send + Sync>`) after publishing data. `poll` then picks it up. Benches publishes `Arc<Grid>` behind a mutex and compares `generation`. The `Waker` posts the same event as `AppHandle::wake`; there is no urgent `Waker`, so for a macOS frame that skips the display-link wait once, `poll` can call `tx.request_urgent_frame()` (see `references/tx.md`).
 - `Live<T>` (`rune::Live`, `LiveText`) is the lighter path for values bound to elements (`live_offset`, `live_trim` and so on): `Live::set` from any thread returns whether the bit pattern changed (equal values do nothing), wakes a frame, and bound elements update with no view commit. Values `poll` or a handler publishes land in that same frame (`latch_live`; `Runtime::live_pending()` is true while a visible window has one unsampled). Hidden windows keep the wake until shown.
+- `rune::Latest<T>` runs debounced, latest-wins queries on a bounded worker pool and wakes `poll` once with the newest answer; `rune::task::spawn` and `task::serve` run one-off jobs and long-lived services. Benches uses its own threads and channels instead.
 - A window going off screen or back wakes `poll` once (after the first frame), so `poll` can read `tx.window_visible()` and pause work no one sees. `App::on_visibility` hears the same change.
 - `Tx` requests made in `poll` are honoured. `tx.copy(..)` from `poll` reaches the clipboard, since `latch_requests` runs for polls including hidden ones.
 - A `Compositor` only gets `&State` at draw time. It can't write back to state without interior mutability or a channel.
@@ -35,7 +36,7 @@ After any handler not marked `live_only`, `poll` runs again in the same frame be
 |---|---|
 | `AppSpec` literal, `App` builder hooks (`on_focus`, `on_modifiers`, `on_key_capture`, `on_rest`/`rest_after`, `on_power`, `on_placement`, `on_ready`, quit consent, `on_quit_cleanup`, panic recovery and `panic_boundary`, ...), GPU release when minimised, shortcut inhibition, immediate input dispatch, frame caps, present mode, GPU power preference, menu items and the About panel, macOS launch order | [references/app-spec-and-hooks.md](references/app-spec-and-hooks.md) |
 | `Tx`: timers and keyed wakes, urgent frames and frame holds, `live_only`, visibility, focus requests, `key_fallback`, scroll reads, window focus and limits, shortcut inhibition, quit, relaunch and quit consent, opening paths in other apps, Quick Look | [references/tx.md](references/tx.md) |
-| Building views: constructors, builders, theme, `Cx`, `El` handlers, performance rules | [references/views.md](references/views.md) |
+| Building views: constructors, builders, layout and centring traps, layout reads (`Cx::layout`), theme, `Cx`, `El` handlers, accessibility labels, performance rules | [references/views.md](references/views.md) |
 
 ## File map (under the checkout's `crates/`)
 
@@ -54,5 +55,8 @@ After any handler not marked `live_only`, `poll` runs again in the same frame be
 | `App::layout_seed`, `LayoutSeed` | `rune-host/src/app/options.rs`, `rune-runtime/src/runtime/layout_seed.rs` |
 | `WindowHandle`, `WindowSpec`, `WindowOptions`, `open_window` | `rune-host/src/window/handle.rs` (`outer_size`, `set_outer_frame`, `zoom` in `handle/frame.rs`; `set_size_limits`, `with_raw_handle` in `handle/requests.rs`), `rune-host/src/window/spec.rs`, `rune-host/src/window/spec/{erased,options}.rs` |
 | File dialogs (`⌘N`'s `open_folder`, `open_folders`) | `rune-el/src/file_dialog.rs`, `rune-el/src/file_dialog/tx.rs` |
-| Native menus: `MenuItem`, `App::menu_item`; macOS default and standard items; Linux global menu; `AboutPanel` | `MenuItem` in `rune-host/src/app/menu/items.rs`, `App::menu_item` in `rune-host/src/app/menu.rs`; backends in `rune-shell/src/native_menu/` (`hooks.rs` for `register_native_menu`, `{standard,standard_macos,default_macos,about_panel,plan}.rs`, `linux/`, `win32/`); the macOS default menu itself in `rune-window/src/macos/app.rs` (`initialize_default_menu`); the automatic install in `rune-host/src/window/event_loop.rs` |
-| Full docs | `rune/README.md` (key routing, launching fast), `rune/examples/`, the checkout's `examples/`; performance rules in the checkout's `AGENTS.md` |
+| Native menus: `MenuItem`, `App::menu_item`; macOS default and standard items; Linux global menu; `AboutPanel` | `MenuItem` in `rune-host/src/app/menu/items.rs`, `App::menu_item` in `rune-host/src/app/menu.rs`; backends in `rune-shell/src/native_menu/` (`hooks.rs` for `register_native_menu`, `{standard,standard_macos,default_macos,about_panel,plan}.rs`, `linux/`, `win32/`); the macOS default menu itself in `rune-window/src/macos/menu.rs` (`initialize_default_menu`); the automatic install in `rune-host/src/window/event_loop.rs` |
+| Layout reads, their pass limits | `rune-el/src/runtime/layout_read.rs` (module docs, `PASSES`, `ECHOES`), `rune-runtime/src/runtime/layout_read.rs` and `layout_read/resolve.rs`, the recommit after a scroll in `rune-runtime/src/runtime/frame/motion/cold.rs` |
+| Off-thread helpers | `rune-core/src/latest.rs` (`Latest`), `rune-core/src/task.rs` (`spawn`, `serve`) |
+| Full docs | `rune/README.md` (layout differences from CSS, key routing, launch marks, script and clip flags; some of it lags the code, such as parley for text), `rune/examples/`, the checkout's `examples/`; performance rules in the checkout's `AGENTS.md` |
+| Worked examples of tabs, split views, menus and popovers | `rune-kit-core/src/`, indexed by `rune-kit/README.md`. Benches doesn't depend on `rune-kit` (it draws its own chrome from `tok::theme`), so read it for how a control is built, not for an API to call |

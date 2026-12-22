@@ -5,9 +5,9 @@ description: Rune's custom GPU drawing contract as used by Benches - Compositor,
 
 # Rune compositor and effect slots
 
-Verified against Rune rev `37278d5` (the pin in `Cargo.toml`). Rune no longer uses wgpu, wgpu-hal, naga or winit: its `rune-gpu` crate is a wgpu-shaped API of its own over Metal, DX12 and Vulkan, which Benches names as `rune::wgpu` (no crates.io `wgpu` dependency, no `[patch.crates-io]`), and runtime WGSL goes through Rune's `rune-wgsl`. Benches builds Rune with `default-features = false` plus `metal-backend`, `metal-wgsl-compiler`, `partial-damage` (without it `partial_frames` hits stubs and every frame draws whole), `layer-effects` (offscreen isolated layers; implies `uber-shaders`, without which `CLIP_WGSL` is empty) and `retained-paint`. No `cpu-boot`; `gles`, `metal-ray-query` and `wgpu-metal-fallback` are now no-op aliases. If the pin or features have moved, check anything you rely on.
+Verified against Rune rev `1a3acd4` (the pin in `Cargo.toml`). Rune no longer uses wgpu, wgpu-hal, naga or winit: its `rune-gpu` crate is a wgpu-shaped API of its own over Metal, DX12 and Vulkan, which Benches names as `rune::wgpu` (no crates.io `wgpu` dependency, no `[patch.crates-io]`), and runtime WGSL goes through Rune's `rune-wgsl`. Benches builds Rune with `default-features = false` plus `metal-backend`, `metal-wgsl-compiler`, `partial-damage` (without it `partial_frames` hits stubs and every frame draws whole), `layer-effects` (offscreen isolated layers; implies `uber-shaders`, without which `CLIP_WGSL` is empty) and `retained-paint`. No `cpu-boot`; `gles`, `metal-ray-query` and `wgpu-metal-fallback` are now no-op aliases. If the pin or features have moved, check anything you rely on.
 
-Source, when this isn't enough: `~/.cargo/git/checkouts/rune-c9b805e9ed8a3730/37278d5/crates`. Use the file map at the end.
+Source, when this isn't enough: `~/.cargo/git/checkouts/rune-c9b805e9ed8a3730/1a3acd4/crates`. Use the file map at the end.
 
 ## Pattern
 

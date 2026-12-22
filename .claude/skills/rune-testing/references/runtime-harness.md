@@ -32,7 +32,7 @@ Driving input (points, window space):
 - Text: `ime(Ime), finish_composition(), paste(text), paste_content(content)`. `finish_composition` is what window deactivation does: an open composition becomes text (see `rune-input`).
 - Gestures: `magnify_event, rotate_event, smart_magnify`.
 - Window: `window_focus(bool)` reaches `El::on_window_focus` handlers, but not `App::on_focus` (above); `window_focused()` reads it back. `set_window_origin((x, y)) -> bool` moves the window in screen points (`window_origin()` reads it) and queues `El::on_screen_layout` for the next frame (true if any was queued).
-- Cheap stepping: `step_headless(dt) -> bool` runs the whole frame pipeline (timers, polls, input, commits, layout, hover) without painting, returning whether anything changed or another frame is wanted.
+- Cheap stepping: `step_headless(dt) -> bool` runs the whole frame pipeline (timers, polls, input, commits, layout, hover) without painting, returning whether anything changed or another frame is wanted (true while a wake is already due, false when only later ones remain).
 - State from outside a handler: `update(|state, tx| …)` runs now and the next frame commits it; after mutating `rt.state` directly, or calling an app function such as `poll_page` with a throwaway `Tx`, call `invalidate()`, or the next frame may not re-run the view.
 - Clipboard: a test runtime never touches the OS clipboard; a `tx.copy` is left in `rt.copy_request`. `let clipboard = rune::clipboard::memory(); rt.use_clipboard(&clipboard);` makes copies land there (`clipboard.text()`) and answers reads from `clipboard.set_text(…)`.
 

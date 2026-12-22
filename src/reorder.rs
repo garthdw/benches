@@ -78,9 +78,14 @@ impl List {
 
     /// Empty until every item has been laid out.
     pub(crate) fn spans(self, cx: &Cx<State>, count: usize) -> Rc<[Span]> {
-        (0..count)
-            .map(|index| {
-                let [x, y, width, height] = cx.window_layout(&self.key(index))?;
+        // Every item is read before any missing one gives up: Rune re-runs the view only for the
+        // layouts it read, and only a few times a frame.
+        let layouts: Vec<_> = (0..count)
+            .map(|index| cx.window_layout(&self.key(index)))
+            .collect();
+        (layouts.into_iter())
+            .map(|layout| {
+                let [x, y, width, height] = layout?;
                 let (start, length) = match self {
                     List::Projects => (y, height),
                     List::Tabs => (x, width),

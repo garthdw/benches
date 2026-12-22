@@ -5,7 +5,7 @@ description: Testing and verifying Rune apps in Benches - the headless Runtime h
 
 # Testing Rune apps
 
-Verified against Rune rev `37278d5`. If the pin has moved, check anything you rely on.
+Verified against Rune rev `1a3acd4`. If the pin has moved, check anything you rely on.
 
 ## Benches specifics
 
@@ -16,7 +16,7 @@ Verified against Rune rev `37278d5`. If the pin has moved, check anything you re
 - Write snapshots to the session scratchpad, not the repo.
 - Text-field carets (the palette and find `text_input`s) blink only in a real window; test runtimes and headless runs draw them solid, so snapshots stay deterministic. A unit test can opt in with `rt.set_system_caret_blink(Some((on, off)))`. Benches' own terminal caret (`state.caret`) is unaffected.
 - Rune's `[profile.test] opt-level = 2` (rustc 1.99.1 on aarch64 miscompiles a derived `PartialEq` at opt-level 1) doesn't reach Benches: profiles apply only from the root manifest. If you ever raise Benches' test opt-level, skip 1.
-- `rune check --pins-only` (from `crates/rune-cli`) compares the Rune git pins, `[patch.crates-io]` and `Cargo.lock` against the patch list compiled in from its own checkout, so run it from the pinned one (`cargo run -p rune-cli -- check --pins-only --manifest-path …/benches/Cargo.toml` in the `~/.cargo/git/checkouts/rune-*/<short rev>` checkout, with `CARGO_TARGET_DIR` in the scratchpad). It reports patches that are missing and ones Rune doesn't make. At `37278d5` Rune's root manifest has no `[patch.crates-io]` (wgpu, wgpu-hal and naga are retired), so Benches has none either. `rune pins check` is an alias.
+- `rune check --pins-only` (from `crates/rune-cli`) compares the Rune git pins, `[patch.crates-io]` and `Cargo.lock` against the patch list compiled in from its own checkout, so run it from the pinned one (`cargo run -p rune-cli -- check --pins-only --manifest-path …/benches/Cargo.toml` in the `~/.cargo/git/checkouts/rune-*/<short rev>` checkout, with `CARGO_TARGET_DIR` in the scratchpad). It reports patches that are missing and ones Rune doesn't make. At `1a3acd4` Rune's root manifest has no `[patch.crates-io]` (wgpu, wgpu-hal and naga are retired), so Benches has none either. `rune pins check` is an alias.
 
 ## What headless cannot prove
 
@@ -30,7 +30,7 @@ Say so explicitly when a change depends on any of these:
 
 For these, run the real app and state what was and wasn't checked.
 
-`--window-script` replays script input in a real window on the wall clock, so it can exercise real PTY timing and frame pacing; at `3b71da0` it replayed `type`, `key`, `ime` preedit and commit, ⌘T and `wheel` on the AppKit backend (not rechecked live at `37278d5`; the events it refuses are unchanged). It injects events where the system's would arrive, so it proves nothing about menu key equivalents, IME, the OS clipboard or the system pointer path. A real window reads the real config and saved layout, and restores projects whose tabs may run `claude`: isolate it (see [references/headless-cli.md](references/headless-cli.md)). `RUNE_DISABLE_A11Y=1` (also `true`, `on`, `yes`) skips the OS accessibility adapters in real windows, so assistive tools can't latch accessibility on; `Runtime::accessibility_tree` still reports the tree.
+`--window-script` replays script input in a real window on the wall clock, so it can exercise real PTY timing and frame pacing; at `3b71da0` it replayed `type`, `key`, `ime` preedit and commit, ⌘T and `wheel` on the AppKit backend (not rechecked live since). It injects events where the system's would arrive, so it proves nothing about menu key equivalents, IME, the OS clipboard or the system pointer path. A real window reads the real config and saved layout, and restores projects whose tabs may run `claude`: isolate it (see [references/headless-cli.md](references/headless-cli.md)). `RUNE_DISABLE_A11Y=1` (also `true`, `on`, `yes`) skips the OS accessibility adapters in real windows, so assistive tools can't latch accessibility on; `Runtime::accessibility_tree` still reports the tree.
 
 An unfocused window goes cold and draws whole frames, re-arming partial damage only while partial frames keep arriving within 250 ms of each other (`UNFOCUSED_ACTIVE_PARTIAL_MAX_INTERVAL`, at least 4 Hz); slower redraws such as a caret blink stay whole. A script's `{"focus": true}` reaches the app's hooks but not the renderer, so a window opened with `RUNE_OPEN_INACTIVE=1` and never really focused follows the unfocused rules: don't take partial-redraw measurements there as a focused window's.
 
