@@ -18,10 +18,69 @@ mod view;
 mod windows;
 mod workspace;
 
+use std::io::Write;
+
 use anyhow::Context;
 use app::{WINDOW_SIZE, window_app};
 use benches_core::{LogErr, config};
 use windows::{Fleet, MAIN_WINDOW};
+
+const HELP: &str = "\
+Benches, a workspace where each project is a group of terminals
+
+Usage: benches [--window-size WIDTHxHEIGHT]
+       benches COMMAND
+
+Without a command, benches opens the app.
+
+Commands:
+  config init       Write config.toml, with every setting commented out, and its schema
+  config migrate    Refresh the schema of an existing config.toml
+  config schema     Print the JSON schema of config.toml
+  plugin schema     Print the JSON schema of a plugin's plugin.toml
+  plugin invoke NAME CONTRIBUTION
+                    Send a plugin one request, and print its answer
+      --arg TEXT        The request's argument
+      --query TEXT      Send a query request with this text
+      --project DIR     The project folder, instead of the current folder
+      --subject DIR     The folder that a row action acts on
+
+Options:
+  --window-size WIDTHxHEIGHT
+                    The first window's size in points, such as 1600x1000
+  -h, --help        Print this help
+
+Documentation: https://docs.dewet.dev/benches/
+";
+
+/// Whether `-h` or `--help` is among `args`, other than as the value of an option.
+fn wants_help(args: &[String]) -> bool {
+    let mut previous = "";
+    args.iter().any(|arg| {
+        let is_value = previous.starts_with("--");
+        previous = arg;
+        !is_value && matches!(arg.as_str(), "-h" | "--help")
+    })
+}
+
+/// macOS reports the path the app was started by, so through a symlink, such as Homebrew's, both
+/// Benches and Rune would look for the app bundle around the symlink. Starting again from the
+/// symlink's target finds it.
+fn leave_symlink() -> anyhow::Result<()> {
+    use std::os::unix::process::CommandExt;
+
+    let exe = std::env::current_exe().context("find the app's executable")?;
+    if !exe.is_symlink() {
+        return Ok(());
+    }
+    let target = exe
+        .canonicalize()
+        .with_context(|| format!("follow {}", exe.display()))?;
+    let error = std::process::Command::new(&target)
+        .args(std::env::args_os().skip(1))
+        .exec();
+    Err(error).with_context(|| format!("start {}", target.display()))
+}
 
 /// An app launched from Finder or a desktop launcher has its stderr discarded or buried in the
 /// system log, so send it to a file instead.
@@ -78,7 +137,18 @@ fn window_size(args: &[String]) -> anyhow::Result<(f32, f32)> {
 }
 
 fn main() {
+    leave_symlink().log_err("leave symlink");
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if wants_help(&args) {
+        exit_on_error(
+            std::io::stdout()
+                .write_all(HELP.as_bytes())
+                .context("print help"),
+        );
+        // Builds with Rune's headless flags print those too, and exit here.
+        rune::extra_args();
+        return;
+    }
     let command = match args.split_first() {
         Some((name, args)) if name == "config" => Some(
             config::Paths::from_env()

@@ -7,18 +7,19 @@ weight: 80
 
 # Command line
 
-Run without a command, `benches` opens the app. The other commands print or write a file, and exit.
+Run without a command, `benches` opens the app. The other commands print or write a file, and exit. `benches --help` lists them.
 
-| Option | Sets |
+| Option | Does |
 |--------|------|
-| `--window-size WIDTHxHEIGHT` | The first window's size in points, such as `1600x1000`, instead of 960 by 640. Useful to compare terminals at the same grid size. |
+| `--window-size WIDTHxHEIGHT` | Sets the first window's size in points, such as `1600x1000`, instead of 960 by 640. Useful to compare terminals at the same grid size. |
+| `-h`, `--help` | Prints the commands and options, and exits. |
 
 | System | Executable |
 |--------|------------|
 | macOS | `/Applications/Benches.app/Contents/MacOS/Benches` |
 | Linux | `benches`, in the `bin` folder that `scripts/install-linux` installed it to |
 
-`scripts/install` links `~/.local/bin/benches` to the app that it installs in `~/Applications`, unless that file already exists. With the release app, to type `benches` instead of the path, link it into a folder on your `PATH`:
+Homebrew links `benches` into its `bin` folder. `scripts/install` links `~/.local/bin/benches` to the app that it installs in `~/Applications`, unless that file already exists. If you installed the app from the zip, to type `benches` instead of the path, link it into a folder on your `PATH`:
 
 ```sh
 ln -s /Applications/Benches.app/Contents/MacOS/Benches ~/.local/bin/benches
