@@ -7,9 +7,9 @@ use std::sync::{Mutex, PoisonError};
 
 use block2::RcBlock;
 use objc2::rc::Retained;
-use objc2::runtime::{Bool, NSObject, NSObjectProtocol, ProtocolObject};
+use objc2::runtime::{AnyObject, Bool, NSObject, NSObjectProtocol, ProtocolObject};
 use objc2::{AllocAnyThread, DefinedClass, define_class, msg_send};
-use objc2_foundation::{NSBundle, NSError, NSString};
+use objc2_foundation::{NSBundle, NSDictionary, NSError, NSNumber, NSString, NSUserDefaults};
 use objc2_user_notifications::{
     UNAuthorizationOptions, UNMutableNotificationContent, UNNotificationRequest,
     UNNotificationResponse, UNNotificationSound, UNUserNotificationCenter,
@@ -124,6 +124,20 @@ pub fn launched_without_terminal() -> bool {
 
 /// ⌘, as for the app's own shortcuts.
 pub const LINK_MODIFIER: LinkModifier = LinkModifier::Super;
+
+const PRESS_AND_HOLD: &str = "ApplePressAndHoldEnabled";
+
+/// Turns off the accent picker, which takes a held letter's repeats. A registered default yields to
+/// the user's own setting, global or for this app.
+pub fn repeat_held_keys() {
+    let disabled = NSNumber::new_bool(false);
+    let defaults = NSDictionary::<NSString, AnyObject>::from_slices(
+        &[&*NSString::from_str(PRESS_AND_HOLD)],
+        &[disabled.as_ref()],
+    );
+    // SAFETY: the dictionary holds only property list types.
+    unsafe { NSUserDefaults::standardUserDefaults().registerDefaults(&defaults) };
+}
 
 /// Only the bundled app has permissions of its own to grant.
 pub fn full_disk_access_settings() -> Option<Link> {
@@ -314,6 +328,18 @@ mod tests {
             args(Link::Document("/tmp/a b.png".into())),
             ["/tmp/a b.png"]
         );
+    }
+
+    #[test]
+    fn held_keys_repeat_by_default() {
+        repeat_held_keys();
+        // SAFETY: a constant string that Foundation initialises when it loads.
+        let domain = unsafe { objc2_foundation::NSRegistrationDomain };
+        let registered = NSUserDefaults::standardUserDefaults().volatileDomainForName(domain);
+        let press_and_hold = registered
+            .objectForKey(&NSString::from_str(PRESS_AND_HOLD))
+            .and_then(|value| value.downcast::<NSNumber>().ok());
+        assert_eq!(press_and_hold.map(|value| value.as_bool()), Some(false));
     }
 
     #[test]

@@ -116,7 +116,7 @@ Benches looks for a plugin's executable in its folder, then beside the Benches e
 - Opening a link, and a PTY with both ends close-on-exec.
 - Process queries, and running a cancellable command and ending its process group.
 - The system locale, and the fallback locale and shell.
-- Thread priority, the Full Disk Access settings link, the secure-input call and notifications.
+- Thread priority, repeating held keys, the Full Disk Access settings link, the secure-input call and notifications.
 
 Its files:
 

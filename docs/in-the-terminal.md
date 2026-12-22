@@ -57,6 +57,14 @@ To also mark a tab when a long command finishes in it, set [`notify-on-command-f
 
 Programs can also show progress in their tab with OSC 9;4.
 
+## Held keys
+
+A key that you hold repeats, at the speed set in your system's keyboard settings. On macOS, holding a letter doesn't open the accent menu as it does in other apps. To get the menu instead, run this command and restart Benches:
+
+```sh
+defaults write dev.dewet.benches ApplePressAndHoldEnabled -bool true
+```
+
 ## Secure keyboard entry
 
 On macOS, Benches turns on secure keyboard entry while a program reads a password, so other apps can't read your keystrokes. The [`auto-secure-input`](configuration.md#terminal) setting turns this off. To turn secure keyboard entry on or off by hand, choose **Toggle secure keyboard entry** in the command centre.
