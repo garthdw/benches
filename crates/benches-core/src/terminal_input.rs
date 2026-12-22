@@ -398,6 +398,17 @@ impl TerminalInput {
         Ok(encoded)
     }
 
+    fn arrows(&mut self, terminal: &Terminal<'_>, arrow: Vt, count: usize) -> Result<Vec<u8>> {
+        let press = KeyInput {
+            key: arrow,
+            mods: VtMods::empty(),
+            consumed: VtMods::empty(),
+            text: None,
+            unshifted: '\0',
+        };
+        Ok(self.encode_key(terminal, press)?.repeat(count))
+    }
+
     pub fn key(&mut self, terminal: &mut Terminal<'_>, input: KeyInput) -> Result<Vec<u8>> {
         if let Some(mut selection) = terminal.selection()? {
             match selection_adjustment(&input) {
@@ -942,22 +953,11 @@ impl TerminalInput {
         let toward_history = lines > 0;
         if terminal.active_screen()? == Screen::Alternate && terminal.mode(Mode::ALT_SCROLL)? {
             let arrow = if toward_history {
-                key::Key::ArrowUp
+                Vt::ArrowUp
             } else {
-                key::Key::ArrowDown
+                Vt::ArrowDown
             };
-            for _ in 0..lines.unsigned_abs() {
-                bytes.extend(self.encode_key(
-                    terminal,
-                    KeyInput {
-                        key: arrow,
-                        mods: key::Mods::empty(),
-                        consumed: key::Mods::empty(),
-                        text: None,
-                        unshifted: '\0',
-                    },
-                )?);
-            }
+            bytes = self.arrows(terminal, arrow, lines.unsigned_abs() as usize)?;
         } else {
             terminal.scroll_viewport(ScrollViewport::Delta(-(lines as isize)))?;
             return Ok(None);
