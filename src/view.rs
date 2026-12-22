@@ -562,6 +562,7 @@ fn progress_bar(theme: &tok::Theme, accent: Color, tab: &Tab) -> Option<El> {
     };
     Some(
         row()
+            .key("progress")
             .w(PROGRESS_WIDTH)
             .h(4.0)
             .radius(2.0)
@@ -891,13 +892,20 @@ fn tab_menu(state: &State, index: usize) -> Option<PopupMenu> {
     Some(PopupMenu::new().items(split.into_iter().chain(to_new).chain([close])))
 }
 
-/// Shows over the right end of the tab under the pointer, so the tab keeps its width and the
-/// button stays under the pointer.
-fn tab_close(theme: &tok::Theme, index: usize, session: u64) -> El {
+/// The progress bar, or the close button on the tab under the pointer. Every tab keeps the room, so
+/// neither changes its width or covers its title.
+fn tab_end(theme: &tok::Theme, accent: Color, tab: &Tab, index: usize) -> El {
+    let session = tab.session.id();
     row()
-        .pin(None, Some(0.0), Some(4.0), Some(0.0))
-        .items_center()
-        .group_opacity(0.0, 1.0)
+        .w(PROGRESS_WIDTH)
+        .justify_end()
+        .children(progress_bar(theme, accent, tab).map(|bar| {
+            row()
+                .pin(None, Some(0.0), Some(0.0), Some(0.0))
+                .items_center()
+                .group_opacity(1.0, 0.0)
+                .child(bar)
+        }))
         .child(
             reactive(theme, el())
                 .key(format!("tab-close-{index}"))
@@ -905,7 +913,7 @@ fn tab_close(theme: &tok::Theme, index: usize, session: u64) -> El {
                 .label("Close tab")
                 .px(4.0)
                 .radius(4.0)
-                .fill(theme.card)
+                .group_opacity(0.0, 1.0)
                 .child(text("×").color(theme.text_secondary))
                 .on_press(move |state: &mut State| request_close_tab(state, session)),
         )
@@ -945,9 +953,9 @@ fn tab_strip(
                     .into_iter()
                     .flatten(),
                 )
-                .children(progress_bar(theme, accent, tab))
+                .pr(4.0)
                 .hover_group()
-                .child(tab_close(theme, index, session))
+                .child(tab_end(theme, accent, tab, index))
                 .children(digit_hint(state, theme, List::Tabs, index))
                 .max_w(TAB_MAX_WIDTH);
                 let tab = if !active && split.is_some_and(|split| split.contains(session)) {
@@ -2006,6 +2014,35 @@ mod tests {
     }
 
     #[test]
+    fn a_tab_keeps_room_for_its_progress_bar_and_close_button() {
+        for title in ["short", &"far longer than any tab is wide ".repeat(9)] {
+            let mut runtime = workspace_runtime();
+            runtime.update(|state, _| {
+                state.workspace.projects[0].tabs[2].program_title = Some(title.to_owned());
+            });
+            settle(&mut runtime);
+            let idle = drawn(&runtime, "tab-2");
+            assert!(idle[2] <= TAB_MAX_WIDTH);
+
+            runtime.update(|state, _| {
+                state.workspace.projects[0].tabs[2].progress = Some(Progress {
+                    kind: ProgressKind::Normal,
+                    percent: 50,
+                });
+            });
+            settle(&mut runtime);
+            assert_eq!(drawn(&runtime, "tab-2"), idle);
+            for key in ["tab-2/progress", "tab-close-2"] {
+                let [x, _, width, _] = drawn(&runtime, key);
+                let end = idle[0] + idle[2];
+                assert!(x >= end - 4.0 - PROGRESS_WIDTH - 0.5, "{key} starts at {x}");
+                assert!(x + width <= end, "{key} ends at {}", x + width);
+            }
+            assert_eq!(drawn(&runtime, "tab-2/progress")[2], PROGRESS_WIDTH);
+        }
+    }
+
+    #[test]
     fn a_crowded_strip_keeps_its_buttons_and_the_active_tab_on_screen() {
         let mut runtime = crowded_runtime(NARROW);
         for key in ["sidebar-toggle", "new-tab", "tray-new"] {
@@ -2026,7 +2063,7 @@ mod tests {
 
     #[test]
     fn narrowing_the_window_keeps_the_active_tab_on_screen() {
-        let mut runtime = crowded_runtime((1600.0, 300.0));
+        let mut runtime = crowded_runtime((2400.0, 300.0));
         assert!(in_view(&runtime, "tabs", "tab-0") && in_view(&runtime, "tabs", "tab-14"));
         runtime.set_viewport(NARROW, 2.0);
         settle(&mut runtime);
