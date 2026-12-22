@@ -151,6 +151,8 @@ impl PanelFeed {
                     self.shown = Some(pushed);
                 }
                 Err(error) => {
+                    // Even the view that still shows then puts the panel right.
+                    self.shown = None;
                     change.error = Some(format!(
                         "the plugin pushed a view Benches can't show: {error}"
                     ));
@@ -1356,6 +1358,8 @@ done"#;
         let error = "the plugin pushed a view Benches can't show: two sections have the id `s`";
         assert_eq!(change.error.as_deref(), Some(error));
         assert_eq!(row_keys(&view), ["a"]);
+        queue_view(&feed, VIEW);
+        assert!(feed.update(&mut view).changed, "it puts the panel right");
     }
 
     #[test]
