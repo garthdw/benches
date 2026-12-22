@@ -55,13 +55,13 @@ Options:
 Documentation: https://docs.dewet.dev/benches/
 ";
 
-/// Whether `-h` or `--help` is among `args`, other than as the value of an option.
-fn wants_help(args: &[String]) -> bool {
+/// Whether a flag with one of `names` is among `args`, other than as the value of an option.
+fn has_flag(args: &[String], names: &[&str]) -> bool {
     let mut previous = "";
     args.iter().any(|arg| {
         let is_value = previous.starts_with("--");
         previous = arg;
-        !is_value && matches!(arg.as_str(), "-h" | "--help")
+        !is_value && names.contains(&arg.as_str())
     })
 }
 
@@ -141,7 +141,7 @@ fn window_size(args: &[String]) -> anyhow::Result<(f32, f32)> {
 fn main() {
     leave_symlink().log_err("leave symlink");
     let args: Vec<String> = std::env::args().skip(1).collect();
-    if wants_help(&args) {
+    if has_flag(&args, &["-h", "--help"]) {
         exit_on_error(
             std::io::stdout()
                 .write_all(HELP.as_bytes())
