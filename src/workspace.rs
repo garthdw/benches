@@ -484,14 +484,7 @@ impl Workspace {
         let session = tab.session.id();
         let split = project.split_of(session).cloned();
         let (project_index, tab_index) = (self.active, project.active_tab);
-        let closed = if project.tabs.len() == 1 {
-            self.take_project(project_index)
-        } else {
-            let root = project.root.clone();
-            self.take_tab(tab_index)
-                .map(|tab| Project::new(root, vec![tab]))
-        };
-        let Some(project) = closed else {
+        let Some(project) = self.detach_tab(session) else {
             return;
         };
         for tab in project.tabs() {
@@ -561,6 +554,21 @@ impl Workspace {
         }
         self.show_active();
         Some(tab)
+    }
+
+    /// Takes the tab running `session` out, still running, in a project for the same folder. A
+    /// project's only tab takes the project along.
+    pub fn detach_tab(&mut self, session: u64) -> Option<Project> {
+        let (index, Slot::Tab(tab)) = self.locate(session)? else {
+            return None;
+        };
+        let project = self.projects.get(index)?;
+        if project.tabs.len() == 1 {
+            return self.take_project(index);
+        }
+        let root = project.root.clone();
+        self.select_project(index);
+        Some(Project::new(root, vec![self.take_tab(tab)?]))
     }
 
     /// Shows the active project's tab `session` at `edge` of its tab `target`, beside it in the
