@@ -2128,7 +2128,11 @@ mod tests {
         let (_root, mut runtime) = open_on("[keys]\n");
         runtime.state.page = Page::Keybinds;
         record(&mut runtime, "stub:list", chord_event("mod+alt+y"));
-        let bound = "[keys]\n\"stub:list\" = \"mod+alt+y\"\n";
+        let chord = match KeyPlatform::current() {
+            KeyPlatform::Mac => "mod+alt+y",
+            KeyPlatform::Windows | KeyPlatform::Linux => "ctrl+alt+y",
+        };
+        let bound = format!("[keys]\n\"stub:list\" = \"{chord}\"\n");
         assert_eq!(file(&runtime).replace("alt+mod", "mod+alt"), bound);
         let written = file(&runtime);
 
