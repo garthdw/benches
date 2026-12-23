@@ -1349,7 +1349,7 @@ pub(crate) fn view(state: &State, theme: &tok::Theme, accent: Color) -> Option<E
             .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
             .items_center()
             .pt(PALETTE_TOP)
-            .on_press(|state: &mut State| state.palette.open = false)
+            .on_press(|state: &mut State| state.palette.close())
             .child(
                 col()
                     .key("palette")
@@ -1478,10 +1478,7 @@ mod tests {
     #[test]
     fn clicking_outside_the_command_centre_closes_it() {
         let mut runtime = palette_runtime();
-        runtime.pointer_down(4.0, 600.0);
-        runtime.pointer_up(4.0, 600.0);
-        runtime.frame(3.0 / 60.0);
-        runtime.frame(4.0 / 60.0);
+        click_outside_palette(&mut runtime);
         assert!(!runtime.state.palette.open);
     }
 

@@ -7,7 +7,7 @@ weight: 30
 
 # Command centre
 
-The command centre is one search field for most of what Benches does. Press `⌘P` to open it, type, and press `↵` to pick the selected row. `Esc` closes it.
+The command centre is one search field for most of what Benches does. Press `⌘P` to open it, type, and press `↵` to pick the selected row. `Esc`, or a click outside it, closes it.
 
 ![The command centre listing commands](images/command-palette.png)
 
@@ -40,7 +40,7 @@ Once you install [Worktrunk](https://github.com/max-sixty/worktrunk), the bundle
 | Type | To |
 |------|----|
 | `wts` | List the current project's worktrees. Type more to filter them, such as `wts feat`. |
-| `wt BRANCH` | Create a worktree for `BRANCH` with `wt switch --create`, and open it as a project. `Esc` stops it. |
+| `wt BRANCH` | Create a worktree for `BRANCH` with `wt switch --create`, and open it as a project. `Esc`, or a click outside the command centre, stops it. |
 
 On a worktree, `↵` opens it as a project, and `⌘↵` moves the current project there, with its shell when the shell is at its prompt. On a folder, `⌘↵` lists that folder's worktrees.
 

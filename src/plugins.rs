@@ -1486,16 +1486,26 @@ printf '{{"id":%s,"subjects":[{{"folder":{{"path":"/dev"}}}},{{"folder":{{"path"
         assert!(runtime.find("palette-error").is_some());
     }
 
-    #[test]
-    fn escape_ends_a_busy_plugin() {
+    #[track_caller]
+    fn assert_ends_a_busy_plugin(close: impl FnOnce(&mut Runtime<State>)) {
         let (dir, mut runtime) = plugin_runtime();
         type_and_enter(&mut runtime, "slow");
         assert!(runtime.find("palette-0").is_some());
         let pid = wait_for_pid(&dir.path().join("stub/pid"));
-        press(&mut runtime, Key::Escape, Mods::default());
+        close(&mut runtime);
         assert!(runtime.state.palette.busy.is_none());
         assert!(!runtime.state.palette.open);
         wait_for_pid_exit(pid, Duration::from_secs(15), "plugin");
+    }
+
+    #[test]
+    fn escape_ends_a_busy_plugin() {
+        assert_ends_a_busy_plugin(|runtime| press(runtime, Key::Escape, Mods::default()));
+    }
+
+    #[test]
+    fn clicking_outside_the_command_centre_ends_a_busy_plugin() {
+        assert_ends_a_busy_plugin(click_outside_palette);
     }
 
     #[test]
