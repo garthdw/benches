@@ -1048,7 +1048,6 @@ fn build_quads(
 /// Image textures by `(id, generation)`, uploaded once and shared by every slot, so a keystroke's
 /// rebuild doesn't upload again. A texture no frame used is dropped.
 struct ImageTextures {
-    layout: wgpu::BindGroupLayout,
     sampler: wgpu::Sampler,
     cache: HashMap<(u32, u64), (wgpu::BindGroup, u64)>,
     frame: u64,
@@ -1056,32 +1055,7 @@ struct ImageTextures {
 
 impl ImageTextures {
     fn new(device: &wgpu::Device) -> Self {
-        let entry = |binding, visibility, ty| wgpu::BindGroupLayoutEntry {
-            binding,
-            visibility,
-            ty,
-            count: None,
-        };
         Self {
-            layout: device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-                label: Some("terminal images"),
-                entries: &[
-                    entry(
-                        0,
-                        wgpu::ShaderStages::FRAGMENT,
-                        wgpu::BindingType::Texture {
-                            sample_type: wgpu::TextureSampleType::Float { filterable: true },
-                            view_dimension: wgpu::TextureViewDimension::D2,
-                            multisampled: false,
-                        },
-                    ),
-                    entry(
-                        1,
-                        wgpu::ShaderStages::FRAGMENT,
-                        wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
-                    ),
-                ],
-            }),
             sampler: device.create_sampler(&wgpu::SamplerDescriptor {
                 mag_filter: wgpu::FilterMode::Linear,
                 min_filter: wgpu::FilterMode::Linear,
@@ -1097,6 +1071,7 @@ impl ImageTextures {
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
+        layout: &wgpu::BindGroupLayout,
         image: &Image,
     ) -> Option<wgpu::BindGroup> {
         let key = (image.id, image.generation);
@@ -1139,7 +1114,7 @@ impl ImageTextures {
         );
         let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: None,
-            layout: &self.layout,
+            layout,
             entries: &[
                 wgpu::BindGroupEntry {
                     binding: 0,
@@ -1217,88 +1192,68 @@ struct Slot {
     images: Vec<ImageDraw>,
 }
 
-struct Gpu {
-    key: DeviceKey,
-    layout: wgpu::BindGroupLayout,
+/// The compiled part of drawing a terminal, which unlike the glyph atlas can cross threads.
+struct Pipelines {
     module: wgpu::ShaderModule,
-    textures: AtlasTextures,
-    sampler: wgpu::Sampler,
-    atlas: Atlas,
+    slot_layout: wgpu::BindGroupLayout,
+    image_layout: wgpu::BindGroupLayout,
     /// By target format: the cells' pipeline, then the images'.
-    pipelines: Vec<(
+    built: Vec<(
         wgpu::TextureFormat,
         wgpu::RenderPipeline,
         wgpu::RenderPipeline,
     )>,
-    images: ImageTextures,
-    slots: HashMap<u32, Slot>,
 }
 
-impl Gpu {
-    fn new(device: &wgpu::Device, key: DeviceKey) -> Self {
-        let entry = |binding, ty| wgpu::BindGroupLayoutEntry {
+impl Pipelines {
+    fn new(device: &wgpu::Device) -> Self {
+        let entry = |binding, visibility, ty| wgpu::BindGroupLayoutEntry {
             binding,
-            visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+            visibility,
             ty,
             count: None,
         };
-        let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        let texture = wgpu::BindingType::Texture {
+            sample_type: wgpu::TextureSampleType::Float { filterable: true },
+            view_dimension: wgpu::TextureViewDimension::D2,
+            multisampled: false,
+        };
+        let sampler = wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering);
+        let uniforms = wgpu::BindingType::Buffer {
+            ty: wgpu::BufferBindingType::Uniform,
+            has_dynamic_offset: false,
+            min_binding_size: None,
+        };
+        let both = wgpu::ShaderStages::VERTEX_FRAGMENT;
+        let slot_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: None,
             entries: &[
-                entry(
-                    0,
-                    wgpu::BindingType::Buffer {
-                        ty: wgpu::BufferBindingType::Uniform,
-                        has_dynamic_offset: false,
-                        min_binding_size: None,
-                    },
-                ),
-                entry(
-                    1,
-                    wgpu::BindingType::Texture {
-                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
-                        view_dimension: wgpu::TextureViewDimension::D2,
-                        multisampled: false,
-                    },
-                ),
-                entry(
-                    2,
-                    wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
-                ),
-                entry(
-                    3,
-                    wgpu::BindingType::Texture {
-                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
-                        view_dimension: wgpu::TextureViewDimension::D2,
-                        multisampled: false,
-                    },
-                ),
+                entry(0, both, uniforms),
+                entry(1, both, texture),
+                entry(2, both, sampler),
+                entry(3, both, texture),
+            ],
+        });
+        let image_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("terminal images"),
+            entries: &[
+                entry(0, wgpu::ShaderStages::FRAGMENT, texture),
+                entry(1, wgpu::ShaderStages::FRAGMENT, sampler),
             ],
         });
         Self {
-            key,
-            layout,
             module: device.create_shader_module(wgpu::ShaderModuleDescriptor {
                 label: Some("terminal cells"),
                 source: wgpu::ShaderSource::Wgsl(include_str!("cell.wgsl").into()),
             }),
-            textures: AtlasTextures::new(device),
-            sampler: device.create_sampler(&Default::default()),
-            atlas: {
-                let mut atlas = Atlas::new(0);
-                let limit = device.limits().max_texture_dimension_2d;
-                atlas.coverage.max_size = atlas.coverage.max_size.min(limit);
-                atlas.color.max_size = atlas.color.max_size.min(limit);
-                atlas
-            },
-            pipelines: Vec::new(),
-            images: ImageTextures::new(device),
-            slots: HashMap::new(),
+            slot_layout,
+            image_layout,
+            built: Vec::new(),
         }
     }
 
-    fn ensure_pipeline(&mut self, device: &wgpu::Device, format: wgpu::TextureFormat) {
-        if self.pipelines.iter().any(|(built, ..)| *built == format) {
+    fn ensure(&mut self, device: &wgpu::Device, format: wgpu::TextureFormat) {
+        if self.built.iter().any(|(built, ..)| *built == format) {
             return;
         }
         let build = |groups: &[Option<&wgpu::BindGroupLayout>], fragment: &str| {
@@ -1337,9 +1292,42 @@ impl Gpu {
                 cache: None,
             })
         };
-        let cells = build(&[Some(&self.layout)], "fs");
-        let images = build(&[Some(&self.layout), Some(&self.images.layout)], "fs_image");
-        self.pipelines.push((format, cells, images));
+        let cells = build(&[Some(&self.slot_layout)], "fs");
+        let images = build(
+            &[Some(&self.slot_layout), Some(&self.image_layout)],
+            "fs_image",
+        );
+        self.built.push((format, cells, images));
+    }
+}
+
+struct Gpu {
+    key: DeviceKey,
+    pipelines: Pipelines,
+    textures: AtlasTextures,
+    sampler: wgpu::Sampler,
+    atlas: Atlas,
+    images: ImageTextures,
+    slots: HashMap<u32, Slot>,
+}
+
+impl Gpu {
+    fn new(device: &wgpu::Device, key: DeviceKey) -> Self {
+        Self {
+            key,
+            pipelines: Pipelines::new(device),
+            textures: AtlasTextures::new(device),
+            sampler: device.create_sampler(&Default::default()),
+            atlas: {
+                let mut atlas = Atlas::new(0);
+                let limit = device.limits().max_texture_dimension_2d;
+                atlas.coverage.max_size = atlas.coverage.max_size.min(limit);
+                atlas.color.max_size = atlas.color.max_size.min(limit);
+                atlas
+            },
+            images: ImageTextures::new(device),
+            slots: HashMap::new(),
+        }
     }
 }
 
@@ -1493,11 +1481,15 @@ impl TerminalCompositor {
         else {
             return true;
         };
-        gpu.ensure_pipeline(device, site.format);
-        let slot = gpu
-            .slots
-            .entry(site.mark)
-            .or_insert_with(|| new_slot(device, &gpu.layout, &gpu.textures, &gpu.sampler));
+        gpu.pipelines.ensure(device, site.format);
+        let slot = gpu.slots.entry(site.mark).or_insert_with(|| {
+            new_slot(
+                device,
+                &gpu.pipelines.slot_layout,
+                &gpu.textures,
+                &gpu.sampler,
+            )
+        });
 
         let rect = site.instance.rect;
         let metrics = Metrics {
@@ -1572,7 +1564,12 @@ impl TerminalCompositor {
             slot.images.clear();
             for placement in grid.images.iter() {
                 if let Some(quad) = image_quad(placement, origin, metrics, area, site.srgb_blend)
-                    && let Some(bind_group) = gpu.images.bind_group(device, queue, &placement.image)
+                    && let Some(bind_group) = gpu.images.bind_group(
+                        device,
+                        queue,
+                        &gpu.pipelines.image_layout,
+                        &placement.image,
+                    )
                 {
                     slot.scratch.push(quad);
                     slot.images.push(ImageDraw {
@@ -1601,7 +1598,7 @@ impl TerminalCompositor {
             slot.bound_sizes = gpu.textures.sizes();
             slot.bind_group = atlas_bind_group(
                 device,
-                &gpu.layout,
+                &gpu.pipelines.slot_layout,
                 &slot.uniforms,
                 &gpu.textures,
                 &gpu.sampler,
@@ -1629,6 +1626,7 @@ impl TerminalCompositor {
         };
         let Some((_, cells, images)) = gpu
             .pipelines
+            .built
             .iter()
             .find(|(built, ..)| *built == site.format)
         else {
