@@ -591,7 +591,6 @@ const SHAKE: &[Beat] = &[
     Beat::new(0.34).translate(1.5, 0.0),
     Beat::new(0.42),
 ];
-const PULSE: &[Beat] = &[Beat::new(0.0), Beat::new(0.8).opacity(0.3), Beat::new(1.6)];
 const FLASH: &[Beat] = &[Beat::new(0.0), Beat::new(0.8).opacity(0.0)];
 
 fn just_changed(tab: &Tab) -> bool {
@@ -623,15 +622,7 @@ fn program_state_icon(theme: &tok::Theme, tab: &Tab) -> Option<El> {
                 done
             }
         }
-        ProgramState::Blocked => {
-            let blocked = symbol("state-blocked", warning());
-            if in_background(tab) {
-                let pulse = Sequence::new(PULSE).repeating();
-                blocked.sequence(pulse.fps(AnimRate::DEFAULT_ICON_FPS))
-            } else {
-                blocked
-            }
-        }
+        ProgramState::Blocked => symbol("state-blocked", warning()),
         ProgramState::Error => {
             let error = symbol("state-error", danger());
             if just_changed(tab) {
@@ -659,6 +650,45 @@ fn state_change_backdrop(accent: Color, tab: &Tab) -> Option<El> {
             .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
             .clip_rounded(PILL_RADIUS)
             .child(light),
+    )
+}
+
+/// Longer than any tab's outline, so that Rune, which fits a whole number of periods round a border,
+/// draws one dash and scales it to the tab.
+const RUNNER_PERIOD: f32 = 1000.0;
+/// The runner is dashes of growing length that start together: where they overlap is its bright
+/// head, and the longer ones trail off behind it.
+const RUNNER_DASHES: u8 = 10;
+const RUNNER_DASH_STEP: f32 = 32.0;
+const RUNNER_SECONDS: f64 = 1.8;
+
+/// A light that runs round a background tab whose program waits for the user.
+fn waiting_border(cx: &Cx<State>, tab: &Tab) -> Option<El> {
+    if tab.program_state != Some(ProgramState::Blocked) || !in_background(tab) {
+        return None;
+    }
+    let ring = |alpha| {
+        el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+            .radius(PILL_RADIUS)
+            .border(1.5, warning().alpha(alpha))
+    };
+    if cx.is_reduced_motion() {
+        return Some(ring(0.8).key("waiting-border").inert());
+    }
+    let runner = (1..=RUNNER_DASHES).map(|step| {
+        let dash = RUNNER_DASH_STEP * f32::from(step);
+        ring(0.2)
+            .key(format!("runner-{step}"))
+            .border_dash(dash, RUNNER_PERIOD - dash)
+            .looping(LoopSpec::dash_phase(RUNNER_SECONDS).fps(AnimRate::DEFAULT_ICON_FPS))
+    });
+    Some(
+        ring(0.25)
+            .key("waiting-border")
+            .inert()
+            // Rune's dashes only march anticlockwise.
+            .scale_xy(-1.0, 1.0)
+            .children(runner),
     )
 }
 
@@ -946,7 +976,7 @@ fn tab_strip(
                     active,
                     [
                         state_change_backdrop(accent, tab),
-                        // The pulsing asterisk of a program that waits already asks for attention.
+                        // The border round a program that waits already asks for attention.
                         attention_dot(accent, tab.session.attention())
                             .filter(|_| tab.program_state != Some(ProgramState::Blocked)),
                         program_state_icon(theme, tab),
@@ -957,6 +987,7 @@ fn tab_strip(
                 .pr(4.0)
                 .hover_group()
                 .child(tab_end(theme, accent, tab, index))
+                .children(waiting_border(cx, tab))
                 .children(digit_hint(state, theme, List::Tabs, index))
                 .max_w(TAB_MAX_WIDTH);
                 let tab = if !active && split.is_some_and(|split| split.contains(session)) {
@@ -1982,6 +2013,36 @@ mod tests {
                 .map(|key| runtime.presented(&format!("{tab}/{key}")).is_some());
             assert_eq!(drawn, shown, "{state:?}");
         }
+    }
+
+    #[test]
+    fn a_border_runs_round_a_waiting_tab_only_in_the_background() {
+        let mut runtime = workspace_runtime();
+        runtime.update(|app, _| {
+            for (tab, state) in (app.workspace.projects[0].tabs.iter_mut()).zip([
+                ProgramState::Blocked,
+                ProgramState::Blocked,
+                ProgramState::Done,
+            ]) {
+                tab.program_state = Some(state);
+            }
+        });
+        settle(&mut runtime);
+        let drawn = [0, 1, 2].map(|index| {
+            let border = format!("{}/waiting-border", List::Tabs.key(index));
+            runtime.presented(&border).is_some()
+        });
+        assert_eq!(drawn, [false, true, false]);
+        let runs = |runtime: &Runtime<State>| runtime.presented("runner-1").is_some();
+        assert!(runs(&runtime));
+        runtime.set_system_reduced_motion(true);
+        settle(&mut runtime);
+        assert!(
+            !runs(&runtime),
+            "the border holds still under Reduce Motion"
+        );
+        let border = format!("{}/waiting-border", List::Tabs.key(1));
+        assert!(runtime.presented(&border).is_some());
     }
 
     #[test]
