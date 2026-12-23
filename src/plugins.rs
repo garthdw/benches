@@ -868,9 +868,11 @@ mod tests {
     use crate::palette::palette_actions;
     use crate::test_support::*;
 
+    /// Its timeout outlasts the tests' own waits, as a busy CI runner can stall for over the default.
     const MANIFEST: &str = r#"
 name = "stub"
 exec = "run"
+timeout = "30s"
 
 [[command]]
 id = "list-command"
@@ -1336,7 +1338,7 @@ esac"#;
     /// A provider answering `/dev`, which the jump command `JUMP_TO_DEV` finds too, and two
     /// folders named after the query, after running `before`.
     fn provider_after(before: &str) -> (tempfile::TempDir, Plugin) {
-        let manifest = "name = \"places\"\nexec = \"run\"\n[[provider]]\nid = \"folders\"\nsubject = \"folder\"\n";
+        let manifest = "name = \"places\"\nexec = \"run\"\ntimeout = \"30s\"\n[[provider]]\nid = \"folders\"\nsubject = \"folder\"\n";
         let script = format!(
             r#"read -r line
 {before}
