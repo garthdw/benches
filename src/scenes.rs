@@ -228,6 +228,13 @@ fn show_lazygit_scene(state: &mut State) {
         .show_overlay(Some(fixture_tab("git", SCENE_LAZYGIT)));
 }
 
+fn show_waiting_scene(state: &mut State) {
+    show_workspace_scene(state);
+    for tab in &mut state.workspace.projects[0].tabs[1..] {
+        tab.program_state = Some(ProgramState::Blocked);
+    }
+}
+
 type Scene = (&'static str, fn(&mut State));
 
 pub(crate) const SCENES: &[Scene] = &[
@@ -270,6 +277,7 @@ pub(crate) const SCENES: &[Scene] = &[
         }
     }),
     ("workspace", show_workspace_scene),
+    ("waiting", show_waiting_scene),
     ("palette", |state| {
         show_workspace_scene(state);
         state.palette.edit = TextEdit::new("lz");

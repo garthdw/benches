@@ -71,7 +71,7 @@ When a program such as Claude Code reports its status with OSC 7501, its tab sho
 | Yellow asterisk | It's waiting for you. |
 | Red asterisk | It failed. |
 
-A tab in the background lights up briefly when its program finishes, and its yellow asterisk pulses until you open the tab. Any tab flashes red when its program fails.
+A tab in the background lights up briefly when its program finishes. While its program waits for you, a yellow light runs round the tab until you open it. Any tab flashes red when its program fails.
 
 ## Held keys
 
