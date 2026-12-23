@@ -56,7 +56,7 @@ A `[[command]]` is a row in the command centre, ranked with Benches' own command
 | `files` | Names of files or folders, such as `["justfile", "Justfile"]`. Benches offers the command only when the current project's root holds one of them. See [Conditions](#conditions). |
 | `invoke` | The `contribution` to send the plugin when you pick the row. |
 | `fill` | Text to put in the command centre's input instead, without running the plugin. |
-| `busy` | Text to show while the plugin runs, with the command centre waiting for its answer. `Esc` cancels it. |
+| `busy` | Text to show while the plugin runs, with the command centre waiting for its answer. `Esc`, or a click outside the command centre, cancels it. |
 | `loading` | Text to show while a list loads, when `busy` is unset. Defaults to `Loading…`. |
 | `timeout` | How long the request may take. |
 
@@ -346,4 +346,4 @@ Benches starts the executable through your login shell, in the plugin's folder, 
 - A `oneshot` plugin gets one request on stdin, writes its answer, and exits. When it exits without an answer, Benches shows the last line that it wrote to stderr.
 - A `persistent` plugin starts on the first request and keeps running. It may answer requests in any order, and should exit when its stdin closes. If it exits, the requests that it hasn't answered fail, and the next request starts it again.
 
-When a request times out, or you press `Esc`, Benches ends a oneshot plugin's process group, and sends a persistent plugin a `cancel`.
+When a request times out, or you cancel it, Benches ends a oneshot plugin's process group, and sends a persistent plugin a `cancel`.

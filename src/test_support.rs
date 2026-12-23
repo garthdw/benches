@@ -72,6 +72,13 @@ pub(crate) fn click<S>(runtime: &mut Runtime<S>, key: &str) {
     runtime.frame(1.0 / 60.0);
 }
 
+pub(crate) fn click_outside_palette(runtime: &mut Runtime<State>) {
+    runtime.pointer_down(4.0, 600.0);
+    runtime.pointer_up(4.0, 600.0);
+    runtime.frame(3.0 / 60.0);
+    runtime.frame(4.0 / 60.0);
+}
+
 pub(crate) fn drag_item(runtime: &mut Runtime<State>, key: &str, to: (f32, f32)) {
     let (x, y) = runtime.find(key).unwrap();
     runtime.pointer_down(x, y);
