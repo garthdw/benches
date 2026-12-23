@@ -74,6 +74,7 @@ title = "shell"
 | `theme` | Ghostty's | The colours of the terminals and the window around them: the name of a theme in Ghostty's format, or an absolute path. With `light:X,dark:Y`, Benches follows the system's light or dark appearance, and switches when it changes. Without one of the two, that appearance has the built-in theme. Benches looks for themes in `~/.config/benches/themes`, then in Ghostty's theme folders. |
 | `background-opacity` | Ghostty's, then `1` | How opaque the window's background is, from 0 to 1. Backgrounds that programs set stay opaque. |
 | `background-blur` | Ghostty's, then `false` | Whether to blur what shows through a translucent background, on macOS and on Wayland compositors that offer blur. |
+| `overlay-opacity` | `0.7` | How opaque the [git overlay](in-the-terminal.md#git-overlay)'s background is, from 0 to 1. The terminal behind it shows through blurred, whatever `background-blur` is. |
 | `font` | Ghostty's | The terminal font, in a `[font]` table. |
 
 ### Font

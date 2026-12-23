@@ -365,6 +365,17 @@ fn own_settings() -> Vec<Group> {
                     "Blurs what shows through a translucent window.",
                     Kind::Toggle,
                 ),
+                setting(
+                    "overlay-opacity",
+                    "Overlay opacity",
+                    "From 0 to 1, for the git overlay. What shows through is blurred.",
+                    Kind::Number(Number {
+                        min: 0.0,
+                        max: 1.0,
+                        step: 0.05,
+                        whole: false,
+                    }),
+                ),
             ],
         },
         Group {

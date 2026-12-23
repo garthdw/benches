@@ -286,6 +286,14 @@
       ],
       "description": "Which Option keys act as Alt on macOS, rather than type characters such as `å`: `true` for\nboth, `false` for neither, `\"left\"` or `\"right\"`. Falls back to Ghostty's\n`macos-option-as-alt`, then true."
     },
+    "overlay-opacity": {
+      "description": "How opaque the git overlay's background is, from 0 to 1; what shows through is blurred.\nDefaults to 0.7.",
+      "format": "float",
+      "type": [
+        "number",
+        "null"
+      ]
+    },
     "plugins": {
       "$ref": "#/$defs/PluginsFile",
       "description": "Command palette plugins."
