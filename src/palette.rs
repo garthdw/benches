@@ -1,4 +1,5 @@
 use std::cmp::Reverse;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, TryRecvError};
 use std::time::Duration;
@@ -783,16 +784,23 @@ pub(crate) fn open_palette_with(state: &mut State, text: &str, tx: &mut Tx) {
     }
 }
 
-/// Runs `work` off the UI thread, then wakes the window to take its answer.
+/// Runs `work` off the UI thread, then wakes the window to take its answer, or to find the
+/// channel closed should `work` panic.
 pub(crate) fn spawn_waking<T: Send + 'static>(
     waker: Option<Waker>,
     work: impl FnOnce() -> T + Send + 'static,
 ) -> mpsc::Receiver<T> {
     let (sender, receiver) = mpsc::channel();
     std::thread::spawn(move || {
-        if sender.send(work()).is_ok()
-            && let Some(waker) = waker
-        {
+        // Nothing `work` held is used after a panic, which the panic hook has already logged.
+        let wanted = match catch_unwind(AssertUnwindSafe(work)) {
+            Ok(answer) => sender.send(answer).is_ok(),
+            Err(_) => {
+                drop(sender);
+                true
+            }
+        };
+        if wanted && let Some(waker) = waker {
             waker();
         }
     });
@@ -2430,6 +2438,15 @@ mod tests {
             assert!(runtime.state.palette.history_pending.is_none());
             assert_eq!(runtime.state.palette.history.len(), 4);
         }
+    }
+
+    #[test]
+    fn a_worker_that_panics_wakes_the_window_once_its_channel_is_closed() {
+        let (woken, wakes) = mpsc::channel();
+        let waker: Waker = std::sync::Arc::new(move || woken.send(()).unwrap());
+        let answer = spawn_waking::<()>(Some(waker), || panic!("the worker dies"));
+        wakes.recv_timeout(Duration::from_secs(10)).unwrap();
+        assert_eq!(answer.try_recv(), Err(TryRecvError::Disconnected));
     }
 
     fn multi_line_runtime() -> Runtime<State> {
