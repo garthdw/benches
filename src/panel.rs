@@ -19,7 +19,7 @@ use rune::{
 use serde_json::Value;
 
 use crate::app::State;
-use crate::palette::{show_error, spawn_waking};
+use crate::palette::{show_error, spawn_waking, try_answer};
 use crate::plugins::{context, project_info, run_effects};
 use crate::session::Retarget;
 use crate::view::{
@@ -213,19 +213,15 @@ impl OpenPanel {
     /// Whether the panel looks different.
     fn poll(&mut self, effects: &mut Vec<Effect>) -> bool {
         let mut changed = false;
-        let opened = self.opening.as_ref().map(mpsc::Receiver::try_recv);
-        match opened {
-            None | Some(Err(mpsc::TryRecvError::Empty)) => {}
-            Some(answer) => {
-                self.opening = None;
-                changed = true;
-                match answer.map_err(Into::into).flatten() {
-                    Ok((feed, response)) => {
-                        self.feed = Some(feed);
-                        self.answered(Ok(response), effects);
-                    }
-                    Err(error) => self.ended = Some(format!("It didn't open: {error:#}")),
+        if let Some(answer) = self.opening.as_ref().and_then(try_answer) {
+            self.opening = None;
+            changed = true;
+            match answer {
+                Ok((feed, response)) => {
+                    self.feed = Some(feed);
+                    self.answered(Ok(response), effects);
                 }
+                Err(error) => self.ended = Some(format!("It didn't open: {error:#}")),
             }
         }
         if let Some(feed) = &mut self.feed {
@@ -246,11 +242,11 @@ impl OpenPanel {
             }
         }
         for call in std::mem::take(&mut self.calls) {
-            match call.try_recv() {
-                Err(mpsc::TryRecvError::Empty) => self.calls.push(call),
-                answer => {
+            match try_answer(&call) {
+                None => self.calls.push(call),
+                Some(answer) => {
                     changed = true;
-                    self.answered(answer.map_err(Into::into).flatten(), effects);
+                    self.answered(answer, effects);
                 }
             }
         }

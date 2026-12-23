@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, TryRecvError};
 use std::time::Duration;
 
+use anyhow::anyhow;
 use rune::color::Color;
 use rune::tok;
 use rune::{
@@ -807,11 +808,16 @@ pub(crate) fn spawn_waking<T: Send + 'static>(
     receiver
 }
 
-/// The answer `pending` holds, if it has come, which ends the wait for it.
-fn take_answer<T>(pending: &mut Option<mpsc::Receiver<T>>) -> Option<T> {
-    let answer = pending.as_ref()?.try_recv().ok()?;
-    *pending = None;
-    Some(answer)
+/// The answer of a `spawn_waking` worker, once it has come, or an error if the worker died
+/// without one.
+pub(crate) fn try_answer<T>(
+    pending: &mpsc::Receiver<anyhow::Result<T>>,
+) -> Option<anyhow::Result<T>> {
+    match pending.try_recv() {
+        Ok(answer) => Some(answer),
+        Err(TryRecvError::Empty) => None,
+        Err(TryRecvError::Disconnected) => Some(Err(anyhow!("Benches hit an internal error"))),
+    }
 }
 
 pub(crate) fn poll_history(state: &mut State) -> bool {
@@ -859,7 +865,7 @@ pub(crate) fn poll_busy(state: &mut State, tx: &mut Tx) -> bool {
         .palette
         .busy
         .as_ref()
-        .and_then(|busy| busy.result.try_recv().ok())
+        .and_then(|busy| try_answer(&busy.result))
     else {
         return false;
     };
@@ -966,9 +972,10 @@ pub(crate) fn poll_page(state: &mut State, tx: &mut Tx) -> bool {
     let Some(page) = &mut state.palette.page else {
         return false;
     };
-    let Some(answer) = take_answer(&mut page.pending) else {
+    let Some(answer) = page.pending.as_ref().and_then(try_answer) else {
         return false;
     };
+    page.pending = None;
     take_outcome(state, answer, tx);
     true
 }
@@ -2438,6 +2445,57 @@ mod tests {
             assert!(runtime.state.palette.history_pending.is_none());
             assert_eq!(runtime.state.palette.history.len(), 4);
         }
+    }
+
+    /// The answer of a worker that died before sending one.
+    fn dead_worker<T>() -> mpsc::Receiver<T> {
+        mpsc::channel().1
+    }
+
+    #[test]
+    fn a_page_whose_worker_died_stops_loading_and_says_so() {
+        let mut runtime = palette_runtime();
+        let page = Page {
+            loading: "Loading worktrees…".to_owned(),
+            pending: Some(dead_worker()),
+            ..Page::loaded(Vec::new())
+        };
+        open_page(&mut runtime.state, page, "", &mut Tx::default());
+        runtime.frame(0.0);
+        assert!(!runtime.state.palette.is_loading());
+        assert!(runtime.find("palette-0").is_none(), "no loading row");
+        assert!(runtime.find("palette-error").is_some());
+    }
+
+    #[test]
+    fn an_action_whose_worker_died_gives_the_keys_back_and_says_so() {
+        let mut runtime = palette_runtime();
+        start_busy(
+            &mut runtime.state,
+            "Creating worktree…".to_owned(),
+            "",
+            dead_worker(),
+            Cancel::default(),
+        );
+        runtime.frame(0.0);
+        assert!(runtime.state.palette.busy.is_none());
+        assert!(runtime.find("palette-error").is_some());
+        press(&mut runtime, Key::Text("a".into()), Mods::default());
+        assert_eq!(runtime.state.palette.edit.text, "a");
+    }
+
+    #[test]
+    fn a_lookup_whose_worker_died_finds_nothing() {
+        let mut lookup = Lookup::<String, Vec<PathBuf>> {
+            pending: Some(dead_worker()),
+            ..Lookup::default()
+        };
+        let changed = lookup.poll(None, 0.0, FOLDER_LOOKUP, &mut Tx::default(), |_, _| {
+            dead_worker()
+        });
+        assert!(!changed);
+        assert!(lookup.pending.is_none());
+        assert_eq!(lookup.found, None);
     }
 
     #[test]
