@@ -26,6 +26,7 @@ use std::io::Write;
 use anyhow::Context;
 use app::{WINDOW_SIZE, window_app};
 use benches_core::{LogErr, config};
+use render::TerminalCompositor;
 use windows::{Fleet, MAIN_WINDOW};
 
 const HELP: &str = "\
@@ -188,10 +189,18 @@ fn main() {
     let paths = config::Paths::from_env();
     let launch = windows::load_config(paths.as_ref());
     let config = launch.0.clone();
-    let app = window_app(&fleet, MAIN_WINDOW, size, &config, move |state| {
-        state.paths = paths;
-        windows::start_config(state, launch);
-    });
+    let compositor = TerminalCompositor::prewarmed(&config.font);
+    let app = window_app(
+        &fleet,
+        MAIN_WINDOW,
+        size,
+        &config,
+        compositor,
+        move |state| {
+            state.paths = paths;
+            windows::start_config(state, launch);
+        },
+    );
     let handle = app.handle();
     benches_platform::notify::start(move |session| match session {
         Some(session) => handle.update(move |state, _| state.fleet.reveal(session)),

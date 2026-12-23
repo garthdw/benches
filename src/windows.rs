@@ -16,6 +16,7 @@ use crate::app::{
 use crate::drag::Arriving;
 use crate::keymap::check_keys;
 use crate::plugins::{find_plugins, load_plugins};
+use crate::render::TerminalCompositor;
 use crate::settings::settings_app;
 use crate::view::dark_chrome;
 use crate::workspace::{Project, SavedWorkspace, Slot};
@@ -448,6 +449,7 @@ fn open_in_new_window(state: &State, project: Project, position: Option<(i32, i3
         window,
         WINDOW_SIZE,
         &state.config,
+        TerminalCompositor::default(),
         move |state| {
             state.config = config;
             state.paths = paths;
