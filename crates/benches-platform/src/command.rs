@@ -230,4 +230,39 @@ mod tests {
         kill_group(pid).unwrap();
         assert_eq!(child.wait().unwrap().code(), Some(3));
     }
+
+    #[test]
+    fn an_exited_command_is_not_reaped_while_a_cancel_could_signal_it() {
+        let directory = tempfile::tempdir().unwrap();
+        let release = directory.path().join("release");
+        let cancel = Cancel::default();
+        let running = thread::spawn({
+            let (release, cancel) = (release.clone(), cancel.clone());
+            move || {
+                let mut command = Command::new("/bin/sh");
+                command
+                    .args(["-c", "until [ -e \"$0\" ]; do sleep 0.01; done"])
+                    .arg(release);
+                output(&mut command, &[], Some(Duration::from_secs(10)), &cancel)
+            }
+        });
+        let deadline = Instant::now() + Duration::from_secs(5);
+        // Held from before the command exits, as by a `cancel` about to signal the group.
+        let (stage, group) = loop {
+            let stage = cancel.lock();
+            if let Stage::Running(group) = *stage {
+                break (stage, group);
+            }
+            drop(stage);
+            assert!(Instant::now() < deadline, "the command never started");
+            thread::sleep(Duration::from_millis(1));
+        };
+        std::fs::write(&release, "").unwrap();
+        wait_for_exit(group).unwrap();
+        // Time for `output` to see the exit too, and reap the command if it wrongly would.
+        thread::sleep(Duration::from_millis(100));
+        wait_for_exit(group).expect("the command was reaped");
+        drop(stage);
+        assert!(running.join().unwrap().unwrap().status.success());
+    }
 }
