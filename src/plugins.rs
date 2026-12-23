@@ -852,7 +852,7 @@ fn run_effect(state: &mut State, effect: &Effect, tx: &mut Tx) -> Result<()> {
             std::thread::spawn(move || benches_platform::open(&link).log_err("open url"));
         }
         Effect::Error { message } => bail!("{message}"),
-        Effect::Close => state.palette.open = false,
+        Effect::Close => state.palette.close(),
     }
     Ok(())
 }

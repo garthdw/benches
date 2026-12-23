@@ -76,6 +76,12 @@ pub(crate) struct Palette {
 }
 
 impl Palette {
+    /// Ends the action that keeps it busy, whose answer would otherwise still run.
+    pub(crate) fn close(&mut self) {
+        self.open = false;
+        self.busy = None;
+    }
+
     pub(crate) fn is_loading(&self) -> bool {
         self.open
             && (self.folders.pending.is_some()
@@ -821,7 +827,7 @@ pub(crate) fn poll_history(state: &mut State) -> bool {
     true
 }
 
-/// Keeps the command centre busy with `label` until `result` answers, which Escape cancels.
+/// Keeps the command centre busy with `label` until `result` answers, which closing it cancels.
 /// Rows it answers with open as a page filtered by `filter`.
 pub(crate) fn start_busy(
     state: &mut State,
@@ -896,7 +902,7 @@ fn run_palette(state: &mut State, index: usize, tray: bool, tx: &mut Tx) {
 }
 
 fn close_and_run(state: &mut State, action: &Action, tx: &mut Tx) {
-    state.palette.open = false;
+    state.palette.close();
     run_action(state, action, tx);
 }
 
@@ -1042,7 +1048,7 @@ pub(crate) fn poll_prefix(state: &mut State, now: f64, tx: &mut Tx) -> bool {
 fn page_key(state: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     let last = state.visible_rows().len().saturating_sub(1);
     match event.key {
-        Key::Escape => state.palette.open = false,
+        Key::Escape => state.palette.close(),
         Key::Up => state.palette.selected = state.palette.selected.min(last).saturating_sub(1),
         Key::Down => state.palette.selected = (state.palette.selected + 1).min(last),
         Key::Enter => {
@@ -1074,8 +1080,7 @@ fn palette_key(state: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     }
     if state.palette.busy.is_some() {
         if event.key == Key::Escape {
-            state.palette.busy = None;
-            state.palette.open = false;
+            state.palette.close();
         }
         return true;
     }
@@ -1088,7 +1093,7 @@ fn palette_key(state: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     let rows = state.palette_rows(event.mods.cmd);
     let last = rows.actions.len().saturating_sub(1);
     match (&event.key, Query::of(&state.palette.edit.text)) {
-        (Key::Escape, _) => state.palette.open = false,
+        (Key::Escape, _) => state.palette.close(),
         (Key::Up, _) => state.palette.selected = state.palette.selected.min(last).saturating_sub(1),
         (Key::Down, _) => state.palette.selected = (state.palette.selected + 1).min(last),
         (Key::Tab | Key::Right, Query::Shell(_))
