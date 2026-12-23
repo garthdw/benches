@@ -21,7 +21,7 @@ use crate::palette::{
 };
 use crate::panel::{self, DOCK_WIDTH, clamp_dock, poll_panels};
 use crate::plugins::poll_plugins;
-use crate::render::TerminalSource;
+use crate::render::{TerminalCompositor, TerminalSource};
 use crate::reorder::List;
 use crate::secure_input::SecureInput;
 use crate::session::{Attention, Retarget, Session};
@@ -1299,6 +1299,7 @@ pub(crate) fn window_app(
     window: WindowId,
     size: (f32, f32),
     config: &config::Config,
+    compositor: TerminalCompositor,
     configure: impl FnOnce(&mut State) + 'static,
 ) -> App<State> {
     let spec = AppSpec::<State> {
@@ -1337,7 +1338,7 @@ pub(crate) fn window_app(
             drag_regions: true,
             ..Chrome::DEFAULT
         })
-        .compositor(crate::render::TerminalCompositor::default())
+        .compositor(compositor)
         // Long enough that a quick minimise and restore keeps the device and its glyph atlases.
         .release_gpu_when_minimized(Duration::from_secs(30))
         // Keys and clicks reach the PTY on receipt rather than at the next vblank.
@@ -2423,6 +2424,7 @@ mod tests {
             MAIN_WINDOW,
             WINDOW_SIZE,
             &default_config(),
+            TerminalCompositor::default(),
             |state| {
                 show_workspace_scene(state);
                 state.started = true;

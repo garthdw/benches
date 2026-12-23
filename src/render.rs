@@ -8,7 +8,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use bytemuck::{Pod, Zeroable, cast_slice};
-use crossbeam_channel::{Receiver, Sender, unbounded};
+use crossbeam_channel::{Receiver, Sender, bounded, unbounded};
 use libghostty_vt::render::ImageLayer;
 use libghostty_vt::style::Underline;
 use libghostty_vt::terminal::CursorStyle;
@@ -20,6 +20,7 @@ use rune::wgpu;
 
 use crate::session::Session;
 use benches_core::LogErr;
+use benches_core::config::FontConfig;
 use benches_core::grid::{Cell, Grid, Metrics, Scrollbar};
 use benches_core::images::{Image, Placement};
 use benches_font::constraint::{Constraint, is_graphics_element, is_symbol};
@@ -40,6 +41,8 @@ const MAX_ATLAS_SIZE: u32 = 8192;
 const COLOR_ATLAS_SIZE: u32 = 256;
 /// At four bytes a pixel, 4096 square is already 64 MiB.
 const MAX_COLOR_ATLAS_SIZE: u32 = 4096;
+/// A Mac window's target, whose pipelines are built before its first frame.
+const WINDOW_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Bgra8Unorm;
 const MODE_SOLID: u32 = 0;
 const MODE_COVERAGE: u32 = 1;
 const MODE_COLOR: u32 = 2;
@@ -187,11 +190,7 @@ fn rasterize(
     }
 }
 
-fn load_font(
-    config: &benches_core::config::FontConfig,
-    size: f64,
-    scale: f32,
-) -> anyhow::Result<Font> {
+fn load_font(config: &FontConfig, size: f64, scale: f32) -> anyhow::Result<Font> {
     let mut font = Font::with_symbols(
         &config.family,
         size,
@@ -219,7 +218,7 @@ struct Rasterizer {
 }
 
 impl Rasterizer {
-    fn new(config: &benches_core::config::FontConfig, size: f64, scale: f32, wake: Waker) -> Self {
+    fn new(config: &FontConfig, size: f64, scale: f32, wake: Waker) -> Self {
         let (jobs, queued) = unbounded::<Job>();
         let (finished, done) = unbounded();
         let woken = Arc::new(AtomicBool::new(false));
@@ -1312,10 +1311,10 @@ struct Gpu {
 }
 
 impl Gpu {
-    fn new(device: &wgpu::Device, key: DeviceKey) -> Self {
+    fn new(device: &wgpu::Device, key: DeviceKey, pipelines: Pipelines) -> Self {
         Self {
             key,
-            pipelines: Pipelines::new(device),
+            pipelines,
             textures: AtlasTextures::new(device),
             sampler: device.create_sampler(&Default::default()),
             atlas: {
@@ -1399,7 +1398,7 @@ fn quad_buffer(device: &wgpu::Device, size: u64) -> wgpu::Buffer {
 /// What the compositor reads from the app.
 pub trait TerminalSource: 'static {
     /// The configured font and the size to draw it at, which zoom changes.
-    fn font(&self) -> (&benches_core::config::FontConfig, f64);
+    fn font(&self) -> (&FontConfig, f64);
     /// Resizes every session sharing the area of effect `mark`, `size` pixels wide and high.
     fn resize(&self, mark: u32, size: (f32, f32), metrics: Metrics);
     /// Says where in the area of effect `mark` the pointer is, in points.
@@ -1415,7 +1414,7 @@ pub trait TerminalSource: 'static {
 struct LoadedFont {
     scale: f32,
     size: f64,
-    config: benches_core::config::FontConfig,
+    config: FontConfig,
     font: Font,
     rasterizer: Rasterizer,
 }
@@ -1424,9 +1423,57 @@ struct LoadedFont {
 pub struct TerminalCompositor {
     gpu: Option<Gpu>,
     font: Option<LoadedFont>,
+    prewarming: Option<Receiver<Prewarming>>,
 }
 
+/// Pipelines being built on another thread, for frames drawn on the device with this key.
+type Prewarming = (DeviceKey, Receiver<Pipelines>);
+
 impl TerminalCompositor {
+    /// For the app's first window: starts what its first frame needs on other threads, while the
+    /// app launches. Compiling a shader macOS hasn't cached takes 150 ms or more.
+    pub fn prewarmed(config: &FontConfig) -> Self {
+        if rune::is_headless() {
+            return Self::default();
+        }
+        let config = config.clone();
+        thread::spawn(move || {
+            // Fonts can't cross threads, but the system caches what loading one reads. The
+            // compositor's own load reports any error.
+            drop(load_font(&config, config.size, 1.0));
+        });
+        let (started, prewarming) = bounded(1);
+        rune::prewarm_gpu_with(move |gpu| {
+            let (finished, pipelines) = bounded(1);
+            if started.send((gpu.key(), pipelines)).is_err() {
+                return;
+            }
+            let built = gpu.with(|device, _| {
+                let mut pipelines = Pipelines::new(device);
+                pipelines.ensure(device, WINDOW_FORMAT);
+                pipelines
+            });
+            if let Some(built) = built {
+                // Fails only once the compositor no longer wants them.
+                finished.send(built).ok();
+            }
+        });
+        Self {
+            prewarming: Some(prewarming),
+            ..Self::default()
+        }
+    }
+
+    /// Waits for the prewarmed pipelines only once they are being built for device `key`: Rune may
+    /// drop the device it prewarmed, and then never says so.
+    fn take_prewarmed(&mut self, key: DeviceKey) -> Option<Pipelines> {
+        let (prewarmed_key, pipelines) = self.prewarming.take()?.try_recv().ok()?;
+        if prewarmed_key != key {
+            return None;
+        }
+        pipelines.recv().ok()
+    }
+
     /// Uploads the glyphs finished since the last frame, before any slot compares its epoch.
     fn receive_glyphs(&mut self, device: &wgpu::Device, queue: &wgpu::Queue) {
         if let (Some(gpu), Some(loaded)) = (&mut self.gpu, &self.font) {
@@ -1681,12 +1728,16 @@ impl<S: TerminalSource> Compositor<S> for TerminalCompositor {
 
     fn release_gpu(&mut self) {
         self.gpu = None;
+        self.prewarming = None;
     }
 
     fn render(&mut self, frame: &mut Frame<'_, S>) {
         let key = frame.device_key();
         if self.gpu.as_ref().is_none_or(|gpu| gpu.key != key) {
-            self.gpu = Some(Gpu::new(frame.device, key));
+            let pipelines = self
+                .take_prewarmed(key)
+                .unwrap_or_else(|| Pipelines::new(frame.device));
+            self.gpu = Some(Gpu::new(frame.device, key, pipelines));
         }
         frame.prepare_ui();
         let (device, queue, clear) = (frame.device, frame.queue, frame.rt.clear_color());
@@ -1737,8 +1788,8 @@ mod tests {
         let (device, queue) = (&gpu.device, &gpu.queue);
         let key = rune::render::Renderer::new(device, format).device_key();
         let mut compositor = TerminalCompositor {
-            gpu: Some(Gpu::new(device, key)),
-            font: None,
+            gpu: Some(Gpu::new(device, key, Pipelines::new(device))),
+            ..Default::default()
         };
         let mut prepare = |state: &State, width: f32| {
             let instance = rune::render::Instance {
@@ -1785,12 +1836,10 @@ mod tests {
         let gpu = rune::render::Gpu::headless();
         let key =
             rune::render::Renderer::new(&gpu.device, wgpu::TextureFormat::Bgra8Unorm).device_key();
-        let mut compositor = TerminalCompositor {
-            gpu: None,
-            font: None,
-        };
+        let mut compositor = TerminalCompositor::default();
         let mut trim = |trim| {
-            assert!(compositor.gpu.replace(Gpu::new(&gpu.device, key)).is_none());
+            let made = Gpu::new(&gpu.device, key, Pipelines::new(&gpu.device));
+            assert!(compositor.gpu.replace(made).is_none());
             let dropped =
                 <TerminalCompositor as Compositor<State>>::trim_caches(&mut compositor, trim);
             assert_eq!(dropped, compositor.gpu.take().is_none(), "{trim:?}");
@@ -1811,11 +1860,60 @@ mod tests {
         let key =
             rune::render::Renderer::new(&gpu.device, wgpu::TextureFormat::Bgra8Unorm).device_key();
         let mut compositor = TerminalCompositor {
-            gpu: Some(Gpu::new(&gpu.device, key)),
-            font: None,
+            gpu: Some(Gpu::new(&gpu.device, key, Pipelines::new(&gpu.device))),
+            prewarming: Some(bounded(1).1),
+            ..Default::default()
         };
         <TerminalCompositor as Compositor<State>>::release_gpu(&mut compositor);
         assert!(compositor.gpu.is_none());
+        assert!(compositor.prewarming.is_none());
+    }
+
+    #[test]
+    fn a_first_frame_takes_the_pipelines_prewarmed_for_its_device() {
+        wgpu::register_wgsl_compiler();
+        let gpu = rune::render::Gpu::headless();
+        let new_key = || rune::render::Renderer::new(&gpu.device, WINDOW_FORMAT).device_key();
+        let key = new_key();
+        let (started, prewarming) = bounded(1);
+        let (finished, pipelines) = bounded(1);
+        assert!(started.send((key, pipelines)).is_ok());
+        let device = gpu.device.clone();
+        thread::spawn(move || {
+            thread::sleep(Duration::from_millis(20));
+            finished.send(Pipelines::new(&device)).ok();
+        });
+        let mut compositor = TerminalCompositor {
+            prewarming: Some(prewarming),
+            ..Default::default()
+        };
+        assert!(compositor.take_prewarmed(key).is_some());
+        assert!(compositor.take_prewarmed(key).is_none(), "taken once");
+    }
+
+    /// Both senders stay alive, so waiting on either would hang the test.
+    #[test]
+    fn a_first_frame_never_waits_for_a_prewarm_that_is_not_its_own() {
+        let gpu = rune::render::Gpu::headless();
+        let new_key = || rune::render::Renderer::new(&gpu.device, WINDOW_FORMAT).device_key();
+        let (prewarmed_key, frame_key) = (new_key(), new_key());
+        assert!(prewarmed_key != frame_key);
+        let (started, prewarming) = bounded(1);
+        let (_finished, pipelines) = bounded(1);
+        let mut compositor = TerminalCompositor {
+            prewarming: Some(prewarming.clone()),
+            ..Default::default()
+        };
+        assert!(
+            compositor.take_prewarmed(frame_key).is_none(),
+            "not started"
+        );
+        assert!(started.send((prewarmed_key, pipelines)).is_ok());
+        compositor.prewarming = Some(prewarming);
+        assert!(
+            compositor.take_prewarmed(frame_key).is_none(),
+            "another device"
+        );
     }
 
     #[test]
