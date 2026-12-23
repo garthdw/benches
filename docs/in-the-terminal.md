@@ -87,7 +87,7 @@ On macOS, Benches turns on secure keyboard entry while a program reads a passwor
 
 ## Git overlay
 
-Press `⌘G` to open `lazygit` in the project's folder, over the terminal. Press `⌘G` again to hide it, with lazygit still running. The [`git-command`](configuration.md#files-and-git) setting runs another program, or hides the overlay.
+Press `⌘G` to open `lazygit` in the project's folder, over the terminal. Press `⌘G` again to hide it, with lazygit still running. The [`git-command`](configuration.md#files-and-git) setting runs another program, or hides the overlay. The terminal shows through the overlay, blurred; [`overlay-opacity`](configuration.md#appearance) sets how much.
 
 ![lazygit over the terminal](images/git.png)
 

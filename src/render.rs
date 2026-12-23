@@ -1194,16 +1194,11 @@ fn scrollbar_thumb(grid: &Grid, rect: [f32; 4], metrics: Metrics) -> Option<[f32
     Some([left, metrics.origin(rect).1 + top, width, height])
 }
 
-/// Two fifths of the way from the background toward white or black, whichever contrasts,
-/// scaled by `opacity`. The thumb lies on the plain background and takes its alpha, so this fades
-/// it with no blending.
-fn thumb_color(bg: [u8; 3], opacity: f32) -> [u8; 3] {
+/// White or black, whichever contrasts with the background, and its alpha. Blending it keeps the
+/// thumb visible where the terminal draws no background of its own.
+fn thumb_fill(bg: [u8; 3], opacity: f32) -> ([u8; 3], f32) {
     let dark = bg.iter().map(|&channel| u16::from(channel)).sum::<u16>() < 3 * 128;
-    let toward = if dark { 255.0 } else { 0.0 };
-    bg.map(|channel| {
-        let channel = f32::from(channel);
-        (channel + (toward - channel) * 0.4 * opacity).round() as u8
-    })
+    ([if dark { 255 } else { 0 }; 3], 0.4 * opacity)
 }
 
 struct Slot {
@@ -1561,12 +1556,9 @@ impl TerminalCompositor {
             if let Some(scrollbar) = grid.scrollbar
                 && let Some(thumb) = scrollbar_thumb(&grid, rect, metrics)
             {
-                slot.scratch.push(solid(
-                    thumb,
-                    thumb_color(grid.bg, scrollbar.opacity),
-                    background_alpha,
-                    site.srgb_blend,
-                ));
+                let (fill, alpha) = thumb_fill(grid.bg, scrollbar.opacity);
+                slot.scratch
+                    .push(solid(thumb, fill, alpha, site.srgb_blend));
             }
             slot.bounds = [glyphs_start as u32, text_end, slot.scratch.len() as u32];
             let origin = metrics.origin(rect);
@@ -2700,9 +2692,9 @@ mod tests {
 
     #[test]
     fn the_thumb_contrasts_with_any_background() {
-        assert_eq!(thumb_color([0; 3], 1.0), [102; 3]);
-        assert_eq!(thumb_color([255; 3], 1.0), [153; 3]);
-        assert_eq!(thumb_color([0; 3], 0.5), [51; 3]);
+        assert_eq!(thumb_fill([0; 3], 1.0), ([255; 3], 0.4));
+        assert_eq!(thumb_fill([255; 3], 1.0), ([0; 3], 0.4));
+        assert_eq!(thumb_fill([0; 3], 0.5), ([255; 3], 0.2));
     }
 
     #[test]

@@ -52,6 +52,7 @@ const ACTIVE_BORDER: f32 = 2.0;
 const GRIP_AREA: f32 = 0.1;
 const OVERLAY_INSET: f32 = 40.0;
 const OVERLAY_PADDING: f32 = 6.0;
+const OVERLAY_BLUR: f32 = 16.0;
 const DOT: f32 = 7.0;
 /// Wider than the traffic lights, which sit over the sidebar.
 pub(crate) const SIDEBAR_WIDTH: f32 = 200.0;
@@ -1452,35 +1453,41 @@ fn drawer(
         )
 }
 
-fn overlay_layer(state: &State, theme: &tok::Theme, overlays: Vec<El>) -> El {
-    col()
+/// The dimming layer and the panel over it, as siblings: inside the layer, the panel's blur
+/// would see only what the layer had drawn until the layer's fade in ended.
+fn overlay_layer(state: &State, theme: &tok::Theme, overlays: Vec<El>) -> [El; 2] {
+    let config = &state.config;
+    let (fill, blur) = if config.overlay_translucent() {
+        (theme.bg.alpha(config.overlay_opacity), OVERLAY_BLUR)
+    } else {
+        (theme.card, 0.0)
+    };
+    let layer = el()
         .key("overlay-layer")
         .pin(Some(0.0), Some(TAB_STRIP_HEIGHT), Some(0.0), Some(0.0))
-        .padding(OVERLAY_INSET)
         .fill(theme.shadow_soft)
-        .on_press(|state: &mut State| state.workspace.hide_overlay())
+        .on_press(|state: &mut State| state.workspace.hide_overlay());
+    let inset = Some(OVERLAY_INSET);
+    let panel = col()
+        .key("overlay-panel")
+        .pin(inset, Some(TAB_STRIP_HEIGHT + OVERLAY_INSET), inset, inset)
+        .padding(OVERLAY_PADDING)
+        .radius(10.0)
+        .clip_rounded(10.0)
+        .fill(fill)
+        .backdrop_blur(blur)
+        .border(1.0, theme.card_border)
+        .shadow(12.0, 40.0, theme.shadow)
+        // Keeps clicks inside the panel from reaching the layer, which hides it.
+        .on_press(|_: &mut State| {})
         .child(
-            col()
-                .key("overlay-panel")
+            terminal_surface(OVERLAY_MARK, "overlay-terminal", state, Pane::Overlay)
                 .w_full()
                 .grow(1.0)
                 .min_h(0.0)
-                .padding(OVERLAY_PADDING)
-                .radius(10.0)
-                .clip_rounded(10.0)
-                .fill(theme.card)
-                .border(1.0, theme.card_border)
-                .shadow(12.0, 40.0, theme.shadow)
-                // Keeps clicks inside the panel from reaching the layer, which hides it.
-                .on_press(|_: &mut State| {})
-                .child(
-                    terminal_surface(OVERLAY_MARK, "overlay-terminal", state, Pane::Overlay)
-                        .w_full()
-                        .grow(1.0)
-                        .min_h(0.0)
-                        .children(overlays),
-                ),
-        )
+                .children(overlays),
+        );
+    [layer, panel]
 }
 
 pub(crate) fn pane_key(session: u64) -> String {
@@ -1775,7 +1782,7 @@ pub(crate) fn view(state: &State, cx: &mut Cx<State>) -> El {
         .child(terminal_area(state, cx, &theme, tab_overlays, overlays))
         .children(tray_bar)
         .children(drawer)
-        .children(overlay);
+        .children(overlay.into_iter().flatten());
     let palette = palette::view(state, &theme, accent);
     // Each surface fills itself, so a translucent root would stack its alpha under theirs.
     let root = row()

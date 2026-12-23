@@ -8,7 +8,7 @@ use libghostty_vt::key::Mods as VtMods;
 use rune::{
     App, AppSpec, Chrome, ClipboardContent, ColorScheme, FileDialogOptions, Ime, Key, KeyEvent,
     KeyPlatform, KeyboardDispatch, Live, MenuItem, Modifier, Mods, PointerDispatch, PopupItem,
-    PopupMenu, Tx, WakeKey, Waker, WindowPlacement,
+    PopupMenu, PrewarmEffects, Tx, WakeKey, Waker, WindowPlacement,
 };
 
 use crate::drag::{Arriving, Dragging, Place};
@@ -297,11 +297,14 @@ impl TerminalSource for State {
         self.window_waker()
     }
 
-    /// The drawer and overlay terminals sit on opaque panels, so only the tabs' show through.
+    /// The drawer's terminal sits on an opaque panel. A translucent overlay's panel draws the
+    /// background, as a second one here would stack with it.
     /// A split's panes draw their own backgrounds over the area they share.
     fn background_alpha(&self, mark: u32) -> f32 {
         match mark {
-            OVERLAY_MARK | DRAWER_MARK => 1.0,
+            DRAWER_MARK => 1.0,
+            OVERLAY_MARK if self.config.overlay_translucent() => 0.0,
+            OVERLAY_MARK => 1.0,
             TERMINAL_MARK if self.shown_split().is_some() => 0.0,
             _ => self.config.background_opacity,
         }
@@ -1321,6 +1324,12 @@ pub(crate) fn window_app(
             state
         })
         .transparent(config.background_opacity < 1.0)
+        // Otherwise the git overlay's first frame waits for its blur and fade to compile.
+        .prewarm_effects(if config.overlay_translucent() {
+            PrewarmEffects::BACKDROP_BLUR | PrewarmEffects::ISOLATION
+        } else {
+            PrewarmEffects::NONE
+        })
         // The native appearance follows the theme's, which `poll` sets; until then, the default theme's.
         .color_scheme(ColorScheme::Dark)
         // Otherwise macOS moves the window when a tab is dragged.
@@ -1449,11 +1458,13 @@ mod tests {
     }
 
     #[test]
-    fn only_the_tab_terminal_shows_through() {
+    fn the_tab_and_overlay_show_through_but_not_the_drawer() {
         let mut state = State::default();
         state.config.background_opacity = 0.7;
         assert_eq!(state.background_alpha(TERMINAL_MARK), 0.7);
         assert_eq!(state.background_alpha(DRAWER_MARK), 1.0);
+        assert_eq!(state.background_alpha(OVERLAY_MARK), 0.0);
+        state.config.overlay_opacity = 1.0;
         assert_eq!(state.background_alpha(OVERLAY_MARK), 1.0);
     }
 
@@ -3037,6 +3048,25 @@ mod tests {
         assert_eq!(overlay_id(&runtime), None);
         press_command(&mut runtime, Command::ToggleGit);
         assert_eq!(overlay_id(&runtime), kept);
+    }
+
+    #[test]
+    fn the_overlay_panel_fades_in_by_itself_so_its_blur_shows_at_once() {
+        let mut runtime = overlay_runtime();
+        press_command(&mut runtime, Command::ToggleGit);
+        runtime.frame(1.0 / 60.0);
+        runtime.frame(2.0 / 60.0);
+        let elements = runtime.elements();
+        let panel = elements
+            .iter()
+            .find(|element| element.key.as_deref() == Some("overlay-panel"))
+            .unwrap();
+        assert!(panel.backdrop_blur > 0.0);
+        assert!(panel.opacity < 1.0, "the panel isn't fading in");
+        let fades_around = elements.iter().any(|element| {
+            element.opacity < 1.0 && panel.path.starts_with(&format!("{}/", element.path))
+        });
+        assert!(!fades_around, "an ancestor of {} fades", panel.path);
     }
 
     #[test]

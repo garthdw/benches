@@ -39,6 +39,8 @@ pub struct Config {
     pub background_opacity: f32,
     /// `background-blur`: blur what shows through a translucent background.
     pub background_blur: bool,
+    /// `overlay-opacity`, from 0 to 1: how much the git overlay hides the terminal behind it.
+    pub overlay_opacity: f32,
     /// The tabs a new project opens with.
     pub tabs: Vec<TabSpec>,
     /// `jump-command`: a command such as `j` or `zoxide query` that the command centre runs
@@ -220,6 +222,7 @@ impl Default for Config {
             themes: Themes::default(),
             background_opacity: 1.0,
             background_blur: false,
+            overlay_opacity: 0.7,
             tabs: default_tabs(claude_installed(
                 std::env::var_os("PATH"),
                 &home_dir(),
@@ -407,6 +410,10 @@ struct File {
     /// compositors that offer blur. Falls back to Ghostty's `background-blur`, then false.
     #[serde(rename = "background-blur")]
     background_blur: Option<bool>,
+    /// How opaque the git overlay's background is, from 0 to 1; what shows through is blurred.
+    /// Defaults to 0.7.
+    #[serde(rename = "overlay-opacity")]
+    overlay_opacity: Option<f32>,
     /// The terminal font. Each key falls back to Ghostty's config.
     #[serde(default)]
     font: FontFile,
@@ -695,6 +702,8 @@ fn default_config_text() -> String {
          # unset uses Ghostty's, then 1 and false.\n\
          # background-opacity = 0.85\n\
          # background-blur = true\n\
+         # How opaque the git overlay is, from 0 to 1.\n\
+         # overlay-opacity = 0.7\n\
          # A command the command centre runs through `shell` with the query to find a folder.\n\
          # jump-command = \"zoxide query\"\n\
          # The command the git overlay runs in the project's folder; unset runs `lazygit`, and an\n\
@@ -946,6 +955,10 @@ fn read_file(paths: &Paths) -> Result<File> {
 }
 
 impl Config {
+    pub fn overlay_translucent(&self) -> bool {
+        self.overlay_opacity < 1.0
+    }
+
     /// The git overlay's command, or `None` when `git-command` is blank.
     pub fn git_command(&self) -> Option<&str> {
         let command = self.git_command.as_deref().unwrap_or("lazygit").trim();
@@ -1012,6 +1025,7 @@ impl Config {
         Some(match key {
             "background-opacity" => self.background_opacity.to_string(),
             "background-blur" => self.background_blur.to_string(),
+            "overlay-opacity" => self.overlay_opacity.to_string(),
             "git-command" => self.git_command()?.to_owned(),
             "editor-in-tab" => self.editor_in_tab.to_string(),
             "term-program" => self.term_program.clone(),
@@ -1070,12 +1084,18 @@ impl Config {
             |shell| shell.is_absolute() && is_executable_file(shell),
             "Needs the absolute path of a program",
         );
-        from.check(
-            "background-opacity",
-            file.background_opacity.as_ref(),
-            |opacity| (0.0..=1.0).contains(opacity),
-            "Needs a number from 0 to 1",
-        );
+        for (key, opacity) in [
+            ("background-opacity", &file.background_opacity),
+            ("overlay-opacity", &file.overlay_opacity),
+        ] {
+            from.check(
+                key,
+                opacity.as_ref(),
+                |opacity| (0.0..=1.0).contains(opacity),
+                "Needs a number from 0 to 1",
+            );
+        }
+        let within_bounds = |opacity: f32| (!opacity.is_nan()).then(|| opacity.clamp(0.0, 1.0));
         from.check(
             "font.size",
             file.font.size.as_ref(),
@@ -1129,15 +1149,17 @@ impl Config {
                 .value("background-opacity", file.background_opacity, |opacity| {
                     Ok(opacity.parse()?)
                 })
-                .filter(|opacity: &f32| !opacity.is_nan())
-                .map_or(defaults.background_opacity, |opacity| {
-                    opacity.clamp(0.0, 1.0)
-                }),
+                .and_then(within_bounds)
+                .unwrap_or(defaults.background_opacity),
             background_blur: from
                 .value("background-blur", file.background_blur, |blur| {
                     Ok(ghostty_blur(blur))
                 })
                 .unwrap_or(defaults.background_blur),
+            overlay_opacity: file
+                .overlay_opacity
+                .and_then(within_bounds)
+                .unwrap_or(defaults.overlay_opacity),
             tabs: file.tabs.unwrap_or(defaults.tabs),
             jump_command: file.jump_command,
             git_command: file.git_command,
@@ -1831,6 +1853,18 @@ mod tests {
     }
 
     #[test]
+    fn overlay_opacity_is_its_own_within_bounds() {
+        let overlay = |config: &str| {
+            let (_root, paths) = paths(Some(config), None);
+            Config::load(&paths, Config::default()).0.overlay_opacity
+        };
+        assert_eq!(overlay(""), 0.7);
+        assert_eq!(overlay("background-opacity = 0.8\n"), 0.7);
+        assert_eq!(overlay("overlay-opacity = 0.5\n"), 0.5);
+        assert_eq!(overlay("overlay-opacity = 1.5\n"), 1.0);
+    }
+
+    #[test]
     fn clipboard_access_defaults_to_asking_for_reads_and_allowing_writes() {
         let (_root, paths) = paths(None, None);
         let config = Config::load(&paths, Config::default()).0;
@@ -1979,6 +2013,7 @@ mod tests {
         refused(&[], "shell", "zsh".into());
         refused(&[], "working-directory", "/no/such/folder".into());
         refused(&[], "background-opacity", 2.into());
+        refused(&[], "overlay-opacity", 2.into());
         refused(&[], "notify-on-command-finish", "sometimes".into());
         refused(&[], "notify-on-command-finish-after", "5 parsecs".into());
         refused(&[], "undo-timeout", "5 parsecs".into());
