@@ -13,7 +13,7 @@ A project is a folder with its own terminals. The sidebar lists your projects, a
 
 To open a folder as a project, press `⌘N`, or find it in the [command centre](command-centre.md#open-a-folder). A new project opens the tabs that the [`tabs`](configuration.md#shell-and-tabs) setting lists. Without the setting, it opens a shell, after a `claude` tab if you have Claude Code.
 
-To move a project and its tabs to another folder, choose **Change project folder…** in the command centre.
+To move a project and its tabs to another folder, type `m` and the folder in the [command centre](command-centre.md#move-a-tab-or-project-to-a-folder) and press `⌘↵`, or choose **Change project folder…** there.
 
 Press `⌘B` to hide or show the sidebar, and drag its edge to make it wider or narrower. To select a project by its place in the sidebar, hold `⌃` to number the projects, then press a digit.
 
@@ -31,7 +31,7 @@ When the tabs don't fit across the window, the tab strip scrolls. Turn the mouse
 
 A tab that you aren't looking at keeps running, but costs nothing to draw. When a command finishes in it, the tab can [show a mark or a notification](in-the-terminal.md#notifications).
 
-To move a tab to another project, drag it onto that project in the sidebar. When its shell is in a folder that has no open project, a dashed **New project** zone shows below the projects while you drag. Drop the tab there to open that folder as a project with the tab in it. The tab's program keeps running. A project closes when its last tab leaves, and its drawer processes and panels go with that tab.
+To move a tab to another project, type `m` and the project's folder in the [command centre](command-centre.md#move-a-tab-or-project-to-a-folder), or drag the tab onto that project in the sidebar. When its shell is in a folder that has no open project, a dashed **New project** zone shows below the projects while you drag. Drop the tab there to open that folder as a project with the tab in it. The tab's program keeps running. A project closes when its last tab leaves, and its drawer processes and panels go with that tab.
 
 ## The drawer
 

@@ -447,6 +447,22 @@ pub(crate) fn move_project(state: &mut State, root: &Path) {
     state.workspace.change_root(root.to_owned());
 }
 
+/// `move_project`, except that a project already at `root` takes in the active one's tabs.
+pub(crate) fn merge_project(state: &mut State, root: &Path) {
+    if let Some((_, tab)) = state.workspace.focused_tab() {
+        move_waiting_shell(state, tab, root);
+    }
+    state.workspace.merge_into_root(root.to_owned());
+}
+
+/// Moves the selected tab to the project for `root`, its shell too if it waits at its prompt.
+pub(crate) fn move_active_tab(state: &mut State, root: &Path) {
+    if let Some(tab) = state.workspace.project().and_then(Project::active_tab) {
+        move_waiting_shell(state, tab, root);
+    }
+    state.workspace.move_active_tab_to_root(root.to_owned());
+}
+
 /// Has the shell in `tab` `cd` to `root` if it waits at its prompt.
 fn move_waiting_shell(state: &State, tab: &Tab, root: &Path) {
     if tab.status == Status::Running
