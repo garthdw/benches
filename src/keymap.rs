@@ -5,6 +5,7 @@ use rune::{Chord, ChordKey, ChordMod, Key, KeyEvent, KeyPlatform, Mods, Tx};
 
 use crate::app::{State, run_command};
 use crate::palette::run_plugin_command;
+use crate::plugins;
 use crate::reorder::List;
 use crate::workspace::Workspace;
 use benches_core::config::Config;
@@ -83,6 +84,8 @@ pub struct CommandSpec {
     pub keys: Option<Keys>,
     /// Listed in the palette before anything is typed.
     pub default: bool,
+    /// Does what people expect of its shortcut in any app, so the shortcut popup leaves it out.
+    pub familiar: bool,
     /// Offered for this workspace and config, in a torn-off window or not.
     pub enabled: fn(&Workspace, &Config, bool) -> bool,
 }
@@ -93,6 +96,7 @@ const fn spec(command: Command, label: &'static str, keys: Option<Keys>) -> Comm
         label,
         keys,
         default: false,
+        familiar: false,
         enabled: |_, _, _| true,
     }
 }
@@ -102,13 +106,18 @@ const fn default(mut spec: CommandSpec) -> CommandSpec {
     spec
 }
 
+const fn familiar(mut spec: CommandSpec) -> CommandSpec {
+    spec.familiar = true;
+    spec
+}
+
 /// Palette rows appear in this order, ahead of every dynamic action.
 pub const COMMANDS: &[CommandSpec] = &[
-    default(spec(
+    familiar(default(spec(
         Command::NewShell,
         "New shell tab",
         Some(keys("mod+t", "ctrl+shift+t")),
-    )),
+    ))),
     default(CommandSpec {
         enabled: |_, config, _| config.git_command().is_some(),
         ..spec(
@@ -154,11 +163,11 @@ pub const COMMANDS: &[CommandSpec] = &[
             Some(keys("mod+p", "ctrl+shift+p")),
         )
     },
-    spec(
+    familiar(spec(
         Command::Find,
         "Find in scrollback",
         Some(keys("mod+f", "ctrl+shift+f")),
-    ),
+    )),
     spec(
         Command::ToggleSidebar,
         "Toggle sidebar",
@@ -187,11 +196,11 @@ pub const COMMANDS: &[CommandSpec] = &[
             None,
         )
     },
-    spec(
+    familiar(spec(
         Command::CloseTab,
         "Close tab",
         Some(keys("mod+w", "ctrl+shift+w")),
-    ),
+    )),
     CommandSpec {
         enabled: |workspace, _, _| workspace.can_reopen_tab(),
         ..spec(
@@ -200,21 +209,21 @@ pub const COMMANDS: &[CommandSpec] = &[
             Some(keys("mod+shift+t", "ctrl+shift+z")),
         )
     },
-    spec(
+    familiar(spec(
         Command::ZoomIn,
         "Zoom in",
         Some(keys("mod+=", "ctrl+shift+=")),
-    ),
-    spec(
+    )),
+    familiar(spec(
         Command::ZoomOut,
         "Zoom out",
         Some(keys("mod+-", "ctrl+shift+-")),
-    ),
-    spec(
+    )),
+    familiar(spec(
         Command::ZoomReset,
         "Reset zoom",
         Some(keys("mod+0", "ctrl+shift+0")),
-    ),
+    )),
     spec(
         Command::PrevTab,
         "Previous tab",
@@ -235,36 +244,36 @@ pub const COMMANDS: &[CommandSpec] = &[
         "Jump to next prompt",
         Some(keys("mod+down", "ctrl+shift+down")),
     ),
-    spec(
+    familiar(spec(
         Command::ScrollPageUp,
         "Scroll up a page",
         Some(keys("mod+pageup", "ctrl+shift+pageup")),
-    ),
-    spec(
+    )),
+    familiar(spec(
         Command::ScrollPageDown,
         "Scroll down a page",
         Some(keys("mod+pagedown", "ctrl+shift+pagedown")),
-    ),
-    spec(
+    )),
+    familiar(spec(
         Command::ScrollToTop,
         "Scroll to top",
         Some(keys("mod+home", "ctrl+shift+home")),
-    ),
-    spec(
+    )),
+    familiar(spec(
         Command::ScrollToBottom,
         "Scroll to bottom",
         Some(keys("mod+end", "ctrl+shift+end")),
-    ),
+    )),
     spec(
         Command::Clear,
         "Clear screen and scrollback",
         Some(keys("mod+k", "ctrl+shift+k")),
     ),
-    spec(
+    familiar(spec(
         Command::SelectAll,
         "Select all",
         Some(keys("mod+a", "ctrl+shift+a")),
-    ),
+    )),
     spec(
         Command::SelectLastOutput,
         "Select last command output",
@@ -495,6 +504,72 @@ pub(crate) fn digit_list(mods: Mods) -> Option<List> {
         .map(|(_, list)| list)
 }
 
+/// Whether exactly the modifiers of `chord` are held.
+fn holds_modifiers(chord: &Chord, mods: Mods) -> bool {
+    let platform = KeyPlatform::current();
+    // In the order of `mods_on`.
+    let held = if platform == KeyPlatform::Mac {
+        [
+            (ChordMod::Ctrl, mods.ctrl),
+            (ChordMod::Alt, mods.alt),
+            (ChordMod::Shift, mods.shift),
+            (ChordMod::Primary, mods.cmd),
+        ]
+    } else {
+        [
+            (ChordMod::Primary, mods.ctrl),
+            (ChordMod::Alt, mods.alt),
+            (ChordMod::Shift, mods.shift),
+            (ChordMod::Super, mods.logo),
+        ]
+    };
+    let held = held.into_iter().filter(|(_, held)| *held);
+    chord
+        .mods_on(platform)
+        .into_iter()
+        .eq(held.map(|(modifier, _)| modifier))
+}
+
+/// A shortcut as the popup lists it.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct ShortcutHint {
+    pub(crate) chord: String,
+    pub(crate) label: String,
+}
+
+/// The shortcuts one more key would press while exactly `mods` are held, of the commands
+/// offered here. Familiar commands are left out unless `[keys]` gives them their shortcut.
+pub(crate) fn shortcut_hints(state: &State, mods: Mods) -> Vec<ShortcutHint> {
+    let config = &state.config;
+    if !config.shortcut_popup || (!mods.ctrl && !mods.cmd && !mods.alt && !mods.logo) {
+        return Vec::new();
+    }
+    let hint = |chord: Chord, label: String| {
+        holds_modifiers(&chord, mods).then(|| ShortcutHint {
+            chord: chord_label(&chord, KeyPlatform::current()),
+            label,
+        })
+    };
+    let commands = COMMANDS
+        .iter()
+        .filter(|spec| !spec.familiar || config.keys.contains_key(spec.command.id()))
+        .filter(|spec| {
+            // The palette is never enabled, which only keeps it out of its own rows.
+            spec.command == Command::Palette
+                || (spec.enabled)(&state.workspace, config, state.is_torn_off())
+        })
+        .filter_map(|spec| hint(spec.command.chord(config)?, spec.label.to_owned()));
+    let mut hints: Vec<_> = commands.collect();
+    if config.keys.keys().any(|id| is_plugin_command(id)) {
+        let offered = plugins::command_actions(&state.fleet.plugins(), state.here());
+        hints.extend(offered.into_iter().filter_map(|(id, action)| {
+            let chord = Chord::parse(config.keys.get(&id)?).ok()?;
+            hint(chord, action.label(&config.working_directory))
+        }));
+    }
+    hints
+}
+
 /// Workspace shortcuts. These keys never reach the terminal.
 pub fn shortcut(state: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     let mods = event.mods;
@@ -633,6 +708,34 @@ mod tests {
         check_keys(&config).unwrap();
         assert_eq!(Command::ToggleSidebar.chord(&config), Some(drawer));
         assert_eq!(Command::ToggleDrawer.chord(&config), None);
+    }
+
+    #[test]
+    fn hints_list_the_configured_shortcuts_of_exactly_the_modifiers_held() {
+        let mut state = State::default();
+        state.config.keys = [
+            ("toggle_git".to_owned(), "mod+alt+y".to_owned()),
+            ("toggle_drawer".to_owned(), String::new()),
+            ("zoom_in".to_owned(), "mod+alt+z".to_owned()),
+        ]
+        .into();
+        let labels = |chord| -> Vec<String> {
+            shortcut_hints(&state, crate::test_support::chord_event(chord).mods)
+                .into_iter()
+                .map(|hint| hint.label)
+                .collect()
+        };
+        assert_eq!(labels("mod+alt+y"), ["Toggle git", "Zoom in"]);
+        let default = labels(COPY.here());
+        assert!(default.contains(&"Command centre".to_owned()));
+        assert!(!default.contains(&"Toggle git".to_owned()));
+        assert!(!default.contains(&"Toggle drawer".to_owned()));
+        assert!(!default.contains(&"Zoom out".to_owned()), "familiar");
+        assert!(shortcut_hints(&state, Mods::default()).is_empty());
+
+        state.config.shortcut_popup = false;
+        let held = crate::test_support::chord_event(COPY.here()).mods;
+        assert!(shortcut_hints(&state, held).is_empty());
     }
 
     #[test]

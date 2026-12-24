@@ -55,7 +55,7 @@ On a Mac keyboard without Page Up, Page Down, Home and End, hold `fn` with an ar
 | Paste | `⌘V` | `Ctrl+Shift+V` |
 | Open a link or file | `⌘`-click | Ctrl-click |
 
-Holding the modifier of the tab or project digits numbers the tabs or projects.
+Holding the modifier of the tab or project digits numbers the tabs or projects. Holding the modifiers of any command's shortcut for half a second lists the shortcuts that use them in the bottom right corner, until you press a key. The list leaves out shortcuts that most apps share, such as those for zooming and scrolling, unless you set them yourself. The [`shortcut-popup`](configuration.md#appearance) setting turns this list off.
 
 ## In the command centre
 

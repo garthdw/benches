@@ -75,6 +75,7 @@ title = "shell"
 | `background-opacity` | Ghostty's, then `1` | How opaque the window's background is, from 0 to 1. Backgrounds that programs set stay opaque. |
 | `background-blur` | Ghostty's, then `false` | Whether to blur what shows through a translucent background, on macOS and on Wayland compositors that offer blur. |
 | `overlay-opacity` | `0.7` | How opaque the [git overlay](in-the-terminal.md#git-overlay)'s background is, from 0 to 1. The terminal behind it shows through blurred, whatever `background-blur` is. |
+| `shortcut-popup` | `true` | Whether holding a shortcut's modifiers, such as `⌘`, [lists the shortcuts](keyboard-shortcuts.md#tabs-projects-and-the-clipboard) that use them in a corner of the window. |
 | `font` | Ghostty's | The terminal font, in a `[font]` table. |
 
 ### Font

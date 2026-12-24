@@ -376,6 +376,12 @@ fn own_settings() -> Vec<Group> {
                         whole: false,
                     }),
                 ),
+                setting(
+                    "shortcut-popup",
+                    "Show shortcuts while a modifier is held",
+                    "Lists the shortcuts that use it in a corner of the window.",
+                    Kind::Toggle,
+                ),
             ],
         },
         Group {

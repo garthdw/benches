@@ -14,7 +14,9 @@ use rune::{
 use crate::drag::{Arriving, Dragging, Place};
 use crate::find::{Find, open_find, poll_find};
 use crate::input::caret_rect;
-use crate::keymap::{COPY, Command, PASTE, digit_list, pressed, shortcut};
+use crate::keymap::{
+    COPY, Command, PASTE, ShortcutHint, digit_list, pressed, shortcut, shortcut_hints,
+};
 use crate::palette::{
     Palette, open_palette, poll_busy, poll_folders, poll_history, poll_loading, poll_page,
     poll_page_query, poll_prefix, poll_selection,
@@ -144,6 +146,8 @@ pub(crate) struct State {
     pub(crate) pointer_hidden: bool,
     /// The list whose items show their digits, as the modifiers that pick from it are held.
     pub(crate) digits_shown: Option<List>,
+    /// The shortcuts of the modifiers held, which a popup lists until a key is pressed.
+    pub(crate) shortcut_hints: Vec<ShortcutHint>,
     /// The session and window point of a right-click, whose menu opens once the session says
     /// the program left the click and whether there is a selection to copy.
     pub(crate) pending_menu: Option<(u64, (f32, f32))>,
@@ -201,6 +205,7 @@ impl Default for State {
             options_held: Default::default(),
             pointer_hidden: Default::default(),
             digits_shown: Default::default(),
+            shortcut_hints: Default::default(),
             pending_menu: Default::default(),
         }
     }
@@ -1129,7 +1134,10 @@ pub(crate) fn modifiers_changed(state: &mut State, mods: Mods) -> bool {
     let digits = digit_list(mods);
     let command_changed = std::mem::replace(&mut state.command_held, mods.cmd) != mods.cmd;
     let digits_changed = std::mem::replace(&mut state.digits_shown, digits) != digits;
-    command_changed || digits_changed
+    let hints = shortcut_hints(state, mods);
+    let hints_changed = state.shortcut_hints != hints;
+    state.shortcut_hints = hints;
+    command_changed || digits_changed || hints_changed
 }
 
 /// Pastes the clipboard's text into the session once the clipboard answers.
@@ -1175,6 +1183,7 @@ pub(crate) fn on_key(state: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
         tx.live_only();
         return false;
     }
+    let hints_dismissed = !std::mem::take(&mut state.shortcut_hints).is_empty();
     if !state.confirms.is_empty() && matches!(event.key, Key::Enter | Key::Escape) {
         resolve_confirm(state, state.confirms.len() - 1, event.key == Key::Enter, tx);
         return true;
@@ -1225,7 +1234,7 @@ pub(crate) fn on_key(state: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
             tx.hold_frame(ECHO_WAIT);
             if types && state.config.hide_pointer_while_typing && !state.pointer_hidden {
                 state.pointer_hidden = true;
-            } else {
+            } else if !hints_dismissed {
                 tx.live_only();
             }
             true
@@ -1352,7 +1361,7 @@ pub(crate) fn window_app(
         .on_modifiers(|state, mods, tx| {
             if modifiers_changed(state, mods) {
                 // A window reports modifiers without input causing the change, which Rune would
-                // apply at once, skipping the digits' enter delay.
+                // apply at once, skipping the enter delays of the digits and the shortcut popup.
                 tx.animated();
             } else {
                 tx.live_only();
@@ -2462,6 +2471,26 @@ mod tests {
         assert_eq!(shown_after(none, 1.0), [false; 3]);
         assert_eq!(shown_after(projects, 1.0), [false, false, true]);
         assert_eq!(shown_after(neither, 1.0), [false; 3]);
+    }
+
+    #[test]
+    fn holding_a_shortcuts_modifiers_lists_it_until_a_key_is_pressed() {
+        let mut runtime = app_runtime();
+        let mods = command_event(&runtime.state.config, Command::ToggleSidebar).mods;
+        let hold = |runtime: &mut Runtime<State>, mods, seconds: f64| {
+            let modifiers = PhysicalInput::Modifiers(mods);
+            runtime.physical_key_input_with_modifier(modifiers, None, None, None);
+            for _ in 0..(seconds * 60.0) as usize {
+                runtime.frame(1.0 / 60.0);
+            }
+            (runtime.presented("shortcut-popup")).is_some_and(|(_, opacity)| opacity > 0.0)
+        };
+        assert!(!hold(&mut runtime, mods, 0.3), "a quick chord");
+        assert!(hold(&mut runtime, mods, 1.0));
+        press_command(&mut runtime, Command::ToggleSidebar);
+        assert!(!hold(&mut runtime, mods, 1.0), "the key was pressed");
+        assert!(!hold(&mut runtime, Mods::default(), 1.0));
+        assert!(hold(&mut runtime, mods, 1.0), "held afresh");
     }
 
     #[test]
