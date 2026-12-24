@@ -714,9 +714,9 @@ mod tests {
     fn hints_list_the_configured_shortcuts_of_exactly_the_modifiers_held() {
         let mut state = State::default();
         state.config.keys = [
-            ("toggle_git".to_owned(), "mod+alt+y".to_owned()),
+            ("toggle_git".to_owned(), "mod+alt+shift+y".to_owned()),
             ("toggle_drawer".to_owned(), String::new()),
-            ("zoom_in".to_owned(), "mod+alt+z".to_owned()),
+            ("zoom_in".to_owned(), "mod+alt+shift+z".to_owned()),
         ]
         .into();
         let labels = |chord| -> Vec<String> {
@@ -725,7 +725,7 @@ mod tests {
                 .map(|hint| hint.label)
                 .collect()
         };
-        assert_eq!(labels("mod+alt+y"), ["Toggle git", "Zoom in"]);
+        assert_eq!(labels("mod+alt+shift+y"), ["Toggle git", "Zoom in"]);
         let default = labels(COPY.here());
         assert!(default.contains(&"Command centre".to_owned()));
         assert!(!default.contains(&"Toggle git".to_owned()));
