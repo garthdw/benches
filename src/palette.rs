@@ -12,7 +12,10 @@ use rune::{
     row, spacer, text, text_input,
 };
 
-use crate::app::{State, open_project, open_tab, open_tray, run_command, tray_action};
+use crate::app::{
+    State, merge_project, move_active_tab, open_project, open_tab, open_tray, run_command,
+    tray_action,
+};
 use crate::jump;
 use crate::keymap::{
     COMMANDS, Command, chord_hint, field_shortcut, is_plugin_command, plugin_command_hint,
@@ -110,14 +113,34 @@ enum Query<'a> {
     /// The command after a leading `!`, which every row runs. A trailing space stays, as it
     /// narrows the suggestions.
     Shell(&'a str),
+    /// The folder after a leading `j `, which every row opens as a project.
+    Open(&'a str),
+    /// The folder after a leading `m `, which every row moves the tab or project to.
+    Move(&'a str),
     Search(&'a str),
 }
 
 impl<'a> Query<'a> {
     fn of(text: &'a str) -> Self {
-        match text.trim_start().strip_prefix('!') {
-            Some(command) => Query::Shell(command.trim_start()),
-            None => Query::Search(text.trim_start()),
+        let text = text.trim_start();
+        if let Some(command) = text.strip_prefix('!') {
+            Query::Shell(command.trim_start())
+        } else if let Some(folder) = text.strip_prefix("j ") {
+            Query::Open(folder.trim())
+        } else if let Some(folder) = text.strip_prefix("m ") {
+            Query::Move(folder.trim())
+        } else {
+            Query::Search(text)
+        }
+    }
+
+    /// What to find folders for.
+    fn folder(&self) -> Option<&'a str> {
+        match self {
+            Query::Shell(_) => None,
+            Query::Open(query) | Query::Move(query) | Query::Search(query) => {
+                Some(query.trim()).filter(|query| !query.is_empty())
+            }
         }
     }
 }
@@ -372,8 +395,9 @@ impl State {
     /// The folders found for what is typed.
     pub(crate) fn found_folders(&self) -> Vec<&Path> {
         let folders = &self.palette.folders;
+        let query = Query::of(&self.palette.edit.text).folder();
         (folders.found.iter().flatten())
-            .filter(|_| folders.query.as_deref() == Some(self.palette.edit.text.trim()))
+            .filter(|_| query.is_some() && folders.query.as_deref() == query)
             .map(PathBuf::as_path)
             .collect()
     }
@@ -386,10 +410,21 @@ impl State {
         }
     }
 
-    /// `tray` makes run rows run in the tray, as ⌘↵ would.
-    pub(crate) fn palette_rows(&self, tray: bool) -> Rows {
+    /// `command` makes rows do what ⌘↵ would: run rows run in the tray, and rows that move the
+    /// tab move the project.
+    pub(crate) fn palette_rows(&self, command: bool) -> Rows {
         let Rows { actions, ghost } = match Query::of(&self.palette.edit.text) {
             Query::Shell(typed) => self.shell_rows(typed),
+            Query::Open(_) => Rows {
+                actions: (self.found_folders().into_iter())
+                    .map(|folder| Action::Jump(folder.to_owned()))
+                    .collect(),
+                ghost: None,
+            },
+            Query::Move(_) => Rows {
+                actions: self.move_rows(),
+                ghost: None,
+            },
             Query::Search(query) => Rows {
                 actions: palette_actions(
                     query,
@@ -405,11 +440,57 @@ impl State {
         let actions = actions
             .into_iter()
             .map(|action| match action {
-                Action::Run(command) if tray => Action::Tray(command),
+                Action::Run(line) if command => Action::Tray(line),
+                Action::MoveTab(root) if command => Action::MoveProject(root),
                 action => action,
             })
             .collect();
         Rows { actions, ghost }
+    }
+
+    /// The found folders that the tab can move to, or the project where it's the only one.
+    fn move_rows(&self) -> Vec<Action> {
+        let Some(project) = self.workspace.project() else {
+            return Vec::new();
+        };
+        (self.found_folders().into_iter())
+            .filter(|folder| *folder != project.root)
+            .map(|folder| match project.tabs.len() {
+                0 | 1 => Action::MoveProject(folder.to_owned()),
+                _ => Action::MoveTab(folder.to_owned()),
+            })
+            .collect()
+    }
+
+    /// Why a `j ` or `m ` query has no rows, once that is known.
+    fn folder_note(&self) -> Option<&'static str> {
+        let query = Query::of(&self.palette.edit.text);
+        let (Query::Open(folder) | Query::Move(folder)) = query else {
+            return None;
+        };
+        let moves = matches!(query, Query::Move(_));
+        let folders = &self.palette.folders;
+        if moves && self.workspace.project().is_none() {
+            Some("No project is open to move")
+        } else if folder.is_empty() {
+            Some(if moves {
+                "Type the name of a folder to move to"
+            } else {
+                "Type the name of a folder to open"
+            })
+        } else if folders.query.as_deref() == Some(folder)
+            && folders.found.is_some()
+            && folders.pending.is_none()
+            && self.palette_rows(false).actions.is_empty()
+        {
+            Some(if moves {
+                "No other folder found"
+            } else {
+                "No folder found"
+            })
+        } else {
+            None
+        }
     }
 
     /// The typed `!` command, then the history entries containing it, as run rows.
@@ -450,6 +531,9 @@ impl State {
 pub(crate) enum Action {
     Command(Command),
     Jump(PathBuf),
+    /// Moves the selected tab to the project for the folder.
+    MoveTab(PathBuf),
+    MoveProject(PathBuf),
     SwitchProject(usize, String),
     SwitchTab(usize, usize, String),
     RestartTray(usize, String),
@@ -476,10 +560,12 @@ pub(crate) enum Action {
 }
 
 impl Action {
-    /// Whether ⌘↵ does something on this row, where `palette_rows` was asked for tray rows.
+    /// Whether ⌘↵ does something on this row, where `palette_rows` was asked for its rows.
     fn takes_command_enter(&self) -> bool {
-        matches!(self, Action::Tray(_) | Action::Jump(_))
-            || matches!(self, Action::PrefixRow(row, _) if row.alternative.is_some())
+        matches!(
+            self,
+            Action::Tray(_) | Action::Jump(_) | Action::MoveProject(_)
+        ) || matches!(self, Action::PrefixRow(row, _) if row.alternative.is_some())
     }
 
     /// The byte length of the primary label before any dimmed detail.
@@ -505,7 +591,7 @@ impl Action {
                 _,
             )
             | (_, Query::Shell(_)) => Vec::new(),
-            (_, Query::Search(query)) => {
+            (_, Query::Open(query) | Query::Move(query) | Query::Search(query)) => {
                 fuzzy_match(label, query.trim()).map_or_else(Vec::new, |found| found.positions)
             }
         }
@@ -529,6 +615,13 @@ impl Action {
                 "Open project {}",
                 jump::relative_to(root, working_directory)
             ),
+            Action::MoveTab(root) => {
+                format!("Move tab to {}", jump::relative_to(root, working_directory))
+            }
+            Action::MoveProject(root) => format!(
+                "Move project to {}",
+                jump::relative_to(root, working_directory)
+            ),
             Action::SwitchProject(_, name) => format!("Switch to project {name}"),
             Action::SwitchTab(_, _, name) => format!("Switch to tab {name}"),
             Action::RestartTray(_, title) => format!("Restart {title}"),
@@ -547,6 +640,9 @@ impl Action {
     pub(crate) fn icon(&self) -> &'static Icon {
         icon_of(match self {
             Action::Command(command) => return command_icon(*command),
+            Action::MoveTab(_) | Action::MoveProject(_) => {
+                return command_icon(Command::ChangeFolder);
+            }
             Action::Jump(_) => RowIcon::Folder,
             Action::SwitchProject(..) => RowIcon::Project,
             Action::SwitchTab(..) => RowIcon::Tab,
@@ -946,6 +1042,8 @@ pub(crate) fn run_action(state: &mut State, action: &Action, tx: &mut Tx) {
     match action {
         Action::Command(command) => run_command(state, *command, tx),
         Action::Jump(root) => open_project(state, root.clone()),
+        Action::MoveTab(root) => move_active_tab(state, root),
+        Action::MoveProject(root) => merge_project(state, root),
         Action::SwitchProject(project, _) => state.workspace.select_project(*project),
         Action::SwitchTab(project, tab, _) => {
             state.workspace.select_project(*project);
@@ -1175,12 +1273,10 @@ pub(crate) fn poll_loading(state: &mut State, now: f64, tx: &mut Tx) -> bool {
 /// Asks the jump command and the plugins' providers for folders matching the command centre's
 /// query once typing pauses.
 pub(crate) fn poll_folders(state: &mut State, now: f64, tx: &mut Tx) -> bool {
-    let query = match Query::of(&state.palette.edit.text) {
-        Query::Search(query) if state.palette.open && !query.trim().is_empty() => {
-            Some(query.trim().to_owned())
-        }
-        _ => None,
-    };
+    let query = Query::of(&state.palette.edit.text)
+        .folder()
+        .filter(|_| state.palette.open)
+        .map(str::to_owned);
     let mut lookup = std::mem::take(&mut state.palette.folders);
     let changed = lookup.poll(query, now, FOLDER_LOOKUP, tx, |query, cancel| {
         plugins::find_folders(state, query, &cancel)
@@ -1323,6 +1419,7 @@ pub(crate) fn view(state: &State, theme: &tok::Theme, accent: Color) -> Option<E
                     let alternative = (is_selected && !state.command_held)
                         .then(|| match action {
                             Action::Run(_) => Some("in the tray".to_owned()),
+                            Action::MoveTab(_) => Some("move the whole project".to_owned()),
                             _ => action
                                 .row_action(&plugins)
                                 .map(|row_action| row_action.hint),
@@ -1427,6 +1524,13 @@ pub(crate) fn view(state: &State, theme: &tok::Theme, accent: Color) -> Option<E
                         text(error)
                             .key("palette-error")
                             .color(danger())
+                            .px(10.0)
+                            .py(4.0)
+                    }))
+                    .children(state.folder_note().map(|note| {
+                        text(note)
+                            .key("palette-note")
+                            .color(theme.text_secondary)
                             .px(10.0)
                             .py(4.0)
                     }))
@@ -1764,6 +1868,108 @@ mod tests {
         assert_eq!(workspace.projects.len(), 2);
         assert_eq!(workspace.projects[1].root, Path::new("/dev/site"));
         assert!(!runtime.state.palette.open);
+    }
+
+    /// The command centre with `query` typed and `folder` found for it.
+    fn folder_runtime(query: &str, folder: &str) -> Runtime<State> {
+        let mut runtime = palette_runtime();
+        press(&mut runtime, Key::Text(query.into()), Mods::default());
+        let folders = &mut runtime.state.palette.folders;
+        folders.query = Query::of(query).folder().map(str::to_owned);
+        folders.found = Some(vec![PathBuf::from(folder)]);
+        folders.due = None;
+        runtime
+    }
+
+    #[test]
+    fn j_opens_the_folder_found_and_offers_nothing_else() {
+        let mut runtime = folder_runtime("j other", "/dev/other");
+        let rows = runtime.state.palette_rows(false).actions;
+        assert_eq!(rows, [Action::Jump(PathBuf::from("/dev/other"))]);
+        press(&mut runtime, Key::Enter, Mods::default());
+        let project = runtime.state.workspace.project().unwrap();
+        assert_eq!(project.root, Path::new("/dev/other"));
+
+        let mut runtime = palette_runtime();
+        press(&mut runtime, Key::Text("j site".into()), Mods::default());
+        assert!(runtime.state.palette_rows(false).actions.is_empty());
+        press(&mut runtime, Key::Enter, Mods::default());
+        assert!(runtime.state.palette.open);
+    }
+
+    #[test]
+    fn m_moves_the_tab_to_the_folder_found() {
+        let mut runtime = folder_runtime("m other", "/dev/other");
+        let rows = runtime.state.palette_rows(false).actions;
+        assert_eq!(rows, [Action::MoveTab(PathBuf::from("/dev/other"))]);
+        let session = runtime.state.session().unwrap().id();
+        press(&mut runtime, Key::Enter, Mods::default());
+        let workspace = &runtime.state.workspace;
+        assert_eq!(workspace.projects.len(), 3);
+        assert_eq!(workspace.projects[0].tabs.len(), 2);
+        let project = workspace.project().unwrap();
+        assert_eq!(project.root, Path::new("/dev/other"));
+        assert_eq!((project.name.as_str(), project.tabs.len()), ("other", 1));
+        assert_eq!(runtime.state.session().unwrap().id(), session);
+        assert!(!runtime.state.palette.open);
+    }
+
+    #[test]
+    fn m_moves_the_tab_to_a_project_already_open_there() {
+        let mut runtime = folder_runtime("m site", "/dev/site");
+        let session = runtime.state.session().unwrap().id();
+        press(&mut runtime, Key::Enter, Mods::default());
+        let tabs = |index: usize| runtime.state.workspace.projects[index].tabs.len();
+        assert_eq!((tabs(0), tabs(1)), (2, 3));
+        assert_eq!(runtime.state.session().unwrap().id(), session);
+    }
+
+    #[test]
+    fn m_with_command_enter_moves_the_whole_project() {
+        let mut runtime = folder_runtime("m other", "/dev/other");
+        press(&mut runtime, Key::Enter, command());
+        let workspace = &runtime.state.workspace;
+        assert_eq!((workspace.projects.len(), workspace.active), (2, 0));
+        assert_eq!(workspace.projects[0].root, Path::new("/dev/other"));
+        assert_eq!(workspace.projects[0].tabs.len(), 3);
+
+        let mut runtime = folder_runtime("m site", "/dev/site");
+        let session = runtime.state.session().unwrap().id();
+        press(&mut runtime, Key::Enter, command());
+        let workspace = &runtime.state.workspace;
+        assert_eq!(workspace.projects.len(), 1);
+        assert_eq!(workspace.projects[0].root, Path::new("/dev/site"));
+        assert_eq!(workspace.projects[0].tabs.len(), 5);
+        assert_eq!(runtime.state.session().unwrap().id(), session);
+    }
+
+    #[test]
+    fn m_moves_the_project_with_its_only_tab() {
+        for mods in [Mods::default(), command()] {
+            let mut runtime = folder_runtime("m other", "/dev/other");
+            runtime.state.workspace.projects[0].tabs.truncate(1);
+            let rows = runtime.state.palette_rows(false).actions;
+            assert_eq!(rows, [Action::MoveProject(PathBuf::from("/dev/other"))]);
+            press(&mut runtime, Key::Enter, mods);
+            let workspace = &runtime.state.workspace;
+            assert_eq!((workspace.projects.len(), workspace.active), (2, 0));
+            assert_eq!(workspace.projects[0].root, Path::new("/dev/other"));
+        }
+    }
+
+    #[test]
+    fn m_offers_nothing_else_while_no_folder_is_found() {
+        let mut runtime = palette_runtime();
+        press(&mut runtime, Key::Text("m ".into()), Mods::default());
+        assert!(runtime.find("palette-note").is_some());
+        press(&mut runtime, Key::Text("site".into()), Mods::default());
+        assert!(runtime.state.palette_rows(false).actions.is_empty());
+        press(&mut runtime, Key::Enter, Mods::default());
+        assert!(runtime.state.palette.open);
+        assert_eq!(runtime.state.workspace.projects[0].tabs.len(), 3);
+        // The project's own folder is nowhere to move to.
+        let runtime = folder_runtime("m benches", "/dev/benches");
+        assert!(runtime.state.palette_rows(false).actions.is_empty());
     }
 
     #[test]

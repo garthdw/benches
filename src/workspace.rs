@@ -456,6 +456,35 @@ impl Workspace {
         }
     }
 
+    /// Moves the active project to `root` as `change_root` does, except that a project already
+    /// there takes in its tabs and processes.
+    pub fn merge_into_root(&mut self, root: PathBuf) {
+        let open = self.project_index(&root);
+        if open.is_none_or(|index| index == self.active) {
+            self.change_root(root);
+        } else if let Some(mut project) = self.take_project(self.active) {
+            project.root = root;
+            self.adopt_project(project);
+        }
+    }
+
+    /// Moves the active project's selected tab to the project for `root`, opening one if there
+    /// is none. A project's only tab takes the project along.
+    pub fn move_active_tab_to_root(&mut self, root: PathBuf) {
+        let Some(project) = self.project().filter(|project| project.root != root) else {
+            return;
+        };
+        if project.tabs.len() < 2 {
+            self.merge_into_root(root);
+        } else if let Some(session) = project.active_tab().map(|tab| tab.session.id())
+            && let Some(mut tab_only) = self.detach_tab(session)
+        {
+            tab_only.name = Project::name_of(&root);
+            tab_only.root = root;
+            self.adopt_project(tab_only);
+        }
+    }
+
     pub fn add_project(&mut self, project: Project) {
         self.projects.push(project);
         self.active = self.projects.len() - 1;

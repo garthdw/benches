@@ -31,7 +31,17 @@ The command centre finds folders for what you type in two ways:
 
 Up to six folders show as **Open project** rows. Pick one to open it as a project, or switch to it if it's open already.
 
+To list only folders, type `j` first, such as `j site`.
+
 ![Opening a folder found by the jump command](images/jump.png)
+
+## Move a tab or project to a folder
+
+To move the selected tab to another folder's project, type `m` and the folder, such as `m site`, then press `↵`. The command centre finds folders in the same ways as when you [open one](#open-a-folder). If the folder has no open project, Benches opens one with the tab in it.
+
+To move the whole project, press `⌘↵`. Its tabs and drawer processes go with it, and join the project that is already open there, if there is one.
+
+A shell at its prompt changes to the folder too, if it's the selected tab. A running program stays in the folder that it started in.
 
 ## Open or create a worktree
 
