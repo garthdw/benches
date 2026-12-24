@@ -439,11 +439,17 @@ fn close_editor(state: &mut State, index: usize, opened_from: u64) {
 /// Moves the active project to `root`, taking the focused shell along if it waits at its prompt.
 /// Other tabs keep their folder. A project already at `root` is selected instead.
 pub(crate) fn move_project(state: &mut State, root: &Path) {
-    let moved = state.workspace.active;
-    state.workspace.change_root(root.to_owned());
-    if state.workspace.active == moved
+    if state.workspace.project_index(root).is_none()
         && let Some((_, tab)) = state.workspace.focused_tab()
-        && tab.status == Status::Running
+    {
+        move_waiting_shell(state, tab, root);
+    }
+    state.workspace.change_root(root.to_owned());
+}
+
+/// Has the shell in `tab` `cd` to `root` if it waits at its prompt.
+fn move_waiting_shell(state: &State, tab: &Tab, root: &Path) {
+    if tab.status == Status::Running
         && !tab.runs_program()
         && let Some(root) = root.to_str()
     {
