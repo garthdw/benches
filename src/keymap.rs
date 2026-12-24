@@ -1,7 +1,7 @@
 use std::fmt;
 
 use anyhow::{Result, bail, ensure};
-use rune::{Chord, ChordMod, Key, KeyEvent, KeyPlatform, Mods, Tx};
+use rune::{Chord, ChordKey, ChordMod, Key, KeyEvent, KeyPlatform, Mods, Tx};
 
 use crate::app::{State, run_command};
 use crate::palette::run_plugin_command;
@@ -282,10 +282,26 @@ pub const COMMANDS: &[CommandSpec] = &[
     ),
 ];
 
+/// `chord` as `platform` draws it, but with these keys' names, as few know their macOS symbols.
+fn chord_label(chord: &Chord, platform: KeyPlatform) -> String {
+    let label = chord.label_on(platform);
+    let (symbol, name) = match chord.key() {
+        ChordKey::PageUp => ("⇞", "Page Up"),
+        ChordKey::PageDown => ("⇟", "Page Down"),
+        ChordKey::Home => ("↖", "Home"),
+        ChordKey::End => ("↘", "End"),
+        _ => return label,
+    };
+    match label.strip_suffix(symbol) {
+        Some(modifiers) => format!("{modifiers}{name}"),
+        None => label,
+    }
+}
+
 /// A chord as this platform draws it: `⇧⌘]` on macOS, `Ctrl+Shift+]` on Linux.
 pub fn chord_hint(chord: &str) -> String {
     Chord::parse(chord)
-        .map(|chord| chord.label())
+        .map(|chord| chord_label(&chord, KeyPlatform::current()))
         .unwrap_or_default()
 }
 
@@ -355,7 +371,8 @@ impl Command {
     }
 
     pub fn hint(self, config: &Config) -> Option<String> {
-        self.chord(config).map(|chord| chord.label())
+        self.chord(config)
+            .map(|chord| chord_label(&chord, KeyPlatform::current()))
     }
 }
 
@@ -448,11 +465,14 @@ pub(crate) fn check_keys(config: &Config) -> Result<()> {
         );
         let same = |other: &Chord| other.same_keys(&chord, platform);
         if let Some((_, does)) = fixed.iter().find(|(other, _)| same(other)) {
-            bail!(refused(format!("{} already {does}", chord.label())));
+            bail!(refused(format!(
+                "{} already {does}",
+                chord_label(&chord, KeyPlatform::current())
+            )));
         }
         if let Some((_, other)) = bound.iter().find(|(other, _)| same(other)) {
             bail!(KeyError::Clash {
-                chord: chord.label(),
+                chord: chord_label(&chord, KeyPlatform::current()),
                 ids: [(*other).to_owned(), id.clone()],
             });
         }
@@ -539,10 +559,13 @@ mod tests {
 
     #[test]
     fn hints_use_the_platforms_glyphs_or_words() {
-        let hint = |chord, platform| Chord::parse(chord).unwrap().label_on(platform);
+        let hint = |chord, platform| chord_label(&Chord::parse(chord).unwrap(), platform);
         assert_eq!(hint("mod+t", KeyPlatform::Mac), "⌘T");
         assert_eq!(hint("mod+shift+]", KeyPlatform::Mac), "⇧⌘]");
         assert_eq!(hint("alt+shift+mod+x", KeyPlatform::Mac), "⌥⇧⌘X");
+        assert_eq!(hint("mod+up", KeyPlatform::Mac), "⌘↑");
+        assert_eq!(hint("mod+pageup", KeyPlatform::Mac), "⌘Page Up");
+        assert_eq!(hint("shift+mod+end", KeyPlatform::Mac), "⇧⌘End");
         assert_eq!(hint("ctrl+shift+t", KeyPlatform::Linux), "Ctrl+Shift+T");
         assert_eq!(hint("ctrl+pageup", KeyPlatform::Linux), "Ctrl+Page Up");
         let new_shell = Command::NewShell.find_spec().unwrap().keys.unwrap().here();
@@ -652,7 +675,7 @@ mod tests {
     fn plain_ctrl_keys_reach_the_terminal_on_linux() {
         let ctrl = Chord::parse("ctrl+c").unwrap();
         for chord in chords(KeyPlatform::Linux) {
-            let typed_with_ctrl = matches!(chord.key(), rune::ChordKey::Char(_))
+            let typed_with_ctrl = matches!(chord.key(), ChordKey::Char(_))
                 && chord.mods_on(KeyPlatform::Linux) == ctrl.mods_on(KeyPlatform::Linux);
             assert!(!typed_with_ctrl, "{chord} takes a control key");
         }
@@ -677,7 +700,7 @@ mod tests {
     fn the_docs_list_every_shortcut_on_both_platforms() {
         let page = include_str!("../docs/keyboard-shortcuts.md");
         let label =
-            |keys: Keys, platform| Chord::parse(keys.on(platform)).unwrap().label_on(platform);
+            |keys: Keys, platform| chord_label(&Chord::parse(keys.on(platform)).unwrap(), platform);
         let missing: Vec<String> = COMMANDS
             .iter()
             .filter_map(|spec| {
