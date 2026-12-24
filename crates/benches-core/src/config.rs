@@ -41,6 +41,8 @@ pub struct Config {
     pub background_blur: bool,
     /// `overlay-opacity`, from 0 to 1: how much the git overlay hides the terminal behind it.
     pub overlay_opacity: f32,
+    /// `shortcut-popup`: list the shortcuts of the modifiers held.
+    pub shortcut_popup: bool,
     /// The tabs a new project opens with.
     pub tabs: Vec<TabSpec>,
     /// `jump-command`: a command such as `j` or `zoxide query` that the command centre runs
@@ -223,6 +225,7 @@ impl Default for Config {
             background_opacity: 1.0,
             background_blur: false,
             overlay_opacity: 0.7,
+            shortcut_popup: true,
             tabs: default_tabs(claude_installed(
                 std::env::var_os("PATH"),
                 &home_dir(),
@@ -414,6 +417,10 @@ struct File {
     /// Defaults to 0.7.
     #[serde(rename = "overlay-opacity")]
     overlay_opacity: Option<f32>,
+    /// Whether holding a shortcut's modifiers, such as ⌘, lists the shortcuts that use them in
+    /// a corner of the window (the default).
+    #[serde(rename = "shortcut-popup")]
+    shortcut_popup: Option<bool>,
     /// The terminal font. Each key falls back to Ghostty's config.
     #[serde(default)]
     font: FontFile,
@@ -704,6 +711,8 @@ fn default_config_text() -> String {
          # background-blur = true\n\
          # How opaque the git overlay is, from 0 to 1.\n\
          # overlay-opacity = 0.7\n\
+         # List the shortcuts of the modifiers held, such as ⌘, in a corner of the window.\n\
+         # shortcut-popup = false\n\
          # A command the command centre runs through `shell` with the query to find a folder.\n\
          # jump-command = \"zoxide query\"\n\
          # The command the git overlay runs in the project's folder; unset runs `lazygit`, and an\n\
@@ -1026,6 +1035,7 @@ impl Config {
             "background-opacity" => self.background_opacity.to_string(),
             "background-blur" => self.background_blur.to_string(),
             "overlay-opacity" => self.overlay_opacity.to_string(),
+            "shortcut-popup" => self.shortcut_popup.to_string(),
             "git-command" => self.git_command()?.to_owned(),
             "editor-in-tab" => self.editor_in_tab.to_string(),
             "term-program" => self.term_program.clone(),
@@ -1160,6 +1170,7 @@ impl Config {
                 .overlay_opacity
                 .and_then(within_bounds)
                 .unwrap_or(defaults.overlay_opacity),
+            shortcut_popup: file.shortcut_popup.unwrap_or(defaults.shortcut_popup),
             tabs: file.tabs.unwrap_or(defaults.tabs),
             jump_command: file.jump_command,
             git_command: file.git_command,

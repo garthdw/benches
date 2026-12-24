@@ -452,6 +452,66 @@ fn digit_hint(state: &State, theme: &tok::Theme, list: List, index: usize) -> Op
     })
 }
 
+/// Longer than the digits' delay, as the popup covers more.
+const SHORTCUTS_DELAY: f32 = 0.5;
+/// About how wide a column gets, to tell how many fit.
+const SHORTCUTS_COLUMN_WIDTH: f32 = 260.0;
+const SHORTCUTS_ROW_HEIGHT: f32 = 26.0;
+const SHORTCUTS_FONT: tok::TextStyle = tok::TextStyle::new(14.0, 500.0);
+/// Fills a column this far before starting another.
+const SHORTCUTS_MIN_ROWS: usize = 5;
+const SHORTCUTS_MAX_COLUMNS: usize = 3;
+const SHORTCUTS_INSET: f32 = 12.0;
+
+/// The shortcuts of the modifiers held, in a corner of the window.
+fn shortcut_popup(state: &State, cx: &Cx<State>, theme: &tok::Theme) -> Option<El> {
+    let hints = &state.shortcut_hints;
+    // The command centre shows its rows' own shortcuts.
+    if hints.is_empty() || state.palette.open {
+        return None;
+    }
+    let (width, _) = cx.window_size();
+    let columns = ((width - 4.0 * SHORTCUTS_INSET) / SHORTCUTS_COLUMN_WIDTH) as usize;
+    let columns = columns.clamp(1, SHORTCUTS_MAX_COLUMNS);
+    let rows = hints.len().div_ceil(columns).max(SHORTCUTS_MIN_ROWS);
+    let line = || row().h(SHORTCUTS_ROW_HEIGHT).items_center();
+    let columns = hints.chunks(rows).map(|hints| {
+        let chords = hints.iter().map(|hint| {
+            line()
+                .justify_end()
+                .child(keycap_in(theme, SHORTCUTS_FONT, hint.chord.clone()))
+        });
+        let labels = hints.iter().map(|hint| {
+            line().child(
+                text(hint.label.clone())
+                    .font(SHORTCUTS_FONT)
+                    .color(theme.text),
+            )
+        });
+        row()
+            .gap(8.0)
+            .child(col().children(chords))
+            .child(col().children(labels))
+    });
+    let inset = Some(SHORTCUTS_INSET);
+    Some(
+        row()
+            .key("shortcut-popup")
+            .pin(None, None, inset, inset)
+            // Links under it stay clickable, as following one holds the same modifier.
+            .inert()
+            .transition(Transition::opacity())
+            .enter_delay(SHORTCUTS_DELAY)
+            .padding(SHORTCUTS_INSET)
+            .gap(20.0)
+            .radius(10.0)
+            .fill(theme.card)
+            .border(1.0, theme.card_border)
+            .shadow(8.0, 24.0, theme.shadow)
+            .children(columns),
+    )
+}
+
 const SCROLL_FADE: f32 = 16.0;
 const PILL_PADDING: f32 = 10.0;
 
@@ -1084,15 +1144,15 @@ fn tab_strip(
 }
 
 pub(crate) fn keycap(theme: &tok::Theme, hint: impl IntoTextStr) -> El {
+    keycap_in(theme, tok::type_::LABEL, hint)
+}
+
+fn keycap_in(theme: &tok::Theme, font: tok::TextStyle, hint: impl IntoTextStr) -> El {
     el().px(5.0)
         .py(0.5)
         .radius(4.0)
         .fill(theme.control_track)
-        .child(
-            text(hint)
-                .font(tok::type_::LABEL)
-                .color(theme.text_secondary),
-        )
+        .child(text(hint).font(font).color(theme.text_secondary))
 }
 
 /// Asks the newest of the pending confirms, which Enter and Escape answer.
@@ -1848,6 +1908,7 @@ pub(crate) fn view(state: &State, cx: &mut Cx<State>) -> El {
         .child(sidebar(state, cx, &theme, accent, &areas))
         .child(terminal)
         .children(panel::dock(state, cx, &theme))
+        .children(shortcut_popup(state, cx, &theme))
         .children(palette);
     drag::drop_target(root, state, cx, &theme, areas)
 }

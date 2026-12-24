@@ -321,6 +321,13 @@
         "null"
       ]
     },
+    "shortcut-popup": {
+      "description": "Whether holding a shortcut's modifiers, such as ⌘, lists the shortcuts that use them in\na corner of the window (the default).",
+      "type": [
+        "boolean",
+        "null"
+      ]
+    },
     "tabs": {
       "description": "The tabs a new project opens with.",
       "items": {

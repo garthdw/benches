@@ -31,10 +31,10 @@ Each of these is also a row in the [command centre](command-centre.md).
 | Find in scrollback | `⌘F` | `Ctrl+Shift+F` |
 | Jump to previous prompt | `⌘↑` | `Ctrl+Shift+↑` |
 | Jump to next prompt | `⌘↓` | `Ctrl+Shift+↓` |
-| Scroll up a page | `⌘⇞` | `Ctrl+Shift+Page Up` |
-| Scroll down a page | `⌘⇟` | `Ctrl+Shift+Page Down` |
-| Scroll to top | `⌘↖` | `Ctrl+Shift+Home` |
-| Scroll to bottom | `⌘↘` | `Ctrl+Shift+End` |
+| Scroll up a page | `⌘Page Up` | `Ctrl+Shift+Page Up` |
+| Scroll down a page | `⌘Page Down` | `Ctrl+Shift+Page Down` |
+| Scroll to top | `⌘Home` | `Ctrl+Shift+Home` |
+| Scroll to bottom | `⌘End` | `Ctrl+Shift+End` |
 | Clear screen and scrollback | `⌘K` | `Ctrl+Shift+K` |
 | Select all | `⌘A` | `Ctrl+Shift+A` |
 | Zoom in | `⌘=` | `Ctrl+Shift+=` |
@@ -43,7 +43,7 @@ Each of these is also a row in the [command centre](command-centre.md).
 | Settings… | `⌘,` | `Ctrl+Alt+,` |
 | Reload config | `⇧⌘,` | `Ctrl+Shift+,` |
 
-`⇞` and `⇟` are Page Up and Page Down, and `↖` and `↘` are Home and End. On a Mac keyboard without these keys, hold `fn` with an arrow key: `fn↑` and `fn↓` for Page Up and Page Down, and `fn←` and `fn→` for Home and End.
+On a Mac keyboard without Page Up, Page Down, Home and End, hold `fn` with an arrow key: `fn↑`, `fn↓`, `fn←` and `fn→`, in that order.
 
 ## Tabs, projects and the clipboard
 
@@ -55,7 +55,7 @@ Each of these is also a row in the [command centre](command-centre.md).
 | Paste | `⌘V` | `Ctrl+Shift+V` |
 | Open a link or file | `⌘`-click | Ctrl-click |
 
-Holding the modifier of the tab or project digits numbers the tabs or projects.
+Holding the modifier of the tab or project digits numbers the tabs or projects. Holding the modifiers of any command's shortcut for half a second lists the shortcuts that use them in the bottom right corner, until you press a key. The list leaves out shortcuts that most apps share, such as those for zooming and scrolling, unless you set them yourself. The [`shortcut-popup`](configuration.md#appearance) setting turns this list off.
 
 ## In the command centre
 
