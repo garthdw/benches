@@ -32,6 +32,7 @@ use crate::windows::{
 };
 use crate::workspace::{Project, Slot, Status, Tab, Workspace};
 use benches_core::config::{OptionAsAlt, Side};
+use benches_core::grid::Surface;
 use benches_core::protocol::{ProgramState, Progress, ProgressKind, Visibility};
 use benches_core::terminal_input::{Hover, PointerPhase, WheelInput};
 use benches_plugin::abbreviate_home;
@@ -1544,9 +1545,28 @@ fn drawer(
         )
 }
 
+/// The overlay panel's left, top, right and bottom insets in its layer, which leave its terminal
+/// whole cells, so the padding is even.
+fn overlay_insets(state: &State, cx: &Cx<State>) -> [f32; 4] {
+    let layer = cx.layout_size("overlay-layer");
+    let (Some([width, height]), Some(metrics)) = (layer, state.metrics) else {
+        return [OVERLAY_INSET; 4];
+    };
+    let pixels = |extent: f32| (extent - 2.0 * (OVERLAY_INSET + OVERLAY_PADDING)) * metrics.scale;
+    let (across, down) = Surface::leftover((pixels(width), pixels(height)), metrics);
+    let near = |leftover: f32| (leftover / 2.0).floor();
+    [
+        near(across),
+        near(down),
+        across - near(across),
+        down - near(down),
+    ]
+    .map(|pixels| OVERLAY_INSET + pixels / metrics.scale)
+}
+
 /// The dimming layer and the panel over it, as siblings: inside the layer, the panel's blur
 /// would see only what the layer had drawn until the layer's fade in ended.
-fn overlay_layer(state: &State, theme: &tok::Theme, overlays: Vec<El>) -> [El; 2] {
+fn overlay_layer(state: &State, cx: &Cx<State>, theme: &tok::Theme, overlays: Vec<El>) -> [El; 2] {
     let config = &state.config;
     let (fill, blur) = if config.overlay_translucent() {
         (theme.bg.alpha(config.overlay_opacity), OVERLAY_BLUR)
@@ -1558,10 +1578,15 @@ fn overlay_layer(state: &State, theme: &tok::Theme, overlays: Vec<El>) -> [El; 2
         .pin(Some(0.0), Some(TAB_STRIP_HEIGHT), Some(0.0), Some(0.0))
         .fill(theme.shadow_soft)
         .on_press(|state: &mut State| state.workspace.hide_overlay());
-    let inset = Some(OVERLAY_INSET);
+    let [left, top, right, bottom] = overlay_insets(state, cx);
     let panel = col()
         .key("overlay-panel")
-        .pin(inset, Some(TAB_STRIP_HEIGHT + OVERLAY_INSET), inset, inset)
+        .pin(
+            Some(left),
+            Some(TAB_STRIP_HEIGHT + top),
+            Some(right),
+            Some(bottom),
+        )
         .padding(OVERLAY_PADDING)
         .radius(10.0)
         .clip_rounded(10.0)
@@ -1864,7 +1889,7 @@ pub(crate) fn view(state: &State, cx: &mut Cx<State>) -> El {
         project.map(|project| drawer(state, &theme, project, tray_bar.is_some(), drawer_overlays));
     let overlay = project
         .and_then(Project::overlay_tab)
-        .map(|_| overlay_layer(state, &theme, overlay_overlays));
+        .map(|_| overlay_layer(state, cx, &theme, overlay_overlays));
     let terminal = col()
         .h_full()
         .grow(1.0)
