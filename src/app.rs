@@ -110,6 +110,8 @@ pub(crate) struct State {
     /// Where the caret is, kept out of the view so that a moving cursor doesn't rebuild it.
     pub(crate) caret: Live<[f32; 2]>,
     pub(crate) caret_size: Option<[f32; 2]>,
+    /// The shown tab's, which the git overlay is sized by before its own terminal has any.
+    pub(crate) metrics: Option<Metrics>,
     pub(crate) palette: Palette,
     pub(crate) find: Find,
     pub(crate) sidebar_hidden: bool,
@@ -183,6 +185,7 @@ impl Default for State {
             preedit: Default::default(),
             caret: Live::new([0.0; 2]),
             caret_size: Default::default(),
+            metrics: Default::default(),
             palette: Default::default(),
             find: Default::default(),
             sidebar_hidden: Default::default(),
@@ -1095,6 +1098,12 @@ pub(crate) fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
         state.caret.set([x, y]);
         let size = [width, height];
         changed |= state.caret_size.replace(size) != Some(size);
+    }
+    if let Some(metrics) = (state.workspace.active_session())
+        .map(|session| session.grid().metrics)
+        .filter(|metrics| metrics.cell_width > 0)
+    {
+        changed |= state.metrics.replace(metrics) != Some(metrics);
     }
     let drawn = |session: Option<&Session>| {
         session.map_or((0, false), |session| {
@@ -3120,6 +3129,36 @@ mod tests {
             element.opacity < 1.0 && panel.path.starts_with(&format!("{}/", element.path))
         });
         assert!(!fades_around, "an ancestor of {} fades", panel.path);
+    }
+
+    #[test]
+    fn the_overlay_panel_fits_whole_cells_with_even_padding() {
+        let mut state = workspace_state();
+        let metrics = Metrics {
+            cell_width: 17,
+            cell_height: 35,
+            padding: 12.0,
+            scale: 2.0,
+        };
+        let project = &mut state.workspace.projects[0];
+        project.tabs[project.active_tab].session = Session::fixture(Grid {
+            metrics,
+            ..fixture_grid(b"")
+        });
+        state
+            .workspace
+            .show_overlay(Some(fixture_tab("lazygit", b"")));
+        let mut runtime = runtime_with(state);
+        runtime.frame(1.0 / 60.0);
+        let pixels = |key: &str| runtime.presented(key).unwrap().0.map(|points| points * 2.0);
+        let [layer_x, layer_y, layer_width, layer_height] = pixels("overlay-layer");
+        let [x, y, width, height] = pixels("overlay-terminal");
+        assert_eq!((width - 24.0) % 17.0, 0.0, "{width} wide");
+        assert_eq!((height - 24.0) % 35.0, 0.0, "{height} high");
+        let centred = |before: f32, after: f32| (before - after).abs() <= 1.0;
+        assert!(centred(x - layer_x, layer_x + layer_width - x - width));
+        assert!(centred(y - layer_y, layer_y + layer_height - y - height));
+        assert_eq!((x.fract(), y.fract()), (0.0, 0.0));
     }
 
     #[test]

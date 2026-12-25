@@ -75,14 +75,28 @@ pub struct Surface {
 impl Surface {
     /// The whole cells that fit a pixel `size` inside the padding, at least one each way.
     pub fn fit((width, height): (f32, f32), metrics: Metrics) -> Self {
+        // A size laid out in points can come back a hair under the whole cells it was made for.
+        const ROUNDING: f32 = 0.01;
         let fit = |extent: f32, cell: u16| {
-            (((extent - 2.0 * metrics.padding) / f32::from(cell)) as u16).max(1)
+            (((extent - 2.0 * metrics.padding + ROUNDING) / f32::from(cell)) as u16).max(1)
         };
         Self {
             cols: fit(width, metrics.cell_width),
             rows: fit(height, metrics.cell_height),
             metrics,
         }
+    }
+
+    /// The pixels of `size` that the cells `fit` finds there and the padding don't fill.
+    pub fn leftover((width, height): (f32, f32), metrics: Metrics) -> (f32, f32) {
+        let surface = Self::fit((width, height), metrics);
+        let leftover = |extent: f32, cells: u16, cell: u16| {
+            (extent - 2.0 * metrics.padding - f32::from(cells) * f32::from(cell)).max(0.0)
+        };
+        (
+            leftover(width, surface.cols, metrics.cell_width),
+            leftover(height, surface.rows, metrics.cell_height),
+        )
     }
 }
 
@@ -1116,6 +1130,31 @@ mod tests {
         assert_eq!((surface.cols, surface.rows), (4, 2));
         let tiny = Surface::fit((1.0, 1.0), metrics);
         assert_eq!((tiny.cols, tiny.rows), (1, 1));
+    }
+
+    #[test]
+    fn a_size_less_its_leftover_fits_the_same_cells_exactly() {
+        for scale in [1.0, 1.25, 1.5, 2.0] {
+            let metrics = fractional_metrics(scale);
+            for step in 0..400 {
+                let points = 200.0 + step as f32 * 0.7;
+                let size = (points * scale, points * scale);
+                let leftover = Surface::leftover(size, metrics);
+                assert!((0.0..9.0).contains(&leftover.0), "{leftover:?}");
+                assert!((0.0..19.0).contains(&leftover.1), "{leftover:?}");
+                // Through points and back, as a layout sizes it.
+                let snapped = |leftover: f32| (points - leftover / scale) * scale;
+                assert_eq!(
+                    Surface::fit((snapped(leftover.0), snapped(leftover.1)), metrics),
+                    Surface::fit(size, metrics),
+                    "{points} points at {scale}"
+                );
+            }
+        }
+        assert_eq!(
+            Surface::leftover((1.0, 1.0), fractional_metrics(1.0)),
+            (0.0, 0.0)
+        );
     }
 
     #[test]
