@@ -64,5 +64,5 @@ Licensed under either of [Apache License, Version 2.0](LICENSE-APACHE) or [MIT l
 at your option.
 
 Benches includes code from Ghostty, libghostty-vt and its dependencies, Rune, libghostty-rs and
-the Symbols Nerd Font. Their notices are in the app's About window, generated from
-[`about.toml`](about.toml) and [`about.hbs`](about.hbs).
+the Symbols Nerd Font. Their licenses are on the **About** page of the app's settings, which
+[`scripts/licenses`](scripts/licenses) generates from the crates and [`notices`](notices).

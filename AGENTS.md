@@ -24,10 +24,11 @@ cargo run -- plugin invoke worktrunk list --project .   # send a plugin one requ
 scripts/nerd-font-table PATH/nerd_font_tables.zig   # regenerate crates/benches-font/src/nerd_font_table.rs from Ghostty's generated table, then cargo fmt
 scripts/bundle                              # macOS: release build into a signed target/release/Benches.app, without installing
 scripts/install                             # macOS: scripts/bundle, then into ~/Applications/Benches.app, relaunching a running copy; links ~/.local/bin/benches if absent
-scripts/icon                                # macOS: regenerate assets/benches.icns from scripts/icon.swift
+scripts/icon                                # macOS: regenerate assets/benches.icns and benches.png from scripts/icon.swift
+scripts/licenses target/Resources/licenses.json   # the About page's third-party licenses, here for debug builds; the bundle and install scripts run it
 scripts/film EVENTS.json OUT.mp4            # film (or `OUT.png --at 5`) the app with a real shell and scripted input, for PRs; see the `pr` skill
 scripts/doc-images [NAME...]                # retake the command centre screenshots in docs/images from a made-up home folder
-scripts/install-linux [PREFIX]              # Linux: release build into PREFIX (default ~/.local): bin/, share/benches/{terminfo,plugins}
+scripts/install-linux [PREFIX]              # Linux: release build into PREFIX (default ~/.local): bin/, share/benches/{terminfo,plugins,licenses.json}
 scripts/docs                                # lint the docs, check links and diagrams, build the site; `scripts/docs serve` previews it
 scripts/bench [-s SUITE] [--profile] [BIN...]   # vtebench in isolated, unfocused windows; A/B of binaries; samply report
 ```
@@ -38,7 +39,7 @@ The `justfile` wraps the common ones (`just` lists them; `just check` runs fmt, 
 
 [`docs/contributing/testing.md`](docs/contributing/testing.md) lists what the tests need on Linux (packages, fonts, D-Bus), and what CI runs.
 
-`scripts/bundle` needs `cargo-about` (`cargo install cargo-about --features cli`): it writes the About panel's third-party notices from `about.toml` and `about.hbs`, whose non-Cargo entries (Ghostty, the Zig and C libraries linked into libghostty-vt, the Symbols Nerd Font) are kept by hand. Code ported from Ghostty says so in a header comment.
+`scripts/bundle` and `scripts/install-linux` need `cargo-about` (`cargo install cargo-about --features cli`): `scripts/licenses` writes the third-party licenses on the settings' About page. `about.toml` lists the licenses it accepts for crates, and `notices/` holds the entries kept by hand (Ghostty, the Zig and C libraries linked into libghostty-vt, the Symbols Nerd Font). Code ported from Ghostty says so in a header comment.
 
 `--snap`, `--scene` and the other headless flags come from Rune. Scenes are registered in `AppSpec::scenes` in `window_app` in `src/app.rs`.
 

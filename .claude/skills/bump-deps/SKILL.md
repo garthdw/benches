@@ -95,7 +95,7 @@ Benches builds Rune with `default-features = false`, so a feature that leaves Ru
 - Nerd Font table: if Ghostty's `src/font/nerd_font_tables.zig` changed, build, then run `scripts/nerd-font-table` on the copy in the build folder of the new release (`target/debug/build/libghostty-vt-sys/*/out/src/libghostty-vt-VERSION/src/font/nerd_font_tables.zig`, with `GHOSTTY_VERSION` from `build.rs`), then `cargo fmt`.
 - Bundled symbols font: if Ghostty's `src/font/res/SymbolsNerdFont-Regular.ttf` changed, copy it to `crates/benches-font/assets/` (it must be the non-Mono font Ghostty embeds).
 - Code ported from Ghostty (`rg -l "Ghostty" src crates --glob '*.rs'` and check the header comments): note upstream changes to the ported originals in the report. Port them only if the user agrees.
-- `about.hbs`: check the hand-kept entries (Ghostty and the Zig and C libraries linked into libghostty-vt) against Ghostty's `build.zig.zon` dependencies.
+- `notices/`: check the hand-kept entries (Ghostty and the Zig and C libraries linked into libghostty-vt) against Ghostty's `build.zig.zon` dependencies.
 
 **GitHub Actions.** Update every `uses:` in `.github/workflows/` to its latest release, pinned by the full commit SHA with a `# vX.Y.Z` comment (`gh api repos/OWNER/REPO/releases/latest`, then `gh api repos/OWNER/REPO/commits/TAG --jq .sha`). Leave the docs workflow's `garthdw/docs-kit` pin to the next step.
 

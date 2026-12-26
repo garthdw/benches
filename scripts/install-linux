@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Linux: builds a release and installs it under PREFIX (the first argument, else $PREFIX, else
-# ~/.local): the app and its plugins' executables in PREFIX/bin, and the compiled terminfo and the
-# plugin manifests in PREFIX/share/benches, where the app looks beside PREFIX/bin.
+# ~/.local): the app and its plugins' executables in PREFIX/bin, and the compiled terminfo, the
+# plugin manifests and the third-party licenses in PREFIX/share/benches, where the app looks beside
+# PREFIX/bin.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -12,6 +13,7 @@ fi
 prefix=${1:-${PREFIX:-$HOME/.local}}
 share=$prefix/share/benches
 
+scripts/licenses "$share/licenses.json"
 cargo build --release --locked
 install -d "$prefix/bin"
 install -m 755 target/release/benches "$prefix/bin/"

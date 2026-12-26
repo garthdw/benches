@@ -121,6 +121,7 @@ Benches looks for a plugin's executable in its folder, then beside the Benches e
 - `Config::resolve` checks each value, for loading and saving alike, and collects the problems with the values in `config.toml`. Loading logs them. Saving refuses a changed setting that has one.
 - `Fleet::share_config` then hands the config to the other windows, as **Reload config** does. The settings window reads the files again when `config_generation` says that another window reloaded them.
 - `Written` gives each value as the files have it, and which file that is.
+- `settings/about.rs` is the About page. It reads `licenses.json`, which `scripts/licenses` writes into the app's resources, when the page first shows. The app menu's About item asks for the page through `Fleet::ask_for_settings_page`, which the settings window takes on its next poll, so it works whether or not the window is open.
 
 ## Platforms
 

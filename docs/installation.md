@@ -44,7 +44,7 @@ You need:
 
 - The Rust toolchain pinned in [`rust-toolchain.toml`](https://github.com/garthdw/benches/blob/main/rust-toolchain.toml). rustup installs it.
 - Zig 0.17.x on your `PATH`, to build libghostty-vt.
-- [`cargo-about`](https://github.com/EmbarkStudios/cargo-about), to bundle the app's third-party notices: `cargo install cargo-about --features cli`.
+- [`cargo-about`](https://github.com/EmbarkStudios/cargo-about), to list the licenses of the software in Benches: `cargo install cargo-about --features cli`.
 
 To run Benches from the checkout:
 
@@ -60,7 +60,7 @@ scripts/install
 
 ## Build from source on Linux
 
-Besides Rust and Zig, the build needs a C toolchain. Benches needs libxkbcommon, which it loads when it starts, and a Vulkan driver. Mesa's drivers include lavapipe, which draws without a GPU. On X11 it also needs `libxkbcommon-x11-0`.
+Besides Rust and Zig, the build needs a C toolchain and [`cargo-about`](https://github.com/EmbarkStudios/cargo-about), to list the licenses of the software in Benches: `cargo install cargo-about --features cli`. Benches needs libxkbcommon, which it loads when it starts, and a Vulkan driver. Mesa's drivers include lavapipe, which draws without a GPU. On X11 it also needs `libxkbcommon-x11-0`.
 
 1. Install the packages. On Debian or Ubuntu:
 

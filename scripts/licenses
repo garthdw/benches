@@ -1,0 +1,98 @@
+#!/usr/bin/env python3
+"""Writes the third-party licenses that the settings window's About page shows: those of the crates
+linked into Benches, from cargo-about, and of everything else in it, from notices/.
+
+Usage: scripts/licenses OUTPUT.json
+"""
+
+import json
+import pathlib
+import shutil
+import subprocess
+import sys
+
+root = pathlib.Path(__file__).resolve().parent.parent
+if len(sys.argv) != 2:
+    sys.exit("usage: scripts/licenses OUTPUT.json")
+output = pathlib.Path(sys.argv[1]).resolve()
+if not shutil.which("cargo-about"):
+    sys.exit("scripts/licenses needs cargo-about: cargo install --locked cargo-about --features cli")
+
+
+def run(*command):
+    return subprocess.run(command, cwd=root, check=True, stdout=subprocess.PIPE, text=True).stdout
+
+
+# Each text once, as most crates share the same few.
+texts = []
+components = {}
+
+
+def add(key, name, version, source, license, text, note=None):
+    component = components.setdefault(
+        key,
+        {"name": name, "version": version, "source": source, "note": note, "licenses": [], "texts": []},
+    )
+    text = text.strip("\n")
+    if text not in texts:
+        texts.append(text)
+    for value, values in ((license, component["licenses"]), (texts.index(text), component["texts"])):
+        if value not in values:
+            values.append(value)
+
+
+def with_holders(crate, template):
+    """The crate's own license file in place of a template that names no copyright holder."""
+    if "<copyright holders>" not in template:
+        return template
+    folder = pathlib.Path(crate["manifest_path"]).parent
+    # Cargo marks the top of each checkout, where a repository of several crates has its license.
+    while True:
+        for path in sorted(folder.glob("LICENSE*")):
+            return path.read_text()
+        if (folder / ".cargo-ok").exists() or folder == folder.parent:
+            break
+        folder = folder.parent
+    authors = ", ".join(crate["authors"]) or f"The {crate['name']} authors"
+    return template.replace("<year> <copyright holders>", authors)
+
+
+for path in sorted((root / "notices").glob("*.txt")):
+    header, text = path.read_text().split("\n\n", 1)
+    fields = dict(line.split(": ", 1) for line in header.splitlines())
+    add(path.stem, fields["Name"], None, fields["Source"], fields["License"], text, fields["Note"])
+
+# Offline, cargo-about reads only the crates' own files, so the result doesn't vary with the network.
+run("cargo", "fetch", "--locked")
+about = json.loads(run("cargo", "about", "generate", "--locked", "--offline", "--fail", "--format", "json"))
+for license in about["licenses"]:
+    for user in license["used_by"]:
+        crate = user["crate"]
+        text = license["text"] if license["source_path"] else with_holders(crate, license["text"])
+        if crate["source"].startswith("git+"):
+            # One entry for the whole repository, such as Rune with its many crates.
+            url, revision = crate["source"].removeprefix("git+").split("#")
+            url = url.split("?")[0]
+            key, name, version = url, url.rsplit("/", 1)[-1], revision[:7]
+            source = f"{url}/tree/{revision}"
+        else:
+            key, name, version = crate["id"], crate["name"], crate["version"]
+            source = f"https://crates.io/crates/{name}/{version}"
+        add(key, name, version, source, license["id"], text)
+
+# cargo-about sees only crates, not the standard library they're built with.
+rust = run("rustc", "--version").split()[1]
+mit = (root / "LICENSE-MIT").read_text()
+holder = next(line for line in mit.splitlines() if line.startswith("Copyright"))
+add(
+    "rust",
+    "Rust standard library",
+    rust,
+    f"https://github.com/rust-lang/rust/tree/{rust}/library",
+    "MIT",
+    mit.replace(holder, "Copyright (c) The Rust Project Developers"),
+)
+
+output.parent.mkdir(parents=True, exist_ok=True)
+listed = sorted(components.values(), key=lambda component: (component["name"].lower(), component["version"] or ""))
+output.write_text(json.dumps({"texts": texts, "components": listed}))
