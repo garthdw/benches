@@ -24,8 +24,7 @@ for dir in plugins/*/; do
   cp "plugins/$plugin/plugin.toml" "$app/Contents/Resources/plugins/$plugin/"
 done
 cp assets/benches.icns "$app/Contents/Resources/icon.icns"
-# The standard About panel shows Credits.html, which carries the third-party notices.
-cargo about generate --locked --fail about.hbs -o "$app/Contents/Resources/Credits.html"
+scripts/licenses "$app/Contents/Resources/licenses.json"
 # macOS looks entries up in a hashed directory, so compile rather than copy a source file.
 tic -x -o "$app/Contents/Resources/terminfo" assets/xterm-ghostty.terminfo
 cat >"$app/Contents/Info.plist" <<EOF

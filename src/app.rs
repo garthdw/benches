@@ -35,8 +35,8 @@ use crate::view::{
 use crate::windows::{
     Fleet, MAIN_WINDOW, ReloadToast, WindowId, adopt_config, adopt_projects,
     move_tab_to_new_window, move_to_main_window, move_to_new_window, on_close, on_close_request,
-    on_quit, on_quit_request, open_settings, poll_appearance, poll_reload_toast, quit_waits,
-    reload_config,
+    on_quit, on_quit_request, open_about, open_settings, poll_appearance, poll_reload_toast,
+    quit_waits, reload_config,
 };
 use crate::workspace::{Project, SavedWorkspace, Slot, Status, Tab, Workspace};
 use anyhow::Context;
@@ -1307,9 +1307,10 @@ pub(crate) fn on_ime(state: &mut State, ime: &Ime, tx: &mut Tx) -> bool {
     }
 }
 
-/// In the app menu, after About. A chord reaches `on_key` first, so its command runs once.
-fn menu_items(config: &config::Config) -> [MenuItem<State>; 2] {
-    [
+/// In the app menu. A chord reaches `on_key` first, so its command runs once.
+fn menu_items(config: &config::Config) -> [MenuItem<State>; 3] {
+    let about = MenuItem::about("About Benches", |state: &mut State, _| open_about(state));
+    let [settings, reload] = [
         (Command::Settings, "Settings…"),
         (Command::ReloadConfig, "Reload Config"),
     ]
@@ -1325,7 +1326,8 @@ fn menu_items(config: &config::Config) -> [MenuItem<State>; 2] {
             Some(shortcut) => item.key_equivalent(shortcut),
             None => item,
         }
-    })
+    });
+    [about, settings, reload]
 }
 
 /// A new window's size in points, unless `--window-size` sets the main window's.
@@ -1353,7 +1355,7 @@ pub(crate) fn window_app(
         ..AppSpec::new("Benches", size, State::default, view)
     };
     let init_fleet = fleet.clone();
-    let [settings_item, reload_item] = menu_items(config);
+    let [about_item, settings_item, reload_item] = menu_items(config);
     let app = App::new(spec)
         .init(move || {
             let mut state = State {
@@ -1398,6 +1400,7 @@ pub(crate) fn window_app(
                 tx.live_only();
             }
         })
+        .menu_item(about_item)
         .menu_item(settings_item)
         .menu_item(reload_item)
         .on_placement(|state, placement, _| {

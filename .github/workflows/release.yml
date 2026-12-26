@@ -23,7 +23,7 @@ jobs:
         with:
           version: 0.17.1
 
-      # scripts/bundle writes the third-party notices with cargo-about.
+      # scripts/bundle writes the third-party licenses with cargo-about.
       - run: cargo install cargo-about --version 0.9.3 --locked --features cli
 
       # Every release signed by the same Apple Development certificate keeps one identity, so macOS

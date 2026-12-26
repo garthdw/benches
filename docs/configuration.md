@@ -21,6 +21,7 @@ The window writes each change to the config file at once, or half a second after
 - **Keybinds** lists the commands of Benches and of its [plugins](plugins/_index.md). To change a shortcut, click it, then press the new one. `⌫` takes the shortcut away, and `Esc` cancels.
 - **Theme** colours the terminals and the window around them. It lists Ghostty's themes and those in `~/.config/benches/themes`. Type to find one. To have a theme for each system appearance, turn on **Separate light and dark themes**.
 - Each plugin has a page, where you can turn it off, and change the settings and shortcuts that it has.
+- **About** shows Benches' version, its license, and the licenses of the software in it. Click one to read it. On macOS, **About Benches** in the app menu opens this page.
 
 The tabs that a new project opens with are only in the file. To edit it, choose **Open config file**.
 

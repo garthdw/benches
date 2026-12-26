@@ -39,6 +39,11 @@ pub fn bundled_plugins_dir(exe: &Path) -> Option<PathBuf> {
     Some(resources_dir(exe)?.join("plugins"))
 }
 
+/// Where the third-party licenses installed with the executable `exe` may be.
+pub fn licenses_file(exe: &Path) -> Option<PathBuf> {
+    Some(resources_dir(exe)?.join("licenses.json"))
+}
+
 fn resources_dir(exe: &Path) -> Option<PathBuf> {
     Some(exe.parent()?.parent()?.join(os::RESOURCES_DIR))
 }

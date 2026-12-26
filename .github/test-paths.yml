@@ -3,12 +3,16 @@
 
 # The Linux job runs unless every changed file is one it never reads. A file matching any one
 # pattern counts, so the negated pattern takes in all it doesn't name, and those below it add back
-# the pages that tests read.
+# the pages that tests read and what the About page is built from.
 linux:
   - '!{.claude/**,.githooks/**,.vale/**,.vale.ini,.github/dependabot.yml,.github/workflows/{docs,release}.yml,assets/**,docs/**,docs-site/**,scripts/**,*.md,LICENSE-*,justfile}'
   - docs/configuration.md
   - docs/keyboard-shortcuts.md
   - docs/plugins/reference.md
+  - LICENSE-APACHE
+  - LICENSE-MIT
+  - assets/benches.png
+  - scripts/licenses
 
 # A path filter can't see inside a file, so macOS code lives in whole files.
 macos:

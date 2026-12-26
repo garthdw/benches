@@ -1,6 +1,8 @@
 //! The settings window. It shows what the user's files give, and writes each change to
 //! config.toml, which every window then takes.
 
+mod about;
+
 use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::sync::{Arc, OnceLock};
@@ -39,7 +41,7 @@ const SAVE_NUMBER: WakeKey = WakeKey::new(1);
 const SPLIT_THEMES: &str = "split-themes";
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
-enum Page {
+pub(crate) enum Page {
     #[default]
     General,
     Appearance,
@@ -47,6 +49,7 @@ enum Page {
     Keybinds,
     /// A plugin's, by its index in `Settings::plugins`.
     Plugin(usize),
+    About,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -655,6 +658,7 @@ pub(crate) struct Settings {
     page: Page,
     fields: Vec<Field>,
     plugins: Vec<PluginEntry>,
+    about: about::About,
     /// The config whose `keys` the keybinds page changes, and whose theme the window takes.
     config: Config,
     /// The id of the setting whose choices are listed.
@@ -703,6 +707,25 @@ impl Settings {
             config,
             ..Self::default()
         }
+    }
+
+    fn turn_to(&mut self, page: Page) {
+        if page == Page::About {
+            self.about.load();
+        }
+        self.page = page;
+        self.recording = None;
+        self.open = None;
+        self.lists.clear();
+    }
+
+    /// Turns to the page another window asked for, if one did.
+    fn take_page(&mut self) -> bool {
+        let page = self.fleet.take_settings_page();
+        if let Some(page) = page {
+            self.turn_to(page);
+        }
+        page.is_some()
     }
 
     /// Shows what the user's files give now.
@@ -976,17 +999,19 @@ fn open(paths: Option<Paths>, fleet: Fleet, window: WindowId) -> Settings {
         ..Settings::new(default_config())
     };
     settings.read();
+    settings.take_page();
     settings
 }
 
-/// Reads the files again once another window reloads them, lists the fonts once found, saves a number
-/// once its pause ends, and keeps the window's native
+/// Reads the files again once another window reloads them, turns to the page another asks for, lists
+/// the fonts once found, saves a number once its pause ends, and keeps the window's native
 /// appearance with the theme's.
 fn poll(state: &mut Settings, _: f64, tx: &mut Tx) -> bool {
     let stale = state.config_generation != state.fleet.config_generation();
     if stale {
         state.read();
     }
+    let turned = state.take_page();
     let theme = state.config.themes.pick(state.system_dark.get());
     match_color_scheme(&mut state.color_scheme, theme.background, tx);
     let found_fonts = !state.fonts_shown && state.fonts.get().is_some();
@@ -995,7 +1020,7 @@ fn poll(state: &mut Settings, _: f64, tx: &mut Tx) -> bool {
     if adjusted {
         state.save_adjusted();
     }
-    stale || found_fonts || adjusted
+    stale || turned || found_fonts || adjusted
 }
 
 fn on_key(state: &mut Settings, event: &KeyEvent, tx: &mut Tx) -> bool {
@@ -1103,6 +1128,7 @@ fn view(state: &Settings, cx: &mut Cx<Settings>) -> El {
     let page = match state.page {
         Page::Keybinds => keybinds_page(state, &look),
         Page::Plugin(index) => plugin_page(state, index, &look, &mut layer),
+        Page::About => about::page(state, &look),
         page => groups(state, page, &look, &mut layer),
     };
     let body = row()
@@ -1138,12 +1164,7 @@ fn sidebar(state: &Settings, look: &Look) -> El {
             None,
         )
         .w_full()
-        .on_press(move |state: &mut Settings| {
-            state.page = page;
-            state.recording = None;
-            state.open = None;
-            state.lists.clear();
-        })
+        .on_press(move |state: &mut Settings| state.turn_to(page))
     };
     let pages = [
         (Page::General, "General"),
@@ -1173,6 +1194,7 @@ fn sidebar(state: &Settings, look: &Look) -> El {
         )
         .children(plugins)
         .child(spacer())
+        .child(item(Page::About, "About"))
         .child(
             pill(
                 theme,
@@ -1847,6 +1869,11 @@ const SCENES: &[Scene] = &[
         *state = example();
         state.page = Page::Plugin(1);
     }),
+    ("about", |state| {
+        *state = example();
+        state.about = about::example();
+        state.page = Page::About;
+    }),
 ];
 
 #[cfg(test)]
@@ -2310,6 +2337,30 @@ mod tests {
         };
         assert!(help_shown(&[]));
         assert!(!help_shown(&["dusk"]));
+    }
+
+    #[test]
+    fn a_click_on_a_licenses_row_shows_its_text_and_another_hides_it() {
+        let (_root, mut runtime) = open_on("");
+        turn_to(&mut runtime, Page::About);
+        assert!(runtime.find("text-license-MIT License").is_none());
+        click(&mut runtime, "license-MIT License");
+        assert!(runtime.find("text-license-MIT License").is_some());
+        click(&mut runtime, "license-MIT License");
+        assert!(runtime.find("text-license-MIT License").is_none());
+    }
+
+    #[test]
+    fn another_window_can_ask_for_a_page_before_and_after_this_one_opens() {
+        let fleet = Fleet::default();
+        fleet.ask_for_settings_page(Page::About);
+        let mut settings = open(None, fleet.clone(), 7);
+        assert_eq!(settings.page, Page::About);
+        settings.turn_to(Page::General);
+        assert!(!settings.take_page());
+        fleet.ask_for_settings_page(Page::About);
+        assert!(settings.take_page());
+        assert_eq!(settings.page, Page::About);
     }
 
     #[test]

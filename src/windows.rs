@@ -17,7 +17,7 @@ use crate::drag::Arriving;
 use crate::keymap::check_keys;
 use crate::plugins::{find_plugins, load_plugins};
 use crate::render::TerminalCompositor;
-use crate::settings::settings_app;
+use crate::settings::{Page, settings_app};
 use crate::view::dark_chrome;
 use crate::workspace::{Project, SavedWorkspace, Slot};
 use benches_core::LogErr;
@@ -45,6 +45,8 @@ struct Windows {
     destination: Option<Destination>,
     /// The settings window, once opened.
     settings: Option<WindowHandle>,
+    /// The page the settings window turns to on its next poll.
+    settings_page: Option<Page>,
     /// Counts configs shared between windows, so the settings window knows when to read again.
     config_generation: u64,
 }
@@ -330,6 +332,16 @@ impl Fleet {
         wakers.wake_all_but(skipped);
     }
 
+    /// Has the settings window turn to `page`, once it opens if it isn't open.
+    pub(crate) fn ask_for_settings_page(&self, page: Page) {
+        self.0.borrow_mut().settings_page = Some(page);
+        self.wake_all_but(None);
+    }
+
+    pub(crate) fn take_settings_page(&self) -> Option<Page> {
+        self.0.borrow_mut().settings_page.take()
+    }
+
     pub(crate) fn config_generation(&self) -> u64 {
         self.0.borrow().config_generation
     }
@@ -472,6 +484,11 @@ pub(crate) fn open_settings(state: &State) {
     let app = settings_app(state.paths.clone(), state.fleet.clone(), window);
     let handle = rune::open_window(WindowSpec::from_app("settings", app));
     state.fleet.0.borrow_mut().settings = Some(handle);
+}
+
+pub(crate) fn open_about(state: &State) {
+    state.fleet.ask_for_settings_page(Page::About);
+    open_settings(state);
 }
 
 /// Hands project `index`, still running, back to the main window. Unlike a move to a new
