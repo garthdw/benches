@@ -32,6 +32,20 @@ const SCENE_UNICODE: &str = concat!(
     "\x1b[44;37m \u{E7A8} \x1b[34;42m\u{E0C6}\x1b[30m \u{F418} main \x1b[32;43m\u{E0C6}\x1b[30m \u{F0E7} \x1b[33;49m\u{E0C6}\x1b[0m \u{F07B} \u{F418}x \u{F07B}\u{F418} \u{F07B}\r\n"
 );
 
+/// A commit graph as lazygit draws it, then every branch drawing symbol.
+const SCENE_COMMIT_GRAPH: &str = concat!(
+    "\x1b[32m\u{F5FC}\u{F5D0}\x1b[35m\u{F5D7}\x1b[0m   merge a topic\r\n",
+    "\x1b[32m\u{F5D1} \x1b[35m\u{F5FB}\x1b[0m   on the topic\r\n",
+    "\x1b[32m\u{F604}\u{F5D0}\x1b[35m\u{F5E8}\u{F5D0}\x1b[36m\u{F5D7}\x1b[0m merge another\r\n",
+    "\x1b[32m\u{F5D1} \x1b[35m\u{F5D1} \x1b[36m\u{F5FB}\x1b[0m on another\r\n",
+    "\x1b[32m\u{F605}\u{F5D0}\x1b[35m\u{F5E3}\u{F5D0}\x1b[36m\u{F5D9}\x1b[0m where both began\r\n",
+    "\x1b[32m\u{F5F9}\x1b[0m     the first\r\n\r\n",
+    "\u{F5D0} \u{F5D1} \u{F5D2} \u{F5D3} \u{F5D4} \u{F5D5} \u{F5D6} \u{F5D7} \u{F5D8} \u{F5D9} \u{F5DA} \u{F5DB} \u{F5DC} \u{F5DD} \u{F5DE} \u{F5DF}\r\n",
+    "\u{F5E0} \u{F5E1} \u{F5E2} \u{F5E3} \u{F5E4} \u{F5E5} \u{F5E6} \u{F5E7} \u{F5E8} \u{F5E9} \u{F5EA} \u{F5EB} \u{F5EC} \u{F5ED} \u{F5EE} \u{F5EF}\r\n",
+    "\u{F5F0} \u{F5F1} \u{F5F2} \u{F5F3} \u{F5F4} \u{F5F5} \u{F5F6} \u{F5F7} \u{F5F8} \u{F5F9} \u{F5FA} \u{F5FB} \u{F5FC} \u{F5FD} \u{F5FE}\r\n",
+    "\u{F5FF} \u{F600} \u{F601} \u{F602} \u{F603} \u{F604} \u{F605} \u{F606} \u{F607} \u{F608} \u{F609} \u{F60A} \u{F60B} \u{F60C} \u{F60D}\r\n",
+);
+
 /// Emoji in each style, which leaves them upright and regular.
 const SCENE_EMOJI: &str = concat!(
     "regular \u{1F600}\u{1F680}\u{2764}\u{FE0F}|\r\n",
@@ -243,6 +257,9 @@ pub(crate) const SCENES: &[Scene] = &[
         show_scene(state, SCENE_UNICODE.as_bytes())
     }),
     ("emoji", |state| show_scene(state, SCENE_EMOJI.as_bytes())),
+    ("commit-graph", |state| {
+        show_scene(state, SCENE_COMMIT_GRAPH.as_bytes())
+    }),
     ("images", |state| {
         show_tab(
             state,

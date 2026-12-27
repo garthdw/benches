@@ -1,3 +1,5 @@
+use std::ops::RangeInclusive;
+
 const NONE: u8 = 0;
 const HEAVY: u8 = 2;
 const DOUBLE: u8 = 3;
@@ -56,6 +58,65 @@ const RIGHT_UP: Corner = (1.0, -1.0);
 /// U+256D–2570.
 const ARCS: [Corner; 4] = [RIGHT_DOWN, LEFT_DOWN, LEFT_UP, RIGHT_UP];
 
+/// The symbols that kitty introduced for drawing git graphs, which lazygit's commit graph uses. They
+/// are private use, but no font's icons.
+pub const BRANCH_DRAWING: RangeInclusive<char> = '\u{F5D0}'..='\u{F60D}';
+
+/// Arms as `up right down left`, as `Canvas::lines` takes them.
+type Arms = [u8; 4];
+const NO_LINE: Arms = [0; 4];
+const ACROSS: Arms = [0, 1, 0, 1];
+const UPRIGHT: Arms = [1, 0, 1, 0];
+
+/// The line and arcs of U+F5D6–F5ED, after Ghostty's `src/font/sprite/draw/branch.zig` (MIT,
+/// © Mitchell Hashimoto, Ghostty contributors).
+const BRANCH_ARCS: [(Arms, &[Corner]); 24] = [
+    (NO_LINE, &[RIGHT_DOWN]),
+    (NO_LINE, &[LEFT_DOWN]),
+    (NO_LINE, &[RIGHT_UP]),
+    (NO_LINE, &[LEFT_UP]),
+    (UPRIGHT, &[RIGHT_UP]),
+    (UPRIGHT, &[RIGHT_DOWN]),
+    (NO_LINE, &[RIGHT_UP, RIGHT_DOWN]),
+    (UPRIGHT, &[LEFT_UP]),
+    (UPRIGHT, &[LEFT_DOWN]),
+    (NO_LINE, &[LEFT_UP, LEFT_DOWN]),
+    (ACROSS, &[LEFT_DOWN]),
+    (ACROSS, &[RIGHT_DOWN]),
+    (NO_LINE, &[RIGHT_DOWN, LEFT_DOWN]),
+    (ACROSS, &[LEFT_UP]),
+    (ACROSS, &[RIGHT_UP]),
+    (NO_LINE, &[RIGHT_UP, LEFT_UP]),
+    (UPRIGHT, &[LEFT_UP, RIGHT_UP]),
+    (UPRIGHT, &[LEFT_DOWN, RIGHT_DOWN]),
+    (ACROSS, &[LEFT_DOWN, LEFT_UP]),
+    (ACROSS, &[RIGHT_UP, RIGHT_DOWN]),
+    (UPRIGHT, &[LEFT_UP, RIGHT_DOWN]),
+    (UPRIGHT, &[RIGHT_UP, LEFT_DOWN]),
+    (ACROSS, &[LEFT_UP, RIGHT_DOWN]),
+    (ACROSS, &[RIGHT_UP, LEFT_DOWN]),
+];
+
+/// The edges that the commits of U+F5EE–F60D join, each drawn filled and then hollow.
+const COMMIT_ARMS: [Arms; 16] = [
+    [0, 0, 0, 0],
+    [0, 1, 0, 0],
+    [0, 0, 0, 1],
+    [0, 1, 0, 1],
+    [0, 0, 1, 0],
+    [1, 0, 0, 0],
+    [1, 0, 1, 0],
+    [0, 1, 1, 0],
+    [0, 0, 1, 1],
+    [1, 1, 0, 0],
+    [1, 0, 0, 1],
+    [1, 1, 1, 0],
+    [1, 0, 1, 1],
+    [0, 1, 1, 1],
+    [1, 1, 0, 1],
+    [1, 1, 1, 1],
+];
+
 /// The start and end of a run `thickness` long, centred in `length`.
 fn band(length: u32, thickness: u32) -> (u32, u32) {
     let start = length.saturating_sub(thickness) / 2;
@@ -84,6 +145,11 @@ impl Canvas<'_> {
         }
     }
 
+    fn coverage(&self, x: u32, y: u32) -> u8 {
+        let alpha = (y * self.width + x) as usize * 4 + 3;
+        self.pixels.get(alpha).copied().unwrap_or(0)
+    }
+
     fn fill(&mut self, x: (u32, u32), y: (u32, u32), coverage: u8) {
         for row in y.0..y.1.min(self.height) {
             for column in x.0..x.1.min(self.width) {
@@ -92,7 +158,8 @@ impl Canvas<'_> {
         }
     }
 
-    /// Antialiases `inside` by sampling each pixel on a 4x4 grid.
+    /// Antialiases `inside` by sampling each pixel on a 4x4 grid. Ink already there stays, so shapes
+    /// can overlap.
     fn shape(&mut self, inside: impl Fn(f32, f32) -> bool) {
         for row in 0..self.height {
             for column in 0..self.width {
@@ -104,8 +171,9 @@ impl Canvas<'_> {
                         hits += u32::from(inside(x, y));
                     }
                 }
-                if hits > 0 {
-                    self.set(column, row, (hits * 255 / 16) as u8);
+                let coverage = (hits * 255 / 16) as u8;
+                if coverage > self.coverage(column, row) {
+                    self.set(column, row, coverage);
                 }
             }
         }
@@ -128,7 +196,7 @@ impl Canvas<'_> {
         }
     }
 
-    fn lines(&mut self, [up, right, down, left]: [u8; 4], light: u32) {
+    fn lines(&mut self, [up, right, down, left]: Arms, light: u32) {
         let axes = [
             (true, up, down, left, right),
             (false, left, right, up, down),
@@ -228,6 +296,61 @@ impl Canvas<'_> {
         self.fill(band(self.width, light), along, 255);
     }
 
+    fn branch(&mut self, code: u32, light: u32) {
+        match code {
+            0xF5D0 => self.lines(ACROSS, light),
+            0xF5D1 => self.lines(UPRIGHT, light),
+            0xF5D2..=0xF5D5 => self.fading_line(code >= 0xF5D4, code & 1 != 0, light),
+            0xF5D6..=0xF5ED => {
+                let (line, corners) = BRANCH_ARCS[(code - 0xF5D6) as usize];
+                self.lines(line, light);
+                for corner in corners {
+                    self.arc(*corner, light);
+                }
+            }
+            _ => {
+                let index = code - 0xF5EE;
+                self.commit(COMMIT_ARMS[(index / 2) as usize], index & 1 != 0, light);
+            }
+        }
+    }
+
+    /// Solid at the left or top, or with `reversed` at the other end.
+    fn fading_line(&mut self, vertical: bool, reversed: bool, light: u32) {
+        let (length, across) = self.axis_lengths(vertical);
+        for step in 0..length {
+            let left = if reversed { step + 1 } else { length - step };
+            let coverage = (left * 255 / length) as u8;
+            self.axis_fill(vertical, (step, step + 1), band(across, light), coverage);
+        }
+    }
+
+    /// A circle as wide as fits, centred on the lines, with an arm from it to each edge it joins.
+    fn commit(&mut self, [up, right, down, left]: Arms, hollow: bool, light: u32) {
+        let (width, height) = (self.width, self.height);
+        let (across, along) = (band(width, light), band(height, light));
+        let half = light as f32 / 2.0;
+        let (x, y) = (across.0 as f32 + half, along.0 as f32 + half);
+        let radius = x.min(y).min(width as f32 - x).min(height as f32 - y);
+        // Arms end within the ring, so they leave no gap before it and don't show inside it.
+        let before = |middle: f32| (middle - radius + half).ceil() as u32;
+        let after = |middle: f32| (middle + radius - half).floor() as u32;
+        for (arm, x, y) in [
+            (up, across, (0, before(y))),
+            (right, (after(x), width), along),
+            (down, across, (after(y), height)),
+            (left, (0, before(x)), along),
+        ] {
+            if arm != NONE {
+                self.fill(x, y, 255);
+            }
+        }
+        let hole = if hollow { radius - light as f32 } else { 0.0 };
+        self.shape(|sample_x, sample_y| {
+            (hole..=radius).contains(&(sample_x - x).hypot(sample_y - y))
+        });
+    }
+
     fn diagonals(&mut self, code: u32, light: u32) {
         let (width, height, half) = (self.width as f32, self.height as f32, light as f32 / 2.0);
         self.shape(|x, y| {
@@ -297,7 +420,7 @@ impl Canvas<'_> {
     }
 }
 
-fn arms(table: &[u8], index: u32) -> Option<[u8; 4]> {
+fn arms(table: &[u8], index: u32) -> Option<Arms> {
     let start = index as usize * 4;
     let digits = table.get(start..start + 4)?;
     Some(std::array::from_fn(|arm| digits[arm] - b'0'))
@@ -334,6 +457,7 @@ pub fn draw(character: char, width: u32, height: u32, light: u32, out: &mut [u8]
         0x2580..=0x2595 => canvas.block(code),
         0x2596..=0x259F => canvas.quadrants(QUADRANTS[(code - 0x2596) as usize]),
         0xE0B0..=0xE0B3 => canvas.powerline(code, light),
+        _ if BRANCH_DRAWING.contains(&character) => canvas.branch(code, light),
         _ => return false,
     }
     true
@@ -501,6 +625,107 @@ mod tests {
         assert_eq!(alpha(&triangle, 0, HEIGHT / 2), 255);
         assert_ne!(alpha(&triangle, WIDTH - 1, HEIGHT / 2), 0);
         assert_eq!(alpha(&triangle, WIDTH - 1, 0), 0);
+    }
+
+    /// Whether the symbol's ink meets the middle of the top, right, bottom and left edges.
+    fn edges(pixels: &[u8]) -> [bool; 4] {
+        let (x, y) = (band(WIDTH, LINE).0, band(HEIGHT, LINE).0);
+        [(x, 0), (WIDTH - 1, y), (x, HEIGHT - 1), (0, y)].map(|(x, y)| alpha(pixels, x, y) == 255)
+    }
+
+    #[test]
+    fn branch_lines_meet_the_edges_they_join() {
+        for (character, expected) in [
+            ('\u{F5D0}', [false, true, false, true]),
+            ('\u{F5D1}', [true, false, true, false]),
+            ('\u{F5D6}', [false, true, true, false]),
+            ('\u{F5D7}', [false, false, true, true]),
+            ('\u{F5D8}', [true, true, false, false]),
+            ('\u{F5D9}', [true, false, false, true]),
+            ('\u{F5DA}', [true, true, true, false]),
+            ('\u{F5DF}', [true, false, true, true]),
+            ('\u{F5E0}', [false, true, true, true]),
+            ('\u{F5E5}', [true, true, false, true]),
+            ('\u{F5E6}', [true; 4]),
+            ('\u{F5ED}', [true; 4]),
+        ] {
+            assert_eq!(edges(&drawn(character)), expected, "{character:?}");
+        }
+    }
+
+    #[test]
+    fn an_arc_leaves_the_line_it_joins_whole() {
+        let (start, end) = band(HEIGHT, LINE);
+        for character in '\u{F5E0}'..='\u{F5ED}' {
+            let pixels = drawn(character);
+            let line = drawn('\u{F5D0}');
+            let has_line = !matches!(
+                character,
+                '\u{F5E2}' | '\u{F5E5}'..='\u{F5E7}' | '\u{F5EA}' | '\u{F5EB}'
+            );
+            for (x, y) in (start..end).flat_map(|y| (0..WIDTH).map(move |x| (x, y))) {
+                if has_line {
+                    assert_eq!(
+                        alpha(&pixels, x, y),
+                        alpha(&line, x, y),
+                        "{character:?} at {x}, {y}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn fading_lines_are_solid_at_one_end_only() {
+        for (character, solid, faded) in [
+            ('\u{F5D2}', (0, HEIGHT / 2), (WIDTH - 1, HEIGHT / 2)),
+            ('\u{F5D3}', (WIDTH - 1, HEIGHT / 2), (0, HEIGHT / 2)),
+            ('\u{F5D4}', (WIDTH / 2, 0), (WIDTH / 2, HEIGHT - 1)),
+            ('\u{F5D5}', (WIDTH / 2, HEIGHT - 1), (WIDTH / 2, 0)),
+        ] {
+            let pixels = drawn(character);
+            assert!(alpha(&pixels, solid.0, solid.1) > 230, "{character:?}");
+            assert!(alpha(&pixels, faded.0, faded.1) < 25, "{character:?}");
+        }
+    }
+
+    #[test]
+    fn commits_are_filled_or_hollow_and_join_only_their_edges() {
+        let (left, right, up, down) = (0b1000, 0b0010, 0b0001, 0b0100);
+        // In codepoint order: nothing, then one, two, three and four edges.
+        let joined = [
+            0,
+            right,
+            left,
+            left | right,
+            down,
+            up,
+            up | down,
+            right | down,
+            left | down,
+            up | right,
+            up | left,
+            up | down | right,
+            up | down | left,
+            left | right | down,
+            left | right | up,
+            left | right | up | down,
+        ];
+        for (index, mask) in joined.into_iter().enumerate() {
+            for (hollow, code) in [(false, 0xF5EE), (true, 0xF5EF)] {
+                let code = code + 2 * index as u32;
+                let pixels = drawn(char::from_u32(code).unwrap());
+                let middle = alpha(&pixels, WIDTH / 2, HEIGHT / 2);
+                assert_eq!(middle, if hollow { 0 } else { 255 }, "U+{code:X}");
+                // The circle spans the cell's width, so only the ends above and below it tell.
+                let [top, _, bottom, _] = edges(&pixels);
+                assert_eq!(
+                    (top, bottom),
+                    (mask & up != 0, mask & down != 0),
+                    "U+{code:X}"
+                );
+            }
+        }
     }
 
     #[test]
