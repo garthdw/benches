@@ -601,13 +601,7 @@ impl Font {
                 && !is_private_use(character)
                 && character.len_utf16() == 1
                 && Os::glyph(&self.faces[0], character).is_some()
-                && !sprite::draw(
-                    character,
-                    self.cell_width,
-                    self.cell_height,
-                    self.line_thickness,
-                    &mut vec![0; (self.cell_width * self.cell_height * 4) as usize],
-                )
+                && !sprite::draws(character)
         })
     }
 

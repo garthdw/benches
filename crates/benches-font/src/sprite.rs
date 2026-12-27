@@ -426,8 +426,17 @@ fn arms(table: &[u8], index: u32) -> Option<Arms> {
     Some(std::array::from_fn(|arm| digits[arm] - b'0'))
 }
 
+/// Whether `character` is procedural: `draw` draws it, whatever the font.
+pub fn draws(character: char) -> bool {
+    matches!(character, '\u{2500}'..='\u{259F}' | '\u{E0B0}'..='\u{E0B3}')
+        || BRANCH_DRAWING.contains(&character)
+}
+
 /// Draws `character` if it's procedural, so that it meets its neighbours with no seams.
 pub fn draw(character: char, width: u32, height: u32, light: u32, out: &mut [u8]) -> bool {
+    if !draws(character) {
+        return false;
+    }
     let code = u32::from(character);
     let mut canvas = Canvas {
         width,
@@ -457,8 +466,7 @@ pub fn draw(character: char, width: u32, height: u32, light: u32, out: &mut [u8]
         0x2580..=0x2595 => canvas.block(code),
         0x2596..=0x259F => canvas.quadrants(QUADRANTS[(code - 0x2596) as usize]),
         0xE0B0..=0xE0B3 => canvas.powerline(code, light),
-        _ if BRANCH_DRAWING.contains(&character) => canvas.branch(code, light),
-        _ => return false,
+        _ => canvas.branch(code, light),
     }
     true
 }
