@@ -23,6 +23,8 @@ const SCROLLBAR_HOLD: Duration = Duration::from_secs(1);
 const SCROLLBAR_FADE: Duration = Duration::from_millis(200);
 const MESSAGE_COLS: u16 = 80;
 pub const DEFAULT_SCROLLBACK_LINES: usize = 10_000;
+/// Unlimited, as libghostty's default of one page would win over the line limit.
+const SCROLLBACK_BYTES: Option<usize> = Some(usize::MAX);
 pub const DEFAULT_FG: Rgb = Rgb {
     r: 0xd8,
     g: 0xd9,
@@ -821,8 +823,7 @@ pub fn new_terminal(cols: u16, rows: u16) -> Result<Terminal<'static>> {
     enable_png_images();
     let mut terminal = Terminal::new(cols, rows)?;
     terminal
-        // libghostty also caps scrollback at one page by default, which would win over the line limit.
-        .set_scrollback_max_bytes(Some(usize::MAX))?
+        .set_scrollback_max_bytes(SCROLLBACK_BYTES)?
         .set_scrollback_max_lines(Some(DEFAULT_SCROLLBACK_LINES))?
         .set_terminfo_name(
             terminfo_name(
@@ -843,6 +844,15 @@ pub fn new_terminal(cols: u16, rows: u16) -> Result<Terminal<'static>> {
         .set_kitty_image_storage_limit(Some(IMAGE_STORAGE_LIMIT))?
         .set_kitty_image_temp_file_dir(std::env::temp_dir().as_path())?;
     Ok(terminal)
+}
+
+/// Erases the scrollback without writing `3J`, which would garble a sequence that the program's
+/// output has yet to finish.
+pub(crate) fn erase_scrollback(terminal: &mut Terminal<'_>) -> Result<()> {
+    terminal
+        .set_scrollback_max_bytes(Some(0))?
+        .set_scrollback_max_bytes(SCROLLBACK_BYTES)?;
+    Ok(())
 }
 
 pub(crate) fn apply_settings(
@@ -894,6 +904,24 @@ mod tests {
             assert_eq!(dir.as_ref(), Some(&installed), "{layout}");
             assert_eq!(terminfo_name(dir.as_deref()), "xterm-ghostty");
         }
+    }
+
+    #[test]
+    fn erasing_the_scrollback_keeps_the_screen_and_later_history() {
+        let mut terminal = new_terminal(20, 3).unwrap();
+        terminal.vt_write(b"1\r\n2\r\n3\r\n4\r\n5\x1b[3");
+        erase_scrollback(&mut terminal).unwrap();
+        assert_eq!(terminal.scrollback_rows().unwrap(), 0);
+        // The sequence cut off by the erase still ends as it began.
+        terminal.vt_write(b"1m6\r\n7");
+        assert_eq!(terminal.scrollback_rows().unwrap(), 1);
+        terminal.scroll_viewport(ScrollViewport::Top).unwrap();
+        let mut builder = GridBuilder::new().unwrap();
+        let shown = Presentation::default();
+        let grid = builder.build(&terminal, 1, shown).unwrap().unwrap();
+        let lines = grid.lines();
+        let lines: Vec<_> = lines.iter().map(|line| line.trim_end()).collect();
+        assert_eq!(lines, ["3", "4", "56"]);
     }
 
     #[test]

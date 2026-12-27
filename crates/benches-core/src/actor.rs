@@ -27,7 +27,7 @@ use crate::config::TerminalSettings;
 use crate::effects::{SessionEffects, color_scheme};
 use crate::grid::{
     ECHO_WAIT, FRAME, Grid, GridBuilder, Presentation, ScrollbarFade, Surface, apply_settings,
-    new_terminal,
+    erase_scrollback, new_terminal,
 };
 use crate::link::{Target, reported_directory};
 use crate::process::shell_directory;
@@ -343,6 +343,11 @@ impl Actor {
                         if std::mem::replace(&mut program_state, state) != state {
                             self.emit(Event::ProgramState(state));
                         }
+                        // Before drawing the prompt, fish scrolls the rows above its last one,
+                        // which clearing left blank, into the scrollback.
+                        if reported.prompt_redrawn {
+                            erase_scrollback(&mut terminal).log_err("erase scrollback");
+                        }
                         for event in reported.clipboard {
                             self.emit(event);
                         }
@@ -489,6 +494,7 @@ impl Actor {
                         if let Some(bytes) = input.clear(&mut terminal).log_err("clear")
                             && !bytes.is_empty()
                         {
+                            SessionEffects::of(&mut terminal)?.redrawing_prompt = true;
                             self.input.send(bytes).log_err("queue repaint");
                         }
                         dirty = true;
