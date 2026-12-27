@@ -1102,6 +1102,37 @@ mod tests {
         );
     }
 
+    /// Fish answers the form feed by scrolling what is above its prompt into the scrollback.
+    #[test]
+    fn clearing_at_a_fish_prompt_leaves_nothing_to_scroll() {
+        let Some(fish) = installed("fish") else {
+            return;
+        };
+        let session = spawn_ready(&Config {
+            shell: fish,
+            ..default_config()
+        });
+        session.resize(TEST_SURFACE);
+        type_line(&session, "seq 100");
+        wait_for_line(&session, "100");
+        // Fish must be reading keys again for the terminal to be at a prompt.
+        thread::sleep(Duration::from_millis(500));
+        session.clear();
+        wait_until(
+            Duration::from_secs(5),
+            || format!("no fresh prompt: {:#?}", session.grid().lines()),
+            || {
+                let lines = session.grid().lines();
+                (lines.iter().all(|line| line.trim_end() != "100")
+                    && lines.iter().any(|line| !line.trim().is_empty()))
+                .then_some(())
+            },
+        );
+        thread::sleep(Duration::from_millis(500));
+        let grid = session.grid();
+        assert_eq!(grid.scrollbar, None, "{:#?}", grid.lines());
+    }
+
     #[cfg(target_os = "linux")]
     #[test]
     fn selected_text_is_offered_once_the_pointer_lets_go() {

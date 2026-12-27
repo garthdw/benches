@@ -63,6 +63,8 @@ pub(crate) struct Reported {
     pub progress: Option<Option<Progress>>,
     pub finished: Vec<Finished>,
     pub clipboard: Vec<Event>,
+    /// The shell drew the prompt that `redrawing_prompt` waits for, and no command ran since.
+    pub prompt_redrawn: bool,
 }
 
 /// Called when a program starts or ends a synchronized update (mode 2026).
@@ -97,6 +99,8 @@ pub(crate) struct SessionEffects {
     pub reported: Reported,
     /// The state of OSC 7501's root record, which is the program as a whole.
     pub program_state: Option<ProgramState>,
+    /// The shell was asked to draw its prompt again and hasn't yet.
+    pub redrawing_prompt: bool,
 }
 
 impl SessionEffects {
@@ -114,6 +118,7 @@ impl SessionEffects {
             render_hold: None,
             reported: Reported::default(),
             program_state: None,
+            redrawing_prompt: false,
         };
         effects.configure(settings);
         effects
@@ -276,8 +281,13 @@ impl effect::OnProgressReport for SessionEffects {
 impl effect::OnSemanticPrompt for SessionEffects {
     fn on_semantic_prompt<'t>(&mut self, _: &'t Terminal<'_>, prompt: SemanticPrompt<'t>) {
         match prompt.kind() {
-            Ok(SemanticPromptKind::PromptStart) => self.end_program(),
+            Ok(SemanticPromptKind::PromptStart) => {
+                self.end_program();
+                self.reported.prompt_redrawn |= std::mem::take(&mut self.redrawing_prompt);
+            }
             Ok(SemanticPromptKind::OutputStart) => {
+                self.redrawing_prompt = false;
+                self.reported.prompt_redrawn = false;
                 self.commands.start(Instant::now());
                 self.program_state = None;
             }
@@ -573,6 +583,24 @@ mod tests {
             finished_by(b"\x1b]133;C\x07\x1b]133;D\x07", Some(Duration::ZERO)),
             [(false, true)]
         );
+    }
+
+    #[test]
+    fn a_prompt_counts_as_redrawn_once_and_only_before_a_command() {
+        let allow = ClipboardAccess::Allow;
+        let (mut terminal, _) = session(&settings(Theme::default(), allow, allow));
+        let mut redrawn_by = |asked: bool, output: &[u8]| {
+            SessionEffects::of(&mut terminal).unwrap().redrawing_prompt |= asked;
+            terminal.vt_write(output);
+            let effects = SessionEffects::of(&mut terminal).unwrap();
+            std::mem::take(&mut effects.reported).prompt_redrawn
+        };
+        assert!(!redrawn_by(false, b"\x1b]133;A\x07"));
+        assert!(!redrawn_by(true, b"\x1b[4S"));
+        assert!(redrawn_by(false, b"\x1b]133;A\x07"));
+        assert!(!redrawn_by(false, b"\x1b]133;A\x07"));
+        assert!(!redrawn_by(true, b"\x1b]133;C\x07out\x1b]133;A\x07"));
+        assert!(!redrawn_by(true, b"\x1b]133;A\x07\x1b]133;C\x07out"));
     }
 
     #[test]
