@@ -676,6 +676,15 @@ fn glyph_key(grid: &Grid, index: usize, cell: &Cell) -> Option<GlyphKey> {
     })
 }
 
+/// Whether the cell after `index` is in the same row and has nothing in it.
+fn blank_follows(grid: &Grid, index: usize) -> bool {
+    !(index + 1).is_multiple_of(usize::from(grid.cols).max(1))
+        && grid
+            .cells
+            .get(index + 1)
+            .is_some_and(|next| matches!(next.character, ' ' | '\u{2002}'))
+}
+
 /// Ghostty's `constraintWidth`: a symbol may use the next cell when that is blank, unless the row
 /// ends there or a symbol other than a graphics element precedes, so that a run of icons stays
 /// aligned. A rule capped at one cell, as Powerline's is, keeps its one-cell key: Ghostty clamps
@@ -686,11 +695,7 @@ fn spills_into_next(grid: &Grid, index: usize, cell: &Cell) -> bool {
         && is_symbol(cell.character)
         && Constraint::of(cell.character)
             .is_some_and(|constraint| constraint.max_constraint_width > 1)
-        && !(index + 1).is_multiple_of(cols)
-        && grid
-            .cells
-            .get(index + 1)
-            .is_some_and(|next| matches!(next.character, ' ' | '\u{2002}'))
+        && blank_follows(grid, index)
         && (index.is_multiple_of(cols) || {
             let previous = grid.cells[index - 1].character;
             !is_symbol(previous) || is_graphics_element(previous)
