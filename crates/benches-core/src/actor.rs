@@ -25,6 +25,7 @@ use nix::unistd::Pid;
 
 use crate::config::TerminalSettings;
 use crate::effects::{SessionEffects, color_scheme};
+use crate::glyph_protocol::Claim;
 use crate::grid::{
     ECHO_WAIT, FRAME, Grid, GridBuilder, Presentation, ScrollbarFade, Surface, apply_settings,
     erase_scrollback, new_terminal,
@@ -293,6 +294,7 @@ impl Actor {
             let (reported, pid) = (self.reported_cwd.clone(), self.pid.clone());
             move || shell_directory(&reported, &pid)
         });
+        let mut glyph_messages = Claim::default();
         let mut searcher = Searcher::default();
         let mut fade = ScrollbarFade::default();
         fade.follow(&terminal);
@@ -333,12 +335,14 @@ impl Actor {
             let mut keys = Vec::new();
             select! {
                 recv(self.output) -> bytes => match bytes {
-                    Ok(bytes) => {
+                    Ok(mut bytes) => {
+                        glyph_messages.claim(&mut bytes);
                         terminal.vt_write(&bytes);
                         publisher.borrow_mut().redraw.output(Instant::now());
                         input.read_output(&terminal, &bytes).log_err("read output");
                         let effects = SessionEffects::of(&mut terminal)?;
                         let reported = std::mem::take(&mut effects.reported);
+                        publisher.borrow_mut().builder.set_glyphs(&effects.glyphs);
                         let state = effects.program_state;
                         if std::mem::replace(&mut program_state, state) != state {
                             self.emit(Event::ProgramState(state));

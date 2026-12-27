@@ -92,6 +92,13 @@ Press `⌘G` to open `lazygit` in the project's folder, over the terminal. Press
 
 ![lazygit over the terminal](images/git.png)
 
+Benches draws the symbols of lazygit's detailed commit graph, whose lines and commits join up. lazygit chooses that graph by itself only in terminals that it knows by name, so turn it on in [lazygit's own configuration](https://github.com/jesseduffield/lazygit/blob/master/docs/Config.md):
+
+```yaml
+gui:
+  commitGraphStyle: detailed
+```
+
 ## Zoom
 
 Press `⌘=` and `⌘-` to make the font bigger or smaller, and `⌘0` to go back to the [configured size](configuration.md#font).

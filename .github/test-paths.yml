@@ -22,6 +22,7 @@ macos:
   - crates/benches-font/src/coretext.rs
   - crates/benches-font/src/font.rs
   - crates/benches-font/src/nerd_font_table.rs
+  - crates/benches-font/src/sprite.rs
   - crates/benches-font/src/swash.rs
   - crates/benches-platform/src/command.rs
   - crates/benches-platform/src/dirs.rs

@@ -13,6 +13,7 @@ use libghostty_vt::{RenderState, Terminal};
 
 use crate::LogErr;
 use crate::config::{TerminalSettings, Theme};
+use crate::glyph_protocol::Glyphs;
 use crate::images::{ImageReader, Placement};
 
 pub const FRAME: Duration = Duration::from_millis(8);
@@ -172,6 +173,8 @@ pub struct Grid {
     pub cols: u16,
     pub cells: Arc<[Cell]>,
     pub clusters: Arc<[Arc<str>]>,
+    /// What programs registered to draw their codepoints with.
+    pub glyphs: Glyphs,
     /// The cursor cell to draw: `None` while it's hidden, blinked off or scrolled out of view.
     pub cursor: Option<(u16, u16)>,
     /// The cursor cell whether or not it's drawn, for the input method's caret. Programs that draw
@@ -222,6 +225,7 @@ impl Default for Grid {
             cols: 0,
             cells: Arc::default(),
             clusters: Arc::default(),
+            glyphs: Glyphs::default(),
             cursor: None,
             caret: None,
             cursor_style: CursorStyle::Block,
@@ -557,6 +561,7 @@ pub struct GridBuilder {
     pub(crate) selection_foreground: Option<Rgb>,
     highlights: Vec<Highlight>,
     found: Option<Found>,
+    glyphs: Glyphs,
     /// Off only in tests, to compare against reading every cell the slow way.
     pub(crate) plain_fast_path: bool,
 }
@@ -575,6 +580,7 @@ impl GridBuilder {
             selection_foreground: None,
             highlights: Vec::new(),
             found: None,
+            glyphs: Glyphs::default(),
             plain_fast_path: true,
         })
     }
@@ -597,6 +603,14 @@ impl GridBuilder {
         if (&self.highlights, self.found) != (&highlights, found) {
             self.highlights = highlights;
             self.found = found;
+            self.last_shown = None;
+        }
+    }
+
+    /// A glyph registered again changes how cells look without changing them.
+    pub(crate) fn set_glyphs(&mut self, glyphs: &Glyphs) {
+        if !Arc::ptr_eq(&self.glyphs, glyphs) {
+            self.glyphs = glyphs.clone();
             self.last_shown = None;
         }
     }
@@ -769,6 +783,7 @@ impl GridBuilder {
             cols,
             cells,
             clusters,
+            glyphs: self.glyphs.clone(),
             cursor,
             caret,
             cursor_style,

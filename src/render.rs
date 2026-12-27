@@ -2,8 +2,8 @@ use std::collections::HashMap;
 use std::mem::size_of;
 use std::ops::Range;
 use std::rc::Rc;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Weak};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -24,7 +24,8 @@ use benches_core::config::FontConfig;
 use benches_core::grid::{Cell, Grid, Metrics, Scrollbar};
 use benches_core::images::{Image, Placement};
 use benches_font::constraint::{Constraint, is_graphics_element, is_symbol};
-use benches_font::sprite::TiledUnderline;
+use benches_font::glyph::{Glyph, REGISTRATION_BLOCK};
+use benches_font::sprite::{self, TiledUnderline};
 use benches_font::{FnvMap, Font, FontStyle, GlyphKind, Ink, ShapedRun};
 
 /// Also the width of the scrollbar's strip, which takes the right padding.
@@ -104,6 +105,31 @@ enum GlyphText {
     Cluster(Arc<str>),
     Shaped(ShapedCell),
     Underline(TiledUnderline),
+    Registered(RegisteredGlyph),
+}
+
+/// A glyph that a program registered, told apart by its allocation, which a weak reference keeps
+/// from being reused while it frees the glyph itself.
+#[derive(Clone)]
+struct RegisteredGlyph {
+    glyph: Weak<Glyph>,
+    /// For a glyph that mixes the text's colour with its own; others are tinted as text is.
+    foreground: Option<[u8; 3]>,
+}
+
+impl PartialEq for RegisteredGlyph {
+    fn eq(&self, other: &Self) -> bool {
+        self.glyph.ptr_eq(&other.glyph) && self.foreground == other.foreground
+    }
+}
+
+impl Eq for RegisteredGlyph {}
+
+impl std::hash::Hash for RegisteredGlyph {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.glyph.as_ptr().hash(state);
+        self.foreground.hash(state);
+    }
 }
 
 #[derive(Clone, PartialEq, Eq, Hash)]
@@ -135,6 +161,7 @@ enum JobText {
     Cluster(String),
     Shaped { run: String, index: i32, ink: Ink },
     Underline(TiledUnderline),
+    Registered(RegisteredGlyph),
 }
 
 impl From<&GlyphText> for JobText {
@@ -148,6 +175,7 @@ impl From<&GlyphText> for JobText {
                 ink: cell.ink,
             },
             GlyphText::Underline(underline) => Self::Underline(*underline),
+            GlyphText::Registered(registered) => Self::Registered(registered.clone()),
         }
     }
 }
@@ -187,6 +215,12 @@ fn rasterize(
             font.rasterize_underline(*underline, out);
             Some(GlyphKind::Coverage)
         }
+        JobText::Registered(RegisteredGlyph { glyph, foreground }) => font.rasterize_registered(
+            &*glyph.upgrade()?,
+            foreground.unwrap_or_default(),
+            cells,
+            out,
+        ),
     }
 }
 
@@ -676,21 +710,47 @@ fn glyph_key(grid: &Grid, index: usize, cell: &Cell) -> Option<GlyphKey> {
     })
 }
 
-/// Ghostty's `constraintWidth`: a symbol may use the next cell when that is blank, unless the row
-/// ends there or a symbol other than a graphics element precedes, so that a run of icons stays
-/// aligned. A rule capped at one cell, as Powerline's is, keeps its one-cell key: Ghostty clamps
-/// the width there, and Benches draws its sprites only in a single cell.
-fn spills_into_next(grid: &Grid, index: usize, cell: &Cell) -> bool {
-    let cols = usize::from(grid.cols).max(1);
-    cell.cluster.is_none()
-        && is_symbol(cell.character)
-        && Constraint::of(cell.character)
-            .is_some_and(|constraint| constraint.max_constraint_width > 1)
-        && !(index + 1).is_multiple_of(cols)
+/// A registered glyph's key, for a cell whose text is drawn in `foreground`.
+fn registered_key(grid: &Grid, index: usize, cell: &Cell, foreground: [u8; 3]) -> Option<GlyphKey> {
+    if cell.cluster.is_some() || !REGISTRATION_BLOCK.contains(&cell.character) {
+        return None;
+    }
+    let glyph = grid.glyphs.get(&cell.character)?;
+    Some(GlyphKey {
+        text: GlyphText::Registered(RegisteredGlyph {
+            glyph: Arc::downgrade(glyph),
+            foreground: glyph.mixes_foreground().then_some(foreground),
+        }),
+        style: FontStyle::default(),
+        cells: if glyph.width > 1 && blank_follows(grid, index) {
+            2
+        } else {
+            1
+        },
+    })
+}
+
+/// Whether the cell after `index` is in the same row and has nothing in it.
+fn blank_follows(grid: &Grid, index: usize) -> bool {
+    !(index + 1).is_multiple_of(usize::from(grid.cols).max(1))
         && grid
             .cells
             .get(index + 1)
             .is_some_and(|next| matches!(next.character, ' ' | '\u{2002}'))
+}
+
+/// Ghostty's `constraintWidth`: a symbol may use the next cell when that is blank, unless the row
+/// ends there or a symbol other than a graphics element precedes, so that a run of icons stays
+/// aligned. A rule capped at one cell keeps its one-cell key, as Ghostty clamps the width there, and
+/// so do sprites, which always fill one cell.
+fn spills_into_next(grid: &Grid, index: usize, cell: &Cell) -> bool {
+    let cols = usize::from(grid.cols).max(1);
+    cell.cluster.is_none()
+        && is_symbol(cell.character)
+        && !sprite::draws(cell.character)
+        && Constraint::of(cell.character)
+            .is_some_and(|constraint| constraint.max_constraint_width > 1)
+        && blank_follows(grid, index)
         && (index.is_multiple_of(cols) || {
             let previous = grid.cells[index - 1].character;
             !is_symbol(previous) || is_graphics_element(previous)
@@ -1029,7 +1089,10 @@ fn build_quads(
                         signature,
                     ))
                 });
-            let Some(key) = shaped.or_else(|| glyph_key(grid, index, cell)) else {
+            let Some(key) = shaped
+                .or_else(|| registered_key(grid, index, cell, fg))
+                .or_else(|| glyph_key(grid, index, cell))
+            else {
                 continue;
             };
             let cells = key.cells as f32;
@@ -1772,6 +1835,7 @@ impl<S: TerminalSource> Compositor<S> for TerminalCompositor {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use benches_core::glyph_protocol::{Glyphs, receive};
     use std::collections::HashSet;
 
     use crate::app::State;
@@ -2563,6 +2627,8 @@ mod tests {
         assert_eq!(widths("\u{F432}\u{E0C6} "), [1, 1]);
         assert_eq!(widths("abc\u{E0C6}"), [1, 1, 1, 1]);
         assert_eq!(widths("\u{E0B0} "), [1]);
+        assert_eq!(widths("\u{F5D0} "), [1]);
+        assert_eq!(widths("\u{F60D} "), [1]);
         assert_eq!(widths("\u{F418} "), [2]);
         assert_eq!(widths("\u{F418}b"), [1, 1]);
         assert_eq!(widths("\u{F418}\u{F07B} "), [1, 1]);
@@ -2591,6 +2657,40 @@ mod tests {
         assert_eq!(widths("\u{2500} "), [1]);
         assert_eq!(widths("\u{23FB} "), [1]);
         assert_eq!(widths("\u{1F600} "), [2]);
+    }
+
+    #[test]
+    fn a_registered_glyph_replaces_the_fonts_in_the_cells_it_asked_for() {
+        let mut glyphs = Glyphs::default();
+        let view = "fmt=vg;vb=0,0,9,9";
+        for registration in [
+            format!("100000;{view};fill=nonzero,fg:M0 0H9V9z"),
+            format!("100001;{view};width=2;fill=nonzero,#ff0000:M0 0H9V9z|fill=nonzero,fg:M0 0H9"),
+        ] {
+            receive(&mut glyphs, &format!("r;cp={registration}"));
+        }
+        let keys = |text: &str| -> Vec<(u32, Option<[u8; 3]>)> {
+            let grid = Grid {
+                glyphs: glyphs.clone(),
+                ..Grid::from_vt(text.as_bytes(), 4, 1).unwrap()
+            };
+            (0..4)
+                .filter_map(|index| {
+                    let key = registered_key(&grid, index, &grid.cells[index], [1, 2, 3])?;
+                    let GlyphText::Registered(registered) = key.text else {
+                        return None;
+                    };
+                    Some((key.cells, registered.foreground))
+                })
+                .collect()
+        };
+        let foreground = Some([1, 2, 3]);
+        // One cell, unlike a font's icon, as the program asked for no more.
+        assert_eq!(keys("\u{100000} "), [(1, None)]);
+        assert_eq!(keys("\u{100001} "), [(2, foreground)]);
+        assert_eq!(keys("\u{100001}b"), [(1, foreground)]);
+        assert_eq!(keys("abc\u{100001}"), [(1, foreground)]);
+        assert_eq!(keys("\u{100002}"), []);
     }
 
     fn run_end(bytes: &[u8], start: usize) -> usize {

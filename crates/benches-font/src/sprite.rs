@@ -1,3 +1,5 @@
+use std::ops::RangeInclusive;
+
 const NONE: u8 = 0;
 const HEAVY: u8 = 2;
 const DOUBLE: u8 = 3;
@@ -46,6 +48,75 @@ const SHORT_ARMS: &[u8] = concat!(
 /// Quadrants of U+2596–259F, as bits: 1 upper left, 2 upper right, 4 lower left, 8 lower right.
 const QUADRANTS: [u8; 10] = [4, 8, 1, 13, 9, 7, 11, 2, 6, 14];
 
+/// The way from the middle of a cell to the two edges an arc joins: 1 is right or down.
+type Corner = (f32, f32);
+const RIGHT_DOWN: Corner = (1.0, 1.0);
+const LEFT_DOWN: Corner = (-1.0, 1.0);
+const LEFT_UP: Corner = (-1.0, -1.0);
+const RIGHT_UP: Corner = (1.0, -1.0);
+
+/// U+256D–2570.
+const ARCS: [Corner; 4] = [RIGHT_DOWN, LEFT_DOWN, LEFT_UP, RIGHT_UP];
+
+/// The symbols that kitty introduced for drawing git graphs, which lazygit's commit graph uses. They
+/// are private use, but no font's icons.
+const BRANCH_DRAWING: RangeInclusive<char> = '\u{F5D0}'..='\u{F60D}';
+
+/// Arms as `up right down left`, as `Canvas::lines` takes them.
+type Arms = [u8; 4];
+const NO_LINE: Arms = [0; 4];
+const ACROSS: Arms = [0, 1, 0, 1];
+const UPRIGHT: Arms = [1, 0, 1, 0];
+
+/// The line and arcs of U+F5D6–F5ED, after Ghostty's `src/font/sprite/draw/branch.zig` (MIT,
+/// © Mitchell Hashimoto, Ghostty contributors).
+const BRANCH_ARCS: [(Arms, &[Corner]); 24] = [
+    (NO_LINE, &[RIGHT_DOWN]),
+    (NO_LINE, &[LEFT_DOWN]),
+    (NO_LINE, &[RIGHT_UP]),
+    (NO_LINE, &[LEFT_UP]),
+    (UPRIGHT, &[RIGHT_UP]),
+    (UPRIGHT, &[RIGHT_DOWN]),
+    (NO_LINE, &[RIGHT_UP, RIGHT_DOWN]),
+    (UPRIGHT, &[LEFT_UP]),
+    (UPRIGHT, &[LEFT_DOWN]),
+    (NO_LINE, &[LEFT_UP, LEFT_DOWN]),
+    (ACROSS, &[LEFT_DOWN]),
+    (ACROSS, &[RIGHT_DOWN]),
+    (NO_LINE, &[RIGHT_DOWN, LEFT_DOWN]),
+    (ACROSS, &[LEFT_UP]),
+    (ACROSS, &[RIGHT_UP]),
+    (NO_LINE, &[RIGHT_UP, LEFT_UP]),
+    (UPRIGHT, &[LEFT_UP, RIGHT_UP]),
+    (UPRIGHT, &[LEFT_DOWN, RIGHT_DOWN]),
+    (ACROSS, &[LEFT_DOWN, LEFT_UP]),
+    (ACROSS, &[RIGHT_UP, RIGHT_DOWN]),
+    (UPRIGHT, &[LEFT_UP, RIGHT_DOWN]),
+    (UPRIGHT, &[RIGHT_UP, LEFT_DOWN]),
+    (ACROSS, &[LEFT_UP, RIGHT_DOWN]),
+    (ACROSS, &[RIGHT_UP, LEFT_DOWN]),
+];
+
+/// The edges that the commits of U+F5EE–F60D join, each drawn filled and then hollow.
+const COMMIT_ARMS: [Arms; 16] = [
+    [0, 0, 0, 0],
+    [0, 1, 0, 0],
+    [0, 0, 0, 1],
+    [0, 1, 0, 1],
+    [0, 0, 1, 0],
+    [1, 0, 0, 0],
+    [1, 0, 1, 0],
+    [0, 1, 1, 0],
+    [0, 0, 1, 1],
+    [1, 1, 0, 0],
+    [1, 0, 0, 1],
+    [1, 1, 1, 0],
+    [1, 0, 1, 1],
+    [0, 1, 1, 1],
+    [1, 1, 0, 1],
+    [1, 1, 1, 1],
+];
+
 /// The start and end of a run `thickness` long, centred in `length`.
 fn band(length: u32, thickness: u32) -> (u32, u32) {
     let start = length.saturating_sub(thickness) / 2;
@@ -74,6 +145,11 @@ impl Canvas<'_> {
         }
     }
 
+    fn coverage(&self, x: u32, y: u32) -> u8 {
+        let alpha = (y * self.width + x) as usize * 4 + 3;
+        self.pixels.get(alpha).copied().unwrap_or(0)
+    }
+
     fn fill(&mut self, x: (u32, u32), y: (u32, u32), coverage: u8) {
         for row in y.0..y.1.min(self.height) {
             for column in x.0..x.1.min(self.width) {
@@ -82,7 +158,8 @@ impl Canvas<'_> {
         }
     }
 
-    /// Antialiases `inside` by sampling each pixel on a 4x4 grid.
+    /// Antialiases `inside` by sampling each pixel on a 4x4 grid. Ink already there stays, so shapes
+    /// can overlap.
     fn shape(&mut self, inside: impl Fn(f32, f32) -> bool) {
         for row in 0..self.height {
             for column in 0..self.width {
@@ -94,8 +171,9 @@ impl Canvas<'_> {
                         hits += u32::from(inside(x, y));
                     }
                 }
-                if hits > 0 {
-                    self.set(column, row, (hits * 255 / 16) as u8);
+                let coverage = (hits * 255 / 16) as u8;
+                if coverage > self.coverage(column, row) {
+                    self.set(column, row, coverage);
                 }
             }
         }
@@ -118,7 +196,7 @@ impl Canvas<'_> {
         }
     }
 
-    fn lines(&mut self, [up, right, down, left]: [u8; 4], light: u32) {
+    fn lines(&mut self, [up, right, down, left]: Arms, light: u32) {
         let axes = [
             (true, up, down, left, right),
             (false, left, right, up, down),
@@ -194,13 +272,7 @@ impl Canvas<'_> {
         }
     }
 
-    fn arc(&mut self, code: u32, light: u32) {
-        let (sign_x, sign_y) = match code {
-            0x256D => (1.0, 1.0),
-            0x256E => (-1.0, 1.0),
-            0x256F => (-1.0, -1.0),
-            _ => (1.0, -1.0),
-        };
+    fn arc(&mut self, (sign_x, sign_y): Corner, light: u32) {
         let (width, half) = (self.width as f32, light as f32 / 2.0);
         let center_x = band(self.width, light).0 as f32 + half;
         let center_y = band(self.height, light).0 as f32 + half;
@@ -222,6 +294,61 @@ impl Canvas<'_> {
             (0, vertical_end)
         };
         self.fill(band(self.width, light), along, 255);
+    }
+
+    fn branch(&mut self, code: u32, light: u32) {
+        match code {
+            0xF5D0 => self.lines(ACROSS, light),
+            0xF5D1 => self.lines(UPRIGHT, light),
+            0xF5D2..=0xF5D5 => self.fading_line(code >= 0xF5D4, code & 1 != 0, light),
+            0xF5D6..=0xF5ED => {
+                let (line, corners) = BRANCH_ARCS[(code - 0xF5D6) as usize];
+                self.lines(line, light);
+                for corner in corners {
+                    self.arc(*corner, light);
+                }
+            }
+            _ => {
+                let index = code - 0xF5EE;
+                self.commit(COMMIT_ARMS[(index / 2) as usize], index & 1 != 0, light);
+            }
+        }
+    }
+
+    /// Solid at the left or top, or with `reversed` at the other end.
+    fn fading_line(&mut self, vertical: bool, reversed: bool, light: u32) {
+        let (length, across) = self.axis_lengths(vertical);
+        for step in 0..length {
+            let left = if reversed { step + 1 } else { length - step };
+            let coverage = (left * 255 / length) as u8;
+            self.axis_fill(vertical, (step, step + 1), band(across, light), coverage);
+        }
+    }
+
+    /// A circle as wide as fits, centred on the lines, with an arm from it to each edge it joins.
+    fn commit(&mut self, [up, right, down, left]: Arms, hollow: bool, light: u32) {
+        let (width, height) = (self.width, self.height);
+        let (across, along) = (band(width, light), band(height, light));
+        let half = light as f32 / 2.0;
+        let (x, y) = (across.0 as f32 + half, along.0 as f32 + half);
+        let radius = x.min(y).min(width as f32 - x).min(height as f32 - y);
+        // Arms end within the ring, so they leave no gap before it and don't show inside it.
+        let before = |middle: f32| (middle - radius + half).ceil() as u32;
+        let after = |middle: f32| (middle + radius - half).floor() as u32;
+        for (arm, x, y) in [
+            (up, across, (0, before(y))),
+            (right, (after(x), width), along),
+            (down, across, (after(y), height)),
+            (left, (0, before(x)), along),
+        ] {
+            if arm != NONE {
+                self.fill(x, y, 255);
+            }
+        }
+        let hole = if hollow { radius - light as f32 } else { 0.0 };
+        self.shape(|sample_x, sample_y| {
+            (hole..=radius).contains(&(sample_x - x).hypot(sample_y - y))
+        });
     }
 
     fn diagonals(&mut self, code: u32, light: u32) {
@@ -293,14 +420,23 @@ impl Canvas<'_> {
     }
 }
 
-fn arms(table: &[u8], index: u32) -> Option<[u8; 4]> {
+fn arms(table: &[u8], index: u32) -> Option<Arms> {
     let start = index as usize * 4;
     let digits = table.get(start..start + 4)?;
     Some(std::array::from_fn(|arm| digits[arm] - b'0'))
 }
 
+/// Whether `character` is procedural: `draw` draws it, whatever the font.
+pub fn draws(character: char) -> bool {
+    matches!(character, '\u{2500}'..='\u{259F}' | '\u{E0B0}'..='\u{E0B3}')
+        || BRANCH_DRAWING.contains(&character)
+}
+
 /// Draws `character` if it's procedural, so that it meets its neighbours with no seams.
 pub fn draw(character: char, width: u32, height: u32, light: u32, out: &mut [u8]) -> bool {
+    if !draws(character) {
+        return false;
+    }
     let code = u32::from(character);
     let mut canvas = Canvas {
         width,
@@ -325,12 +461,12 @@ pub fn draw(character: char, width: u32, height: u32, light: u32, out: &mut [u8]
         0x2500..=0x254B => lines(&mut canvas, LIGHT_HEAVY_ARMS, code - 0x2500),
         0x2550..=0x256C => lines(&mut canvas, DOUBLE_ARMS, code - 0x2550),
         0x2574..=0x257F => lines(&mut canvas, SHORT_ARMS, code - 0x2574),
-        0x256D..=0x2570 => canvas.arc(code, light),
+        0x256D..=0x2570 => canvas.arc(ARCS[(code - 0x256D) as usize], light),
         0x2571..=0x2573 => canvas.diagonals(code, light),
         0x2580..=0x2595 => canvas.block(code),
         0x2596..=0x259F => canvas.quadrants(QUADRANTS[(code - 0x2596) as usize]),
         0xE0B0..=0xE0B3 => canvas.powerline(code, light),
-        _ => return false,
+        _ => canvas.branch(code, light),
     }
     true
 }
@@ -497,6 +633,83 @@ mod tests {
         assert_eq!(alpha(&triangle, 0, HEIGHT / 2), 255);
         assert_ne!(alpha(&triangle, WIDTH - 1, HEIGHT / 2), 0);
         assert_eq!(alpha(&triangle, WIDTH - 1, 0), 0);
+    }
+
+    /// Whether the symbol's ink meets the middle of the top, right, bottom and left edges.
+    fn edges(pixels: &[u8]) -> [bool; 4] {
+        let (x, y) = (band(WIDTH, LINE).0, band(HEIGHT, LINE).0);
+        [(x, 0), (WIDTH - 1, y), (x, HEIGHT - 1), (0, y)].map(|(x, y)| alpha(pixels, x, y) == 255)
+    }
+
+    #[test]
+    fn branch_lines_meet_the_edges_they_join() {
+        for (character, expected) in [
+            ('\u{F5D0}', [false, true, false, true]),
+            ('\u{F5D1}', [true, false, true, false]),
+            ('\u{F5D6}', [false, true, true, false]),
+            ('\u{F5D7}', [false, false, true, true]),
+            ('\u{F5D8}', [true, true, false, false]),
+            ('\u{F5D9}', [true, false, false, true]),
+            ('\u{F5DA}', [true, true, true, false]),
+            ('\u{F5DF}', [true, false, true, true]),
+            ('\u{F5E0}', [false, true, true, true]),
+            ('\u{F5E5}', [true, true, false, true]),
+            ('\u{F5E6}', [true; 4]),
+            ('\u{F5ED}', [true; 4]),
+        ] {
+            assert_eq!(edges(&drawn(character)), expected, "{character:?}");
+        }
+    }
+
+    #[test]
+    fn an_arc_leaves_the_line_it_joins_whole() {
+        let (start, end) = band(HEIGHT, LINE);
+        let line = drawn('\u{F5D0}');
+        for character in "\u{F5E0}\u{F5E1}\u{F5E3}\u{F5E4}\u{F5E8}\u{F5E9}\u{F5EC}\u{F5ED}".chars()
+        {
+            let pixels = drawn(character);
+            for (x, y) in (start..end).flat_map(|y| (0..WIDTH).map(move |x| (x, y))) {
+                assert_eq!(
+                    alpha(&pixels, x, y),
+                    alpha(&line, x, y),
+                    "{character:?} at {x}, {y}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn fading_lines_are_solid_at_one_end_only() {
+        for (character, solid, faded) in [
+            ('\u{F5D2}', (0, HEIGHT / 2), (WIDTH - 1, HEIGHT / 2)),
+            ('\u{F5D3}', (WIDTH - 1, HEIGHT / 2), (0, HEIGHT / 2)),
+            ('\u{F5D4}', (WIDTH / 2, 0), (WIDTH / 2, HEIGHT - 1)),
+            ('\u{F5D5}', (WIDTH / 2, HEIGHT - 1), (WIDTH / 2, 0)),
+        ] {
+            let pixels = drawn(character);
+            assert!(alpha(&pixels, solid.0, solid.1) > 230, "{character:?}");
+            assert!(alpha(&pixels, faded.0, faded.1) < 25, "{character:?}");
+        }
+    }
+
+    #[test]
+    fn commits_are_filled_or_hollow_and_join_only_the_lines_above_and_below() {
+        // The circle spans the cell's width, so lines to the sides don't show.
+        let (above, below) = ([5, 6, 9, 10, 11, 12, 14, 15], [4, 6, 7, 8, 11, 12, 13, 15]);
+        for index in 0..16 {
+            for (hollow, code) in [(false, 0xF5EE), (true, 0xF5EF)] {
+                let code = code + 2 * index;
+                let pixels = drawn(char::from_u32(code).unwrap());
+                let middle = alpha(&pixels, WIDTH / 2, HEIGHT / 2);
+                assert_eq!(middle, if hollow { 0 } else { 255 }, "U+{code:X}");
+                let [top, _, bottom, _] = edges(&pixels);
+                assert_eq!(
+                    (top, bottom),
+                    (above.contains(&index), below.contains(&index)),
+                    "U+{code:X}"
+                );
+            }
+        }
     }
 
     #[test]

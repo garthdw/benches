@@ -9,13 +9,14 @@ use libghostty_vt::effect::{
     ClipboardWriteError, ConformanceLevel, DesktopNotification, DeviceAttributeFeature,
     DeviceAttributes, DeviceType, PrimaryDeviceAttributes, ProgramStatus, ProgramStatusKind,
     ProgramStatusState, ProgressReport, ProgressState, Replied, SecondaryDeviceAttributes,
-    SemanticPrompt, SemanticPromptKind, TertiaryDeviceAttributes,
+    SemanticPrompt, SemanticPromptKind, TertiaryDeviceAttributes, UnknownSequence,
 };
 use libghostty_vt::report::{ColorScheme, SizeReportSize};
 
 use crate::LogErr;
 use crate::clipboard::ClipboardRequest;
 use crate::config::{ClipboardAccess, TerminalSettings, Theme};
+use crate::glyph_protocol::{self, Glyphs};
 use crate::protocol::{Event, ProgramState, Progress, ProgressKind};
 use crate::terminal_input::paste_text;
 
@@ -97,6 +98,7 @@ pub(crate) struct SessionEffects {
     pasted: String,
     pub render_hold: Option<RenderHold>,
     pub reported: Reported,
+    pub glyphs: Glyphs,
     /// The state of OSC 7501's root record, which is the program as a whole.
     pub program_state: Option<ProgramState>,
     /// The shell was asked to draw its prompt again and hasn't yet.
@@ -117,6 +119,7 @@ impl SessionEffects {
             pasted: String::new(),
             render_hold: None,
             reported: Reported::default(),
+            glyphs: Glyphs::default(),
             program_state: None,
             redrawing_prompt: false,
         };
@@ -145,6 +148,7 @@ impl SessionEffects {
 
     /// Enquiry (ENQ) is left unregistered, so it goes unanswered, as in Ghostty.
     pub fn install(self, terminal: &mut Terminal<'_>) -> Result<()> {
+        terminal.set_unknown_max_bytes(Some(glyph_protocol::MAX_MESSAGE))?;
         terminal
             .register_effects(self)?
             .with_on_pty_write()?
@@ -162,7 +166,8 @@ impl SessionEffects {
             .with_on_xtversion()?
             .with_on_color_scheme()?
             .with_on_size()?
-            .with_on_reset()?;
+            .with_on_reset()?
+            .with_on_unknown_sequence()?;
         Ok(())
     }
 
@@ -313,6 +318,19 @@ impl effect::OnReset for SessionEffects {
         self.reported.pwd_changed = true;
         self.commands = CommandTimer::default();
         self.program_state = None;
+        glyph_protocol::clear(&mut self.glyphs);
+    }
+}
+
+impl effect::OnUnknownSequence for SessionEffects {
+    fn on_unknown_sequence<'t>(&mut self, _: &'t Terminal<'_>, sequence: UnknownSequence<'t>) {
+        if let UnknownSequence::Apc { content, .. } = sequence
+            && let Some(message) = glyph_protocol::message(content)
+            && let Some(reply) =
+                glyph_protocol::receive(&mut self.glyphs, &String::from_utf8_lossy(message))
+        {
+            self.pty.send(reply.into_bytes()).log_err("queue PTY reply");
+        }
     }
 }
 
@@ -421,6 +439,7 @@ impl effect::OnSize for SessionEffects {
 mod tests {
     use super::*;
     use crate::config::Config;
+    use crate::glyph_protocol::Claim;
     use crate::grid::new_terminal;
 
     fn settings(theme: Theme, read: ClipboardAccess, write: ClipboardAccess) -> TerminalSettings {
@@ -512,6 +531,38 @@ mod tests {
             replies.try_iter().flatten().collect::<Vec<_>>(),
             b"\x1b[48;30;100;600;1000t"
         );
+    }
+
+    #[test]
+    fn a_program_registers_glyphs_until_the_terminal_is_reset() {
+        let allow = ClipboardAccess::Allow;
+        let (mut terminal, replies) = session(&settings(Theme::default(), allow, allow));
+        let mut claim = Claim::default();
+        let mut send = |output: &str| {
+            let mut output = output.as_bytes().to_vec();
+            claim.claim(&mut output);
+            terminal.vt_write(&output);
+            let replies: Vec<u8> = replies.try_iter().flatten().collect();
+            let glyphs = SessionEffects::of(&mut terminal).unwrap().glyphs.len();
+            (String::from_utf8(replies).unwrap(), glyphs)
+        };
+        // A program takes a device attributes reply that comes first to mean there is no support.
+        let (reply, _) = send("\x1b_25a1;s\x1b\\\x1b[c");
+        assert_eq!(reply, "\x1b_25a1;s;fmt=vg,glyf\x1b\\\x1b[?62;22;52c");
+        let register =
+            |payload: &str| format!("\x1b_25a1;r;cp=100000;fmt=vg;vb=0,0,9,9;{payload}\x1b\\");
+        // The longest payload, in outputs as long as a PTY gives.
+        let longest = format!("fill=nonzero,fg:M0 0{}", " ".repeat(32 * 1024 - 20));
+        let longest = register(&longest);
+        let (start, rest) = longest.split_at(1000);
+        assert_eq!(send(start), (String::new(), 0));
+        assert_eq!(
+            send(rest),
+            ("\x1b_25a1;r;cp=100000;status=0\x1b\\".to_owned(), 1)
+        );
+        let (reply, _) = send(&register(&"M".repeat(200_000)));
+        assert!(reply.contains("reason=payload_too_large"), "{reply}");
+        assert_eq!(send("\x1bc"), (String::new(), 0));
     }
 
     #[test]

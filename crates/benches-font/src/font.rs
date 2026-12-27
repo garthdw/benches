@@ -1,6 +1,8 @@
 pub mod constraint;
+pub mod glyph;
 mod nerd_font_table;
 pub mod sprite;
+mod vg;
 
 // With the `swash` feature on macOS, tests still build CoreText to compare the two.
 #[cfg(all(target_os = "macos", any(test, not(feature = "swash"))))]
@@ -526,6 +528,22 @@ impl Font {
         Some(glyph_kind(out))
     }
 
+    /// `glyph` as `rasterize` gives text, with the foreground for one that mixes it with colours of
+    /// its own.
+    pub fn rasterize_registered(
+        &self,
+        glyph: &glyph::Glyph,
+        foreground: [u8; 3],
+        cells: u32,
+        out: &mut Vec<u8>,
+    ) -> Option<GlyphKind> {
+        let (width, height) = (self.cell_width * cells, self.cell_height);
+        out.clear();
+        out.resize((width * height * 4) as usize, 0);
+        let baseline = f64::from(height) - self.baseline;
+        glyph.draw(foreground, (width, height), baseline as f32, out)
+    }
+
     /// Fits a constrained glyph's ink to the box its constraint gives it, or `None` for no ink.
     fn constrained(&self, constraint: Constraint, ink: Bounds, cells: u32) -> Option<Placement> {
         if ink.width <= 0.0 || ink.height <= 0.0 {
@@ -583,13 +601,7 @@ impl Font {
                 && !is_private_use(character)
                 && character.len_utf16() == 1
                 && Os::glyph(&self.faces[0], character).is_some()
-                && !sprite::draw(
-                    character,
-                    self.cell_width,
-                    self.cell_height,
-                    self.line_thickness,
-                    &mut vec![0; (self.cell_width * self.cell_height * 4) as usize],
-                )
+                && !sprite::draws(character)
         })
     }
 
