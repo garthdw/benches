@@ -75,6 +75,8 @@ pub struct Config {
     pub option_as_alt: OptionAsAlt,
     /// `undo-timeout`: how long a closed tab's process runs on, so that it can be reopened.
     pub undo_timeout: Duration,
+    /// `window-close-tab-focus`: the side of a closed tab that the next one shown is on.
+    pub close_tab_focus: Side,
     /// `cursor-click-to-move`: move the shell's cursor to a click at its prompt.
     pub click_to_move: bool,
     /// `mouse-hide-while-typing`: hide the pointer over a terminal from a key until it moves.
@@ -245,6 +247,7 @@ impl Default for Config {
             cursor_style: CursorShape::Block,
             cursor_blink: false,
             undo_timeout: DEFAULT_UNDO_TIMEOUT,
+            close_tab_focus: Side::Right,
             click_to_move: true,
             option_as_alt: OptionAsAlt::Both(true),
             hide_pointer_while_typing: false,
@@ -283,6 +286,11 @@ const GHOSTTY_KEYS: &[(&str, &str, Merge)] = &[
         Merge::Last,
     ),
     ("undo-timeout", "undo-timeout", Merge::Last),
+    (
+        "window-close-tab-focus",
+        "window-close-tab-focus",
+        Merge::Last,
+    ),
     ("clipboard-read", "clipboard-read", Merge::Last),
     ("clipboard-write", "clipboard-write", Merge::Last),
     ("selection-word-chars", "selection-word-chars", Merge::Last),
@@ -471,6 +479,10 @@ struct File {
     /// `0s` ends it at once. Falls back to Ghostty's setting, then `5s`.
     #[serde(rename = "undo-timeout")]
     undo_timeout: Option<String>,
+    /// Which tab shows after the selected one closes: the one on its `"left"` or `"right"`, or
+    /// the other if there is none. Falls back to Ghostty's setting, then `"right"`.
+    #[serde(rename = "window-close-tab-focus")]
+    window_close_tab_focus: Option<Side>,
     /// Whether programs may read the clipboard through OSC 52: `allow`, `deny` or `ask`
     /// (the default). Falls back to Ghostty's setting.
     #[serde(rename = "clipboard-read")]
@@ -738,6 +750,9 @@ fn default_config_text() -> String {
          # How long a closed tab can be reopened, its process running on; unset uses Ghostty's,\n\
          # then \"5s\".\n\
          # undo-timeout = \"1m\"\n\
+         # Which tab closing the selected one shows, the one on its \"left\" or \"right\"; unset\n\
+         # uses Ghostty's, then \"right\".\n\
+         # window-close-tab-focus = \"left\"\n\
          # Whether programs may read or set the clipboard through OSC 52: \"allow\", \"deny\" or\n\
          # \"ask\". Unset uses Ghostty's, then \"ask\" for reads and \"allow\" for writes.\n\
          # clipboard-read = \"ask\"\n\
@@ -1048,6 +1063,7 @@ impl Config {
                 duration_text(finish_after.unwrap_or(DEFAULT_COMMAND_FINISH_AFTER))
             }
             "undo-timeout" => duration_text(self.undo_timeout),
+            "window-close-tab-focus" => name(self.close_tab_focus)?,
             "clipboard-read" => name(self.clipboard_read)?,
             "clipboard-write" => name(self.clipboard_write)?,
             "selection-word-chars" => self.selection_word_chars.iter().skip(1).collect(),
@@ -1189,6 +1205,13 @@ impl Config {
             undo_timeout: from
                 .text("undo-timeout", file.undo_timeout, parse_duration)
                 .unwrap_or(defaults.undo_timeout),
+            close_tab_focus: from
+                .value(
+                    "window-close-tab-focus",
+                    file.window_close_tab_focus,
+                    parse_name,
+                )
+                .unwrap_or(defaults.close_tab_focus),
             clipboard_read: from
                 .value("clipboard-read", file.clipboard_read, parse_name)
                 .unwrap_or(defaults.clipboard_read),
@@ -2193,6 +2216,21 @@ mod tests {
                 usize::MAX
             )
         );
+    }
+
+    #[test]
+    fn close_tab_focus_reads_ghostty_and_config_toml_replaces_it() {
+        let focus = |config: Option<&str>, ghostty: Option<&str>| {
+            let (_root, paths) = paths(config, ghostty);
+            Config::load(&paths, Config::default()).0.close_tab_focus
+        };
+        let ghostty = Some("window-close-tab-focus = left\n");
+        assert_eq!(focus(None, None), Side::Right);
+        assert_eq!(focus(None, ghostty), Side::Left);
+        let config = Some("window-close-tab-focus = \"right\"\n");
+        assert_eq!(focus(config, ghostty), Side::Right);
+        let invalid = Some("window-close-tab-focus = up\n");
+        assert_eq!(focus(None, invalid), Side::Right);
     }
 
     #[test]

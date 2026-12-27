@@ -310,6 +310,19 @@ fn own_settings() -> Vec<Group> {
         },
         Group {
             page: Page::General,
+            title: "Closing tabs".to_owned(),
+            settings: vec![setting(
+                "window-close-tab-focus",
+                "After closing a tab, show",
+                "Closing a split pane shows the rest of the split.",
+                choice(&[
+                    ("left", "The tab on its left"),
+                    ("right", "The tab on its right"),
+                ]),
+            )],
+        },
+        Group {
+            page: Page::General,
             title: "Commands".to_owned(),
             settings: vec![
                 setting(

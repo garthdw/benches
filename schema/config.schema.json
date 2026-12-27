@@ -359,6 +359,17 @@
         "null"
       ]
     },
+    "window-close-tab-focus": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Side"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "Which tab shows after the selected one closes: the one on its `\"left\"` or `\"right\"`, or\nthe other if there is none. Falls back to Ghostty's setting, then `\"right\"`."
+    },
     "working-directory": {
       "description": "The folder new projects start in: an absolute path, `~/...`, `home`, or `inherit` (the\nfolder Benches was launched from, which is home unless that was a terminal). Falls back to\nGhostty's `working-directory`, then home.",
       "type": [

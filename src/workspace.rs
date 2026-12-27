@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 use crate::panel::Dock;
 use crate::session::{Attention, Retarget, Session};
 use crate::split::{Edge, Layout};
+use benches_core::config::Side;
 use benches_core::grid::Grid;
 use benches_core::protocol::{ProgramState, Progress, Visibility};
 
@@ -527,15 +528,24 @@ impl Workspace {
         }
     }
 
-    /// Closes the tab running `session`, and the project with its last tab. Its process runs on
-    /// until `expire_closed_tabs` drops it, so that `reopen_tab` can bring it back.
-    pub fn close_tab(&mut self, session: u64) {
+    /// Closes the tab running `session`, and the project with its last tab. If it was the selected
+    /// one, what it was split with takes its place, else the tab on its `focus` side. Its process
+    /// runs on until `expire_closed_tabs` drops it, so that `reopen_tab` can bring it back.
+    pub fn close_tab(&mut self, session: u64, focus: Side) {
         let Some((project_index, Slot::Tab(tab_index))) = self.locate(session) else {
             return;
         };
         let split = (self.projects.get(project_index))
             .and_then(|project| project.split_of(session))
             .cloned();
+        // `detach_tab` selects the tab on the right of a selected one.
+        if focus == Side::Left
+            && split.is_none()
+            && let Some(project) = self.projects.get_mut(project_index)
+            && project.active_tab == tab_index
+        {
+            project.active_tab = tab_index.saturating_sub(1);
+        }
         let Some(project) = self.detach_tab(session) else {
             return;
         };
@@ -1202,7 +1212,7 @@ mod tests {
 
     fn close_active_tab(workspace: &mut Workspace) {
         let session = workspace.active_tab().unwrap().session.id();
-        workspace.close_tab(session);
+        workspace.close_tab(session, Side::Right);
     }
 
     fn active_title(workspace: &Workspace) -> Option<&str> {
@@ -1366,6 +1376,47 @@ mod tests {
         assert!(!workspace.can_reopen_tab());
         workspace.reopen_tab();
         assert_eq!(titles(&workspace), ["claude", "shell"]);
+    }
+
+    #[test]
+    fn closing_the_selected_tab_selects_the_one_on_the_chosen_side() {
+        let closed = |selected: usize, closing: usize, focus| {
+            let mut workspace = workspace();
+            workspace.select_project(0);
+            workspace.add_tab(tab("vim"));
+            workspace.select_tab(selected);
+            let session = workspace.projects[0].tabs[closing].session.id();
+            workspace.close_tab(session, focus);
+            active_title(&workspace).map(str::to_owned)
+        };
+        for (selected, closing, focus, shown) in [
+            (1, 1, Side::Right, "vim"),
+            (1, 1, Side::Left, "claude"),
+            (0, 0, Side::Left, "shell"),
+            (2, 2, Side::Right, "shell"),
+            (1, 0, Side::Left, "shell"),
+            (1, 2, Side::Left, "shell"),
+        ] {
+            assert_eq!(
+                closed(selected, closing, focus).as_deref(),
+                Some(shown),
+                "closing {closing} with {selected} selected, to the {focus:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn closing_a_split_tab_selects_what_it_was_split_with() {
+        let mut workspace = workspace();
+        workspace.select_project(0);
+        workspace.add_tab(tab("vim"));
+        let ids: Vec<_> = (workspace.projects[0].tabs.iter())
+            .map(|tab| tab.session.id())
+            .collect();
+        workspace.split_tab(ids[2], ids[1], Edge::Right);
+        workspace.select_tab(1);
+        workspace.close_tab(ids[1], Side::Left);
+        assert_eq!(active_title(&workspace), Some("vim"));
     }
 
     #[test]
