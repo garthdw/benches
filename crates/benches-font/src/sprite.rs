@@ -46,6 +46,16 @@ const SHORT_ARMS: &[u8] = concat!(
 /// Quadrants of U+2596–259F, as bits: 1 upper left, 2 upper right, 4 lower left, 8 lower right.
 const QUADRANTS: [u8; 10] = [4, 8, 1, 13, 9, 7, 11, 2, 6, 14];
 
+/// The way from the middle of a cell to the two edges an arc joins: 1 is right or down.
+type Corner = (f32, f32);
+const RIGHT_DOWN: Corner = (1.0, 1.0);
+const LEFT_DOWN: Corner = (-1.0, 1.0);
+const LEFT_UP: Corner = (-1.0, -1.0);
+const RIGHT_UP: Corner = (1.0, -1.0);
+
+/// U+256D–2570.
+const ARCS: [Corner; 4] = [RIGHT_DOWN, LEFT_DOWN, LEFT_UP, RIGHT_UP];
+
 /// The start and end of a run `thickness` long, centred in `length`.
 fn band(length: u32, thickness: u32) -> (u32, u32) {
     let start = length.saturating_sub(thickness) / 2;
@@ -194,13 +204,7 @@ impl Canvas<'_> {
         }
     }
 
-    fn arc(&mut self, code: u32, light: u32) {
-        let (sign_x, sign_y) = match code {
-            0x256D => (1.0, 1.0),
-            0x256E => (-1.0, 1.0),
-            0x256F => (-1.0, -1.0),
-            _ => (1.0, -1.0),
-        };
+    fn arc(&mut self, (sign_x, sign_y): Corner, light: u32) {
         let (width, half) = (self.width as f32, light as f32 / 2.0);
         let center_x = band(self.width, light).0 as f32 + half;
         let center_y = band(self.height, light).0 as f32 + half;
@@ -325,7 +329,7 @@ pub fn draw(character: char, width: u32, height: u32, light: u32, out: &mut [u8]
         0x2500..=0x254B => lines(&mut canvas, LIGHT_HEAVY_ARMS, code - 0x2500),
         0x2550..=0x256C => lines(&mut canvas, DOUBLE_ARMS, code - 0x2550),
         0x2574..=0x257F => lines(&mut canvas, SHORT_ARMS, code - 0x2574),
-        0x256D..=0x2570 => canvas.arc(code, light),
+        0x256D..=0x2570 => canvas.arc(ARCS[(code - 0x256D) as usize], light),
         0x2571..=0x2573 => canvas.diagonals(code, light),
         0x2580..=0x2595 => canvas.block(code),
         0x2596..=0x259F => canvas.quadrants(QUADRANTS[(code - 0x2596) as usize]),
