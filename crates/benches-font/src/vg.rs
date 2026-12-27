@@ -15,18 +15,17 @@ const MAX_LENGTH: f64 = 64.0;
 /// The most a matrix may stretch or shrink a length by.
 const MAX_STRETCH: f64 = 4096.0;
 
-/// The viewBox, and the side of it that the limits are measured in (§8.9.5).
-#[derive(Clone, Copy)]
-pub(crate) struct ViewBox {
+/// A rectangle in a glyph's coordinates, with `y` pointing down.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Extent {
     pub x: f32,
     pub y: f32,
     pub width: f32,
     pub height: f32,
-    pub size: f32,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) enum Colour {
+#[derive(Clone, Copy)]
+enum Colour {
     /// The cell's foreground, with an alpha.
     Foreground(f32),
     Fixed([u8; 4]),
@@ -51,113 +50,10 @@ impl Colour {
     }
 }
 
-#[derive(Debug, PartialEq)]
-pub(crate) enum Axis {
-    Linear([f32; 4]),
-    /// The focal circle, then the outer one, each as centre and radius.
-    Radial([f32; 6]),
-}
-
-#[derive(Debug, PartialEq)]
-pub(crate) enum Paint {
-    Solid(Colour),
-    Gradient {
-        axis: Axis,
-        /// As SVG's `spreadMethod`.
-        spread: &'static str,
-        matrix: Transform,
-        stops: Vec<(f32, Colour)>,
-    },
-}
-
-impl Paint {
-    pub fn colours(&self) -> impl Iterator<Item = Colour> {
-        let (solid, stops) = match self {
-            Self::Solid(colour) => (Some(*colour), [].as_slice()),
-            Self::Gradient { stops, .. } => (None, stops.as_slice()),
-        };
-        solid
-            .into_iter()
-            .chain(stops.iter().map(|&(_, colour)| colour))
-    }
-
-    /// The gradient's element, if it is one, and the attributes that paint `property` with it.
-    fn svg(&self, property: &str, id: &str) -> (String, String) {
-        let (axis, spread, matrix, stops) = match self {
-            Self::Solid(colour) => return (String::new(), colour.attributes(property)),
-            Self::Gradient {
-                axis,
-                spread,
-                matrix,
-                stops,
-            } => (axis, spread, matrix, stops),
-        };
-        let (element, geometry) = match axis {
-            Axis::Linear([x1, y1, x2, y2]) => (
-                "linearGradient",
-                format!(r#"x1="{x1}" y1="{y1}" x2="{x2}" y2="{y2}""#),
-            ),
-            Axis::Radial([fx, fy, focal_radius, cx, cy, radius]) => {
-                // SVG moves a focal point into the circle and paints a circle with no radius
-                // flat. The protocol does neither, and any radius above zero avoids both.
-                let [focal_radius, radius] =
-                    [focal_radius, radius].map(|radius| radius.max(f32::MIN_POSITIVE));
-                (
-                    "radialGradient",
-                    format!(
-                        r#"fx="{fx}" fy="{fy}" fr="{focal_radius}" cx="{cx}" cy="{cy}" r="{radius}""#
-                    ),
-                )
-            }
-        };
-        let stops: String = stops
-            .iter()
-            .map(|(offset, colour)| {
-                format!(r#"<stop offset="{offset}" {}/>"#, colour.attributes("stop"))
-            })
-            .collect();
-        let matrix = svg_matrix(*matrix);
-        let gradient = format!(
-            r#"<{element} id="{id}" gradientUnits="userSpaceOnUse" {geometry} spreadMethod="{spread}" gradientTransform="{matrix}">{stops}</{element}>"#
-        );
-        (gradient, format!(r#"{property}="url(#{id})""#))
-    }
-}
-
-/// A stroke's style, in the words that SVG shares with the payload.
-#[derive(Debug, PartialEq)]
-pub(crate) struct Stroke {
-    width: f32,
-    cap: &'static str,
-    join: &'static str,
-    miter_limit: f32,
-}
-
-#[derive(Debug, PartialEq)]
-pub(crate) enum Kind {
-    /// With SVG's `fill-rule`.
-    Fill(&'static str, Paint),
-    Stroke(Stroke, Paint),
-    /// Hides the next layers, this many, outside the path.
-    Clip(usize, &'static str),
-}
-
-#[derive(Debug, PartialEq)]
-pub(crate) struct Layer {
-    pub kind: Kind,
-    /// From the path's coordinates to the viewBox's.
-    pub matrix: Transform,
-    /// SVG path data, empty when it draws nothing.
-    pub path: String,
-}
-
-impl Layer {
-    pub fn paint(&self) -> Option<&Paint> {
-        match &self.kind {
-            Kind::Fill(_, paint) | Kind::Stroke(_, paint) => Some(paint),
-            Kind::Clip(..) => None,
-        }
-    }
+struct Layer {
+    svg: String,
+    /// How many of the layers after it are clipped to it, if it is a clip.
+    clips: Option<usize>,
 }
 
 fn svg_matrix(matrix: Transform) -> String {
@@ -172,58 +68,9 @@ fn svg_matrix(matrix: Transform) -> String {
     format!("matrix({xx} {xy} {yx} {yy} {x} {y})")
 }
 
-/// The layers as SVG elements, in the coordinates of the viewBox.
-pub(crate) fn svg(layers: &[Layer]) -> String {
-    let mut svg = String::new();
-    let mut clip: Option<(usize, String)> = None;
-    for (index, layer) in layers.iter().enumerate() {
-        let id = format!("l{index}");
-        let path = format!(
-            r#"d="{}" transform="{}""#,
-            layer.path,
-            svg_matrix(layer.matrix)
-        );
-        let (paint, attributes) = match &layer.kind {
-            Kind::Clip(count, rule) => {
-                svg +=
-                    &format!(r#"<clipPath id="{id}"><path clip-rule="{rule}" {path}/></clipPath>"#);
-                clip = Some((index + count, id));
-                continue;
-            }
-            Kind::Fill(rule, paint) => {
-                let (paint, fill) = paint.svg("fill", &id);
-                (paint, format!(r#"fill-rule="{rule}" {fill}"#))
-            }
-            Kind::Stroke(stroke, paint) => {
-                let (paint, colour) = paint.svg("stroke", &id);
-                let Stroke {
-                    width,
-                    cap,
-                    join,
-                    miter_limit,
-                } = stroke;
-                (
-                    paint,
-                    format!(
-                        r#"fill="none" {colour} stroke-width="{width}" stroke-linecap="{cap}" stroke-linejoin="{join}" stroke-miterlimit="{miter_limit}""#
-                    ),
-                )
-            }
-        };
-        svg += &paint;
-        let element = format!("<path {attributes} {path}/>");
-        // On a group, as a path's own clip would go through its matrix too.
-        svg += &match &clip {
-            Some((last, clip)) if index <= *last => {
-                format!(r#"<g clip-path="url(#{clip})">{element}</g>"#)
-            }
-            _ => element,
-        };
-    }
-    svg
-}
-
-pub(crate) fn parse(payload: &str, view: ViewBox) -> Result<Vec<Layer>> {
+/// The payload as SVG elements, in the coordinates of `view`, with the foreground as
+/// `currentColor`. The limits are measured in `size` (§8.9.5).
+pub(crate) fn parse(payload: &str, view: Extent, size: f32) -> Result<String> {
     if !payload.bytes().all(|byte| (0x20..=0x7E).contains(&byte)) {
         return Err(Rejection::MalformedPayload);
     }
@@ -232,45 +79,70 @@ pub(crate) fn parse(payload: &str, view: ViewBox) -> Result<Vec<Layer>> {
     }
     let mut budget = Budget {
         view,
+        size,
         segments: 0,
         length: 0.0,
     };
     let layers = payload
         .split('|')
-        .map(|layer| parse_layer(layer, &mut budget))
+        .enumerate()
+        .map(|(index, layer)| parse_layer(&layer_id(index), layer, &mut budget))
         .collect::<Result<Vec<_>>>()?;
+    let mut svg = String::new();
+    let mut clipped = 0..0;
     for (index, layer) in layers.iter().enumerate() {
-        if let Kind::Clip(count, _) = layer.kind {
-            let clipped = layers.get(index + 1..index + 1 + count);
-            if clipped.is_none_or(|clipped| clipped.iter().any(|layer| layer.paint().is_none())) {
+        if let Some(count) = layer.clips {
+            clipped = index + 1..index + 1 + count;
+            let covered = layers.get(clipped.clone());
+            if covered.is_none_or(|covered| covered.iter().any(|layer| layer.clips.is_some())) {
                 return Err(Rejection::MalformedPayload);
             }
         }
+        if clipped.contains(&index) {
+            // On a group, as a path's own clip would go through its matrix too.
+            let clip = layer_id(clipped.start - 1);
+            svg += &format!(r#"<g clip-path="url(#{clip})">{}</g>"#, layer.svg);
+        } else {
+            svg += &layer.svg;
+        }
     }
-    Ok(layers)
+    Ok(svg)
 }
 
-fn parse_layer(layer: &str, budget: &mut Budget) -> Result<Layer> {
+fn layer_id(index: usize) -> String {
+    format!("l{index}")
+}
+
+fn parse_layer(id: &str, layer: &str, budget: &mut Budget) -> Result<Layer> {
     let (header, data) = layer.split_once(':').ok_or(Rejection::MalformedPayload)?;
     let (name, header) = header.split_once('=').ok_or(Rejection::MalformedPayload)?;
     let mut header = Scanner::new(header);
-    let kind = match name {
+    let mut gradient = String::new();
+    let mut stroke_width = 0.0;
+    let mut clips = None;
+    let attributes = match name {
         "fill" => {
             let rule = header.fill_rule()?;
             header.expect(b',')?;
-            Kind::Fill(rule, header.paint()?)
+            let paint;
+            (gradient, paint) = header.paint("fill", id)?;
+            format!(r#"fill-rule="{rule}" {paint}"#)
         }
         "stroke" => {
-            let stroke = header.stroke()?;
+            let style;
+            (stroke_width, style) = header.stroke()?;
             header.expect(b',')?;
-            Kind::Stroke(stroke, header.paint()?)
+            let paint;
+            (gradient, paint) = header.paint("stroke", id)?;
+            format!(r#"fill="none" {style} {paint}"#)
         }
         "clip" => {
             let count = (header.word().parse().ok())
                 .filter(|count| (1..MAX_LAYERS).contains(count))
                 .ok_or(Rejection::MalformedPayload)?;
             header.expect(b',')?;
-            Kind::Clip(count, header.fill_rule()?)
+            clips = Some(count);
+            format!(r#"clip-rule="{}""#, header.fill_rule()?)
         }
         _ => return Err(Rejection::MalformedPayload),
     };
@@ -281,15 +153,19 @@ fn parse_layer(layer: &str, budget: &mut Budget) -> Result<Layer> {
         Transform::IDENTITY
     };
     header.end()?;
-    let stroke_width = match &kind {
-        Kind::Stroke(stroke, _) => f64::from(stroke.width) * stretch(matrix).1,
-        _ => 0.0,
-    };
-    if stroke_width > f64::from(budget.view.size) {
+    let stroke_width = f64::from(stroke_width) * stretch(matrix).1;
+    if stroke_width > f64::from(budget.size) {
         return Err(Rejection::MalformedPayload);
     }
     let path = Outline::new(budget, matrix, stroke_width).parse(data)?;
-    Ok(Layer { kind, matrix, path })
+    let matrix = svg_matrix(matrix);
+    let path = format!(r#"<path {attributes} d="{path}" transform="{matrix}"/>"#);
+    let svg = if clips.is_some() {
+        format!(r#"<clipPath id="{id}">{path}</clipPath>"#)
+    } else {
+        gradient + &path
+    };
+    Ok(Layer { svg, clips })
 }
 
 /// The least and most that `matrix` stretches a length by: its singular values.
@@ -425,8 +301,8 @@ impl<'a> Scanner<'a> {
         }
     }
 
-    /// `<width>[/<style>[/<style>]]`.
-    fn stroke(&mut self) -> Result<Stroke> {
+    /// `<width>[/<style>[/<style>]]`, as the width and the attributes that stroke with it.
+    fn stroke(&mut self) -> Result<(f32, String)> {
         let width = self.number()?;
         if width <= 0.0 {
             return Err(Rejection::MalformedPayload);
@@ -457,13 +333,12 @@ impl<'a> Scanner<'a> {
                 return Err(Rejection::MalformedPayload);
             }
         }
-        let (join, miter_limit) = join.unwrap_or(("round", 4.0));
-        Ok(Stroke {
-            width,
-            cap: cap.unwrap_or("round"),
-            join,
-            miter_limit,
-        })
+        let cap = cap.unwrap_or("round");
+        let (join, limit) = join.unwrap_or(("round", 4.0));
+        let style = format!(
+            r#"stroke-width="{width}" stroke-linecap="{cap}" stroke-linejoin="{join}" stroke-miterlimit="{limit}""#
+        );
+        Ok((width, style))
     }
 
     fn colour(&mut self) -> Result<Colour> {
@@ -486,32 +361,42 @@ impl<'a> Scanner<'a> {
         }
     }
 
-    fn paint(&mut self) -> Result<Paint> {
+    /// The gradient's element, named `id`, if it is one, and the attributes that paint `property`.
+    fn paint(&mut self, property: &str, id: &str) -> Result<(String, String)> {
         let rest = self.text.get(self.at..).unwrap_or_default();
         let linear = rest.starts_with("lin(");
         if !linear && !rest.starts_with("rad(") {
-            return self.colour().map(Paint::Solid);
+            return Ok((String::new(), self.colour()?.attributes(property)));
         }
         self.at += "lin(".len();
         self.spaces();
-        let axis = if linear {
-            Axis::Linear(self.numbers()?)
+        let (element, geometry) = if linear {
+            let [x1, y1, x2, y2] = self.numbers()?;
+            (
+                "linearGradient",
+                format!(r#"x1="{x1}" y1="{y1}" x2="{x2}" y2="{y2}""#),
+            )
         } else {
-            Axis::Radial(self.numbers()?)
+            let [fx, fy, focal_radius, cx, cy, radius] = self.numbers()?;
+            if focal_radius < 0.0 || radius < 0.0 {
+                return Err(Rejection::MalformedPayload);
+            }
+            // SVG moves a focal point into the circle and paints a circle with no radius flat. The
+            // protocol does neither, and any radius above zero avoids both.
+            let [focal_radius, radius] =
+                [focal_radius, radius].map(|radius| radius.max(f32::MIN_POSITIVE));
+            (
+                "radialGradient",
+                format!(
+                    r#"fx="{fx}" fy="{fy}" fr="{focal_radius}" cx="{cx}" cy="{cy}" r="{radius}""#
+                ),
+            )
         };
-        if let Axis::Radial([_, _, focal_radius, _, _, radius]) = axis
-            && (focal_radius < 0.0 || radius < 0.0)
-        {
-            return Err(Rejection::MalformedPayload);
-        }
         self.spaces();
         let mut word = self.take_while(|byte| byte.is_ascii_alphabetic());
-        let spread = match word {
-            "pad" => Some("pad"),
-            "reflect" => Some("reflect"),
-            "repeat" => Some("repeat"),
-            _ => None,
-        };
+        let spread = ["pad", "reflect", "repeat"]
+            .into_iter()
+            .find(|&spread| spread == word);
         if spread.is_some() {
             self.spaces();
             word = self.take_while(|byte| byte.is_ascii_alphabetic());
@@ -522,38 +407,42 @@ impl<'a> Scanner<'a> {
             _ => return Err(Rejection::MalformedPayload),
         };
         self.spaces();
-        let mut stops: Vec<(f32, Colour)> = Vec::new();
+        let mut stops = String::new();
+        let (mut count, mut least) = (0, 0.0);
         while self.take(b'/') {
             self.spaces();
             let offset = self.number()?;
             self.expect(b' ')?;
             self.spaces();
-            let least = stops.last().map_or(0.0, |&(offset, _)| offset);
             if !(least..=1.0).contains(&offset) {
                 return Err(Rejection::MalformedPayload);
             }
-            if stops.len() == MAX_STOPS {
+            if count == MAX_STOPS {
                 return Err(Rejection::OutlineTooLarge);
             }
-            stops.push((offset, self.colour()?));
+            let colour = self.colour()?.attributes("stop");
+            stops += &format!(r#"<stop offset="{offset}" {colour}/>"#);
+            (count, least) = (count + 1, offset);
             self.spaces();
         }
         self.expect(b')')?;
-        if stops.len() < 2 {
+        if count < 2 {
             return Err(Rejection::MalformedPayload);
         }
-        Ok(Paint::Gradient {
-            axis,
-            spread: spread.unwrap_or("pad"),
-            matrix,
-            stops,
-        })
+        let spread = spread.unwrap_or("pad");
+        let matrix = svg_matrix(matrix);
+        let gradient = format!(
+            r#"<{element} id="{id}" gradientUnits="userSpaceOnUse" {geometry} spreadMethod="{spread}" gradientTransform="{matrix}">{stops}</{element}>"#
+        );
+        Ok((gradient, format!(r#"{property}="url(#{id})""#)))
     }
 }
 
 /// What the payload's paths have used of its limits (§8.9.5).
 struct Budget {
-    view: ViewBox,
+    view: Extent,
+    /// The side of `view` that the limits are measured in.
+    size: f32,
     segments: u32,
     length: f64,
 }
@@ -591,13 +480,13 @@ impl<'a> Outline<'a> {
 
     /// Counts a segment through `points`, each of which must lie near the viewBox.
     fn count(&mut self, points: &[Point]) -> Result<()> {
-        let view = self.budget.view;
+        let Budget { view, size, .. } = *self.budget;
         let mut length = self.stroke_width;
         let mut previous: Option<Point> = None;
         for &point in points {
             let point = self.matrix.transform_point(point);
             let near = |value: f32, start: f32, extent: f32| {
-                (start - view.size..=start + extent + view.size).contains(&value)
+                (start - size..=start + extent + size).contains(&value)
             };
             if !near(point.x, view.x, view.width) || !near(point.y, view.y, view.height) {
                 return Err(Rejection::OutlineTooLarge);
@@ -609,8 +498,7 @@ impl<'a> Outline<'a> {
         }
         self.budget.segments += 1;
         self.budget.length += length;
-        if self.budget.segments > MAX_SEGMENTS
-            || self.budget.length > MAX_LENGTH * f64::from(view.size)
+        if self.budget.segments > MAX_SEGMENTS || self.budget.length > MAX_LENGTH * f64::from(size)
         {
             return Err(Rejection::OutlineTooLarge);
         }
@@ -837,21 +725,24 @@ impl<'a> Outline<'a> {
 mod tests {
     use super::*;
 
-    const VIEW: ViewBox = ViewBox {
-        x: 0.0,
-        y: 0.0,
-        width: 24.0,
-        height: 24.0,
-        size: 24.0,
-    };
+    fn parsed(payload: &str) -> Result<String> {
+        let view = Extent {
+            x: 0.0,
+            y: 0.0,
+            width: 24.0,
+            height: 24.0,
+        };
+        parse(payload, view, 24.0)
+    }
 
     fn rejected(payload: &str) -> Option<Rejection> {
-        parse(payload, VIEW).err()
+        parsed(payload).err()
     }
 
     fn path(data: &str) -> String {
-        let mut layers = parse(&format!("fill=nonzero,fg:{data}"), VIEW).unwrap();
-        layers.remove(0).path
+        let svg = parsed(&format!("fill=nonzero,fg:{data}")).unwrap();
+        let (_, path) = svg.split_once(r#" d=""#).unwrap();
+        path.split('"').next().unwrap().to_owned()
     }
 
     #[test]
@@ -975,8 +866,7 @@ mod tests {
             layers(129),
             "fill=nonzero,fg:M49 1".into(),
             "fill=nonzero,fg:M1 1e39".into(),
-            "fill=nonzero,fg,m 3 0 0 3 0 0:M20 1"
-                .replace(":M20 1,m 3 0 0 3 0 0", ",m 3 0 0 3 0 0:M20 1"),
+            "fill=nonzero,fg,m 3 0 0 3 0 0:M20 1".into(),
             format!("fill=nonzero,fg:M0 0{}", "H24H0".repeat(33)),
             // The stroke's width counts for every segment.
             format!("stroke=24,fg:M1 1{}", "h0".repeat(64)),

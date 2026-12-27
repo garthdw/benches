@@ -5,13 +5,11 @@ use std::ops::RangeInclusive;
 use std::str::FromStr;
 
 use base64::Engine;
-use base64::alphabet;
-use base64::engine::DecodePaddingMode;
-use base64::engine::general_purpose::{GeneralPurpose, GeneralPurposeConfig};
-use rune_svg::{CompiledSvg, RenderOptions, SvgOptions, Transform};
+use base64::engine::general_purpose::STANDARD_PAD_INDIFFERENT as BASE64;
+use rune_svg::{CompiledSvg, RenderOptions, SvgOptions};
 
 use crate::GlyphKind;
-use crate::vg::{self, Colour, Kind, Layer, Paint, Scanner, ViewBox};
+use crate::vg::{self, Extent, Scanner};
 
 /// The codepoints a program may register, which no font or convention assigns (§4).
 pub const REGISTRATION_BLOCK: RangeInclusive<char> = '\u{100000}'..='\u{1003FF}';
@@ -22,12 +20,6 @@ pub const FORMATS: [&str; 2] = ["vg", "glyf"];
 const MAX_PAYLOAD: usize = 32 * 1024;
 /// 64 KiB at the 12 bytes that a decoded point is counted as (§8.2).
 const MAX_POINTS: usize = 64 * 1024 / 12;
-
-/// Padding is optional, as nothing in the protocol asks for it.
-const BASE64: GeneralPurpose = GeneralPurpose::new(
-    &alphabet::STANDARD,
-    GeneralPurposeConfig::new().with_decode_padding_mode(DecodePaddingMode::Indifferent),
-);
 
 /// Why a registration is refused (§6.2).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -74,13 +66,10 @@ enum Align {
     Baseline,
 }
 
-/// How the glyph's extent is placed in its cells, with `y` pointing down.
+/// How the glyph's extent is placed in its cells.
 #[derive(Debug, PartialEq)]
 struct Placement {
-    x: f32,
-    y: f32,
-    width: f32,
-    height: f32,
+    extent: Extent,
     fit: Fit,
     align: (Align, Align),
     /// Insets as fractions of the span: top, right, bottom, left.
@@ -96,8 +85,8 @@ impl Placement {
         let [top, right, bottom, left] = self.pad;
         let inner_width = width * (1.0 - left - right);
         let inner_height = height * (1.0 - top - bottom);
-        let across = inner_width / self.width;
-        let down = inner_height / self.height;
+        let across = inner_width / self.extent.width;
+        let down = inner_height / self.extent.height;
         let (scale_x, scale_y) = match self.fit {
             Fit::Height => (down, down),
             Fit::Advance => (across, across),
@@ -126,16 +115,16 @@ impl Placement {
         [
             start(
                 align_x,
-                self.x,
-                self.width,
+                self.extent.x,
+                self.extent.width,
                 left * width,
                 inner_width,
                 scale_x,
             ),
             start(
                 align_y,
-                self.y,
-                self.height,
+                self.extent.y,
+                self.extent.height,
                 top * height,
                 inner_height,
                 scale_y,
@@ -156,10 +145,15 @@ fn key<T: FromStr>(keys: Keys<'_>, name: &str, default: T) -> Result<T, Rejectio
     })
 }
 
-/// A pair of alignments as `<h>,<v>`, each `start`, `center` or `end`; `baseline` is the caller's.
-fn align_pair(value: &str) -> Option<(Align, &str)> {
-    let (horizontal, vertical) = value.split_once(',')?;
-    Some((align(horizontal)?, vertical))
+/// `align=<h>,<v>`, whose vertical value `vertical` reads.
+fn align_pair(
+    keys: Keys<'_>,
+    vertical: fn(&str) -> Option<Align>,
+) -> Result<(Align, Align), Rejection> {
+    let value = keys("align").unwrap_or("center,center");
+    (value.split_once(','))
+        .and_then(|(across, down)| Some((align(across)?, vertical(down)?)))
+        .ok_or(Rejection::MalformedPayload)
 }
 
 fn align(value: &str) -> Option<Align> {
@@ -202,17 +196,14 @@ impl Glyph {
         if !(1..=2).contains(&width) {
             return Err(Rejection::MalformedPayload);
         }
-        let (placement, layers) = if format == "vg" {
+        let (placement, elements) = if format == "vg" {
             parse_vg(keys, payload)?
         } else {
             parse_glyf(keys, payload)?
         };
-        let uses = |foreground: bool| {
-            (layers.iter().filter_map(Layer::paint))
-                .flat_map(Paint::colours)
-                .any(|colour| matches!(colour, Colour::Foreground(_)) == foreground)
-        };
-        let colouring = match (uses(true), uses(false)) {
+        // A fixed colour is an attribute of its own, unlike a reference such as `url(#l0)`.
+        let fixed = elements.contains("=\"#");
+        let colouring = match (elements.contains("currentColor"), fixed) {
             (_, false) => Colouring::Foreground,
             (true, true) => Colouring::Mixed,
             (false, true) => Colouring::Fixed,
@@ -221,7 +212,7 @@ impl Glyph {
             width,
             placement,
             colouring,
-            elements: vg::svg(&layers),
+            elements,
         })
     }
 
@@ -264,7 +255,8 @@ impl Glyph {
     }
 }
 
-type Parsed = (Placement, Vec<Layer>);
+/// The placement, and the SVG elements to place.
+type Parsed = (Placement, String);
 
 /// §8.9.
 fn parse_vg(keys: Keys<'_>, payload: &str) -> Result<Parsed, Rejection> {
@@ -288,17 +280,16 @@ fn parse_vg(keys: Keys<'_>, payload: &str) -> Result<Parsed, Rejection> {
         Some("stretch") => Fit::Stretch,
         Some(_) => return Err(malformed),
     };
-    let align = keys("align").map_or(Some((Align::Center, Align::Center)), |value| {
-        let (horizontal, vertical) = align_pair(value)?;
-        Some((horizontal, align(vertical)?))
-    });
-    let placement = Placement {
+    let extent = Extent {
         x,
         y,
         width,
         height,
+    };
+    let placement = Placement {
+        extent,
         fit,
-        align: align.ok_or(malformed)?,
+        align: align_pair(keys, align)?,
         pad: [0.0; 4],
         em: None,
     };
@@ -310,17 +301,7 @@ fn parse_vg(keys: Keys<'_>, payload: &str) -> Result<Parsed, Rejection> {
     } else {
         width.min(height)
     };
-    let layers = vg::parse(
-        payload,
-        ViewBox {
-            x,
-            y,
-            width,
-            height,
-            size,
-        },
-    )?;
-    Ok((placement, layers))
+    Ok((placement, vg::parse(payload, extent, size)?))
 }
 
 /// §8.1 to §8.5, turned over so that `y` points down as in `vg`.
@@ -341,17 +322,12 @@ fn parse_glyf(keys: Keys<'_>, payload: &str) -> Result<Parsed, Rejection> {
         Some("stretch") => Fit::Stretch,
         Some(_) => return Err(malformed),
     };
-    let align = keys("align").map_or(Some((Align::Center, Align::Center)), |value| {
-        let (horizontal, vertical) = align_pair(value)?;
-        let vertical = match vertical {
-            "start" => Align::End,
-            "end" => Align::Start,
-            "baseline" => Align::Baseline,
-            other => align(other)?,
-        };
-        Some((horizontal, vertical))
-    });
-    let align = align.ok_or(malformed)?;
+    let align = align_pair(keys, |value| match value {
+        "start" => Some(Align::End),
+        "end" => Some(Align::Start),
+        "baseline" => Some(Align::Baseline),
+        other => align(other),
+    })?;
     let mut pad = [0.0; 4];
     if let Some(value) = keys("pad") {
         let mut insets = value.split(',').map(f32::from_str);
@@ -379,9 +355,13 @@ fn parse_glyf(keys: Keys<'_>, payload: &str) -> Result<Parsed, Rejection> {
     let declared = ["aw", "lh", "ymin"]
         .into_iter()
         .any(|name| keys(name).is_some());
-    let (x, y, width, height) = if declared {
-        let top = bottom as f32 + line as f32;
-        (0.0, -top, advance as f32, line as f32)
+    let extent = if declared {
+        Extent {
+            x: 0.0,
+            y: -(bottom as f32 + line as f32),
+            width: advance as f32,
+            height: line as f32,
+        }
     } else {
         let bounds = |of: fn(&OutlinePoint) -> f32| {
             let values = || points.iter().flatten().map(of);
@@ -389,24 +369,22 @@ fn parse_glyf(keys: Keys<'_>, payload: &str) -> Result<Parsed, Rejection> {
             (least, values().fold(f32::NEG_INFINITY, f32::max) - least)
         };
         let ((x, width), (y, height)) = (bounds(|point| point.x), bounds(|point| point.y));
-        (x, y, width, height)
+        Extent {
+            x,
+            y,
+            width,
+            height,
+        }
     };
     let placement = Placement {
-        x,
-        y,
-        width,
-        height,
+        extent,
         fit,
         align,
         pad,
         em: (!declared).then_some(em as f32),
     };
-    let layer = Layer {
-        kind: Kind::Fill("nonzero", Paint::Solid(Colour::Foreground(1.0))),
-        matrix: Transform::IDENTITY,
-        path: outline(&points),
-    };
-    Ok((placement, vec![layer]))
+    let path = format!(r#"<path fill="currentColor" d="{}"/>"#, outline(&points));
+    Ok((placement, path))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -539,16 +517,15 @@ fn outline(contours: &[Vec<OutlinePoint>]) -> String {
         let mut control: Option<OutlinePoint> = None;
         let rest = contour.iter().copied().skip(usize::from(first.on_curve));
         for point in rest.chain([start]) {
-            match (control, point.on_curve) {
-                (None, true) => path += &format!("L{} {}", point.x, point.y),
-                (Some(control), true) => {
-                    path += &format!("Q{} {} {} {}", control.x, control.y, point.x, point.y);
-                }
-                (None, false) => {}
-                (Some(control), false) => {
-                    let implied = middle(control, point);
-                    path += &format!("Q{} {} {} {}", control.x, control.y, implied.x, implied.y);
-                }
+            if let Some(control) = control {
+                let to = if point.on_curve {
+                    point
+                } else {
+                    middle(control, point)
+                };
+                path += &format!("Q{} {} {} {}", control.x, control.y, to.x, to.y);
+            } else if point.on_curve {
+                path += &format!("L{} {}", point.x, point.y);
             }
             control = (!point.on_curve).then_some(point);
         }
