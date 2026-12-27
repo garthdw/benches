@@ -19,10 +19,10 @@ pub(crate) const MAX_MESSAGE: usize = 48 * 1024;
 /// The most codepoints a grapheme query may name (§5.1).
 const MAX_GRAPHEME: usize = 32;
 
-/// Keeps the protocol's messages from libghostty, which would store the glyphs without a way to read
-/// them, and accept a version of the protocol that programs no longer speak. With one byte changed,
-/// a message is of a kind that libghostty doesn't know, so it reports it in order with the rest of
-/// the output, whole however the output was split.
+/// Has libghostty report the protocol's messages. It knows an older version of the protocol, so it
+/// drops them without a report while its own support is off, and keeps the glyphs to itself while
+/// that is on. With one byte changed, a message is of a kind that it doesn't know, which it reports
+/// in order with the rest of the output, whole however the output was split.
 #[derive(Default)]
 pub(crate) struct Claim {
     /// How much of `START` the last output ended with.
@@ -66,14 +66,6 @@ pub(crate) fn message(contents: &[u8]) -> Option<&[u8]> {
 /// The glyphs that a session's programs have registered, by codepoint.
 pub type Glyphs = Arc<HashMap<char, Arc<Glyph>>>;
 
-/// Which replies to a message its program wants (§6.1).
-#[derive(Clone, Copy, PartialEq)]
-enum Replies {
-    None,
-    All,
-    Failures,
-}
-
 fn field<'a>(fields: &[&'a str], name: &str) -> Option<&'a str> {
     fields
         .iter()
@@ -100,7 +92,12 @@ pub fn receive(glyphs: &mut Glyphs, message: &str) -> Option<String> {
     let (&verb, fields) = fields.split_first()?;
     match verb {
         "s" => Some(sequence(&format!("s;fmt={}", FORMATS.join(",")))),
-        "q" => Some(sequence(&query(glyphs, fields))),
+        "q" => {
+            let answer = query(glyphs, fields);
+            Some(sequence(
+                answer.as_deref().unwrap_or("q;reason=malformed_query"),
+            ))
+        }
         "r" => {
             let (payload, keys) = fields.split_last().unwrap_or((&"", &[]));
             let registered = in_block(field(keys, "cp")).and_then(|character| {
@@ -143,12 +140,12 @@ fn in_block(cp: Option<&str>) -> Result<char, Rejection> {
 }
 
 fn outcome(verb: &str, keys: &[&str], outcome: Result<(), Rejection>) -> Option<String> {
-    let replies = match field(keys, "reply") {
-        Some("0") => Replies::None,
-        Some("2") => Replies::Failures,
-        _ => Replies::All,
+    let wanted = match field(keys, "reply") {
+        Some("0") => false,
+        Some("2") => outcome.is_err(),
+        _ => true,
     };
-    if replies == Replies::None || (replies == Replies::Failures && outcome.is_ok()) {
+    if !wanted {
         return None;
     }
     // Only what parsed is echoed, so that a program can't have the terminal type its text.
@@ -162,39 +159,35 @@ fn outcome(verb: &str, keys: &[&str], outcome: Result<(), Rejection>) -> Option<
     }))
 }
 
-/// Which sources can draw a codepoint (§5). The fonts are on other threads and slow to search, so
-/// the answer for a character that only they could draw is that it isn't known.
-fn query(glyphs: &Glyphs, fields: &[&str]) -> String {
+/// Which sources can draw a codepoint (§5), or `None` for a malformed query. The fonts are on other
+/// threads and slow to search, so the answer for a character that only they could draw is that it
+/// isn't known.
+fn query(glyphs: &Glyphs, fields: &[&str]) -> Option<String> {
     match (field(fields, "cp"), field(fields, "grapheme")) {
-        (Some(cp), None) => match codepoint(cp) {
-            Some(character) => {
-                let answer = if sprite::draws(character) {
-                    "status=system"
-                } else if !REGISTRATION_BLOCK.contains(&character) {
-                    "reason=unknown"
-                } else if glyphs.contains_key(&character) {
-                    "status=glossary"
-                } else {
-                    "status="
-                };
-                format!("q;cp={:x};{answer}", u32::from(character))
-            }
-            None => "q;reason=malformed_query".to_owned(),
-        },
-        (None, Some(grapheme)) => {
-            let characters: Option<Vec<char>> = grapheme.split(',').map(codepoint).collect();
-            match characters.filter(|characters| characters.len() <= MAX_GRAPHEME) {
-                Some(characters) => {
-                    let echoed: Vec<String> = characters
-                        .into_iter()
-                        .map(|character| format!("{:x}", u32::from(character)))
-                        .collect();
-                    format!("q;grapheme={};reason=unsupported", echoed.join(","))
-                }
-                None => "q;reason=malformed_query".to_owned(),
-            }
+        (Some(cp), None) => {
+            let character = codepoint(cp)?;
+            let answer = if sprite::draws(character) {
+                "status=system"
+            } else if !REGISTRATION_BLOCK.contains(&character) {
+                "reason=unknown"
+            } else if glyphs.contains_key(&character) {
+                "status=glossary"
+            } else {
+                "status="
+            };
+            Some(format!("q;cp={:x};{answer}", u32::from(character)))
         }
-        _ => "q;reason=malformed_query".to_owned(),
+        (None, Some(grapheme)) => {
+            let echoed = (grapheme.split(','))
+                .map(|hex| Some(format!("{:x}", u32::from(codepoint(hex)?))))
+                .collect::<Option<Vec<_>>>()
+                .filter(|characters| characters.len() <= MAX_GRAPHEME)?;
+            Some(format!(
+                "q;grapheme={};reason=unsupported",
+                echoed.join(",")
+            ))
+        }
+        _ => None,
     }
 }
 

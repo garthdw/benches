@@ -7,7 +7,7 @@ weight: 120
 
 # Architecture
 
-Benches is a Cargo workspace. The UI is the root `benches` package, built on [Rune](https://github.com/anomalyco/rune). Terminal emulation is Ghostty's libghostty-vt, which `benches-core` wraps. Core doesn't depend on Rune, so a second frontend could reuse it. Its `Waker` is the same type as Rune's.
+Benches is a Cargo workspace. The UI is the root `benches` package, built on [Rune](https://github.com/anomalyco/rune). Terminal emulation is Ghostty's libghostty-vt, which `benches-core` wraps. Core doesn't depend on Rune's UI, so a second frontend could reuse it. Only `benches-font` uses a part of Rune, its standalone SVG renderer. Its `Waker` is the same type as Rune's.
 
 ## Crates
 
@@ -48,7 +48,7 @@ flowchart TB
 - **`session.rs`** holds the PTY, the process and the `Session` handle. The actor thread itself is in `actor.rs` (`Actor`, `ResizeDebounce`, `Titles`, `Publisher`).
 - **`clipboard.rs`** holds a clipboard read until the UI answers it. libghostty-vt doesn't say whether OSC 52 or OSC 5522 asked, so `ClipboardRequest` works it out from its busy reply, and answers in the same protocol.
 - **`effects.rs`** holds `SessionEffects`, the terminal's one effect handler. It covers the terminal's replies to the program (queries, OSC 52) and what the program reports (title, folder, bell, notifications, progress, OSC 133 commands). The actor drains it after each write.
-- **`glyph_protocol.rs`** answers the Glyph Protocol, with which a program registers its own icons. libghostty-vt implements an older version and doesn't share the glyphs. So `Claim` changes one byte of each message in the output, and libghostty-vt then reports it to `SessionEffects` as an unknown sequence, in order with the rest. Each `Grid` carries the registered glyphs.
+- **`glyph_protocol.rs`** answers the Glyph Protocol, with which a program registers its own icons. libghostty-vt implements an older version, which it leaves off by default. When off, it drops the messages without a report, and when on, it doesn't share the glyphs. So `Claim` changes one byte of each message in the output, and libghostty-vt then reports it to `SessionEffects` as an unknown sequence, in order with the rest. Each `Grid` carries the registered glyphs.
 - **`osc.rs`** finds the OSC sequences in the raw output that the two modules below read, which need what libghostty-vt doesn't report. It makes one pass for all of them, so add a sequence to its `Osc` enum instead of searching the output again.
 - **`pointer_shape.rs`** tracks whether the program picked the pointer's shape (OSC 22). libghostty-vt holds the shape, but not whether a program asked for it. `TerminalInput::pointer_shape` gives the result, and `shape_cursor` in `view.rs` maps it to a cursor.
 - **`prompt_click.rs`** reads how the shell wants to hear of a click at its prompt (`click_events` and `cl` in OSC 133), which libghostty-vt doesn't report. `TerminalInput::click_prompt` acts on it.
