@@ -25,6 +25,8 @@ git ls-remote https://github.com/anomalyco/rune refs/heads/dev        # Rune has
 git ls-remote https://github.com/Uzaaft/libghostty-rs refs/heads/master
 ```
 
+Benches pins libghostty-rs on the `ghostty-main` branch of the fork `garthdw/libghostty-rs`, which builds a Ghostty commit newer than any libghostty-vt release and adds `Terminal::mouse_shift_capture`. Go back to upstream once it builds Ghostty `277bf810` or later and has that getter. Until then, merge upstream's `master` into the branch.
+
 Make blob-less clones in the scratchpad so `git log` and `git diff` between any two revs work:
 
 ```sh
@@ -92,7 +94,7 @@ Benches builds Rune with `default-features = false`, so a feature that leaves Ru
 
 **libghostty-rs.** Update the rev on `libghostty-vt`, then `cargo update -p libghostty-vt`. If `GHOSTTY_COMMIT` moved:
 - Zig: if `minimum_zig_version` changed, update `setup-zig`'s `version:` in `ci.yml` (both jobs) and `release.yml`, "Zig 0.17.x" in `AGENTS.md` and `README.md`, and the Zig note in the `libghostty-vt` skill's `references/terminal.md`.
-- Nerd Font table: if Ghostty's `src/font/nerd_font_tables.zig` changed, build, then run `scripts/nerd-font-table` on the copy in the build folder of the new release (`target/debug/build/libghostty-vt-sys/*/out/src/libghostty-vt-VERSION/src/font/nerd_font_tables.zig`, with `GHOSTTY_VERSION` from `build.rs`), then `cargo fmt`.
+- Nerd Font table: if Ghostty's `src/font/nerd_font_tables.zig` changed, build, then run `scripts/nerd-font-table` on the copy in the build folder of the new release (`target/debug/build/libghostty-vt-sys/*/out/src/ghostty-COMMIT/src/font/nerd_font_tables.zig`, with `GHOSTTY_COMMIT` from `build.rs`; upstream names the folder `libghostty-vt-VERSION`), then `cargo fmt`.
 - Bundled symbols font: if Ghostty's `src/font/res/SymbolsNerdFont-Regular.ttf` changed, copy it to `crates/benches-font/assets/` (it must be the non-Mono font Ghostty embeds).
 - Code ported from Ghostty (`rg -l "Ghostty" src crates --glob '*.rs'` and check the header comments): note upstream changes to the ported originals in the report. Port them only if the user agrees.
 - `notices/`: check the hand-kept entries (Ghostty and the Zig and C libraries linked into libghostty-vt) against Ghostty's `build.zig.zon` dependencies.

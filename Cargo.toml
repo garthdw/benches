@@ -79,7 +79,8 @@ benches-core = { path = "crates/benches-core" }
 benches-font = { path = "crates/benches-font" }
 benches-plugin = { path = "crates/benches-plugin" }
 benches-platform = { path = "crates/benches-platform" }
-libghostty-vt = { git = "https://github.com/Uzaaft/libghostty-rs", rev = "2ebb50de3415da4fe3c473f3a10951347a268c87", features = [
+# A fork whose `ghostty-main` branch builds a Ghostty commit newer than the release upstream pins.
+libghostty-vt = { git = "https://github.com/garthdw/libghostty-rs", rev = "f51b264b8751cd76f0cbd50f036bab9c695c6ac2", features = [
   "png",
   # Builds Ghostty's pinned source with Zig, rather than link an installed libghostty-vt.
   "vendored",

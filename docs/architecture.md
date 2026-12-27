@@ -75,7 +75,7 @@ flowchart TB
 - **`colr.rs`**, ported from Rune, paints COLR v1 glyphs (gradients, transforms, composite layers) through skrifa's paint graph, ahead of swash's sources.
 - The swash faces hold no backend state. The backend owns the font collection, scale context and fallback caches, so every measuring and drawing method takes `&self`. Under `--features swash`, tests also check its metrics and ink against CoreText.
 - **`constraint.rs`** ports Ghostty's `Constraint` and `constrain`: size modes, scale groups, padding and `icon_height`, which `adjust-icon-height` scales. Ghostty's `isSymbol` rule fits symbols that aren't Nerd Font icons, such as arrows, dingbats and pictographs. Its emoji rule comes before both: it scales anything drawn in colour, including flags and ZWJ sequences, to fill its cells, and centres it.
-- **`nerd_font_table.rs`** comes from Ghostty's `nerd_font_tables.zig`, which libghostty-vt's build leaves under `target/*/build/libghostty-vt-sys/*/out/src/libghostty-vt-*/src/font/`. The bundled `crates/benches-font/assets/SymbolsNerdFont-Regular.ttf` must be the non-Mono font that Ghostty embeds, as Ghostty measured the scale groups from its glyph bounds.
+- **`nerd_font_table.rs`** comes from Ghostty's `nerd_font_tables.zig`, which libghostty-vt's build leaves under `target/*/build/libghostty-vt-sys/*/out/src/ghostty-*/src/font/`. The bundled `crates/benches-font/assets/SymbolsNerdFont-Regular.ttf` must be the non-Mono font that Ghostty embeds, as Ghostty measured the scale groups from its glyph bounds.
 - **`sprite.rs`** draws box drawing, blocks, Powerline glyphs and tiling underlines itself, so they meet their neighbours with no seams.
 
 ## Workspace

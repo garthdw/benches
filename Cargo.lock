@@ -904,7 +904,7 @@ checksum = "8cccbe505377e09edd634cc071be482879f2a2c6e8503a71693da34dba924308"
 [[package]]
 name = "libghostty-vt"
 version = "0.2.1"
-source = "git+https://github.com/Uzaaft/libghostty-rs?rev=2ebb50de3415da4fe3c473f3a10951347a268c87#2ebb50de3415da4fe3c473f3a10951347a268c87"
+source = "git+https://github.com/garthdw/libghostty-rs?rev=f51b264b8751cd76f0cbd50f036bab9c695c6ac2#f51b264b8751cd76f0cbd50f036bab9c695c6ac2"
 dependencies = [
  "bitflags",
  "int-enum",
@@ -915,7 +915,7 @@ dependencies = [
 [[package]]
 name = "libghostty-vt-sys"
 version = "0.2.1"
-source = "git+https://github.com/Uzaaft/libghostty-rs?rev=2ebb50de3415da4fe3c473f3a10951347a268c87#2ebb50de3415da4fe3c473f3a10951347a268c87"
+source = "git+https://github.com/garthdw/libghostty-rs?rev=f51b264b8751cd76f0cbd50f036bab9c695c6ac2#f51b264b8751cd76f0cbd50f036bab9c695c6ac2"
 dependencies = [
  "flate2",
  "pkg-config",
