@@ -19,7 +19,7 @@ Benches emulates the terminal with Ghostty's libghostty-vt, so programs can trea
 | `SHELL` | The [`shell`](configuration.md#shell-and-tabs) setting |
 | `LANG` | The system's locale, when no other locale variable has a value |
 
-When `TERM_PROGRAM` has another name, Benches removes `TERM_PROGRAM_VERSION`, which would belong to the terminal that you started Benches from.
+When `TERM_PROGRAM` has another name, Benches removes `TERM_PROGRAM_VERSION`, which would belong to the terminal that you started Benches from. It always removes `OSC7577_TOKEN`, with which another terminal tells programs that it can resume them.
 
 ## TERM_PROGRAM
 

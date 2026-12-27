@@ -254,6 +254,8 @@ impl Session {
             .env("TERM_PROGRAM", &config.term_program)
             // Another terminal's, if Benches was started from one.
             .env_remove("TERM_PROGRAM_VERSION")
+            // Tells programs that the terminal can resume them, which Benches can't.
+            .env_remove("OSC7577_TOKEN")
             .env("SHELL", &config.shell)
             .stdin(Stdio::from(pty.replica));
         if config.term_program == "ghostty" {
@@ -1463,8 +1465,11 @@ mod tests {
     }
 
     #[test]
-    fn programs_see_the_configured_term_program_and_a_version_only_for_ghostty() {
-        for (term_program, seen) in [(None, "ghostty 1.4.0"), (Some("benches"), "benches unset")] {
+    fn programs_see_the_configured_term_program_and_nothing_of_the_terminal_benches_started_in() {
+        for (term_program, seen) in [
+            (None, "ghostty 1.4.0 unset"),
+            (Some("benches"), "benches unset unset"),
+        ] {
             let mut config = default_config();
             if let Some(term_program) = term_program {
                 config.term_program = term_program.to_owned();
@@ -1472,7 +1477,7 @@ mod tests {
             let session = spawn_ready(&config);
             type_line(
                 &session,
-                "echo \"is $TERM_PROGRAM ${TERM_PROGRAM_VERSION-unset}\"",
+                "echo \"is $TERM_PROGRAM ${TERM_PROGRAM_VERSION-unset} ${OSC7577_TOKEN-unset}\"",
             );
             wait_for_line(&session, &format!("is {seen}"));
         }
