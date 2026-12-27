@@ -3,6 +3,7 @@ pub mod clipboard;
 pub mod config;
 mod config_edit;
 mod effects;
+pub mod glyph_protocol;
 pub mod grid;
 pub mod history;
 pub mod images;

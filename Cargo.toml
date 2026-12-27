@@ -86,6 +86,7 @@ libghostty-vt = { git = "https://github.com/garthdw/libghostty-rs", rev = "f51b2
   "vendored",
 ] }
 anyhow = "1.0.105"
+base64 = "0.23.1"
 crossbeam-channel = "0.5"
 libc = "0.2"
 memchr = "2.8.4"
@@ -106,6 +107,8 @@ schemars = "1.2.3"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = { version = "1.0.157", features = ["raw_value"] }
 toml = "1.2.3"
+# Draws the glyphs that programs register with the Glyph Protocol.
+tiny-skia = { version = "0.12.0", default-features = false, features = ["std", "simd"] }
 tempfile = "3.27.0"
 
 [profile.release]

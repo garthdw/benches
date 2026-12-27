@@ -12,6 +12,7 @@ use crate::split::Edge;
 use crate::windows::ReloadToast;
 use crate::workspace::{Project, Status, Tab};
 use benches_core::clipboard::{ClipboardRequest, Terminator};
+use benches_core::glyph_protocol::receive;
 use benches_core::grid::{Grid, GridBuilder, Presentation, new_terminal};
 use benches_core::protocol::{ProgramState, Progress, ProgressKind};
 use benches_core::search::Searcher;
@@ -45,6 +46,33 @@ const SCENE_COMMIT_GRAPH: &str = concat!(
     "\u{F5F0} \u{F5F1} \u{F5F2} \u{F5F3} \u{F5F4} \u{F5F5} \u{F5F6} \u{F5F7} \u{F5F8} \u{F5F9} \u{F5FA} \u{F5FB} \u{F5FC} \u{F5FD} \u{F5FE}\r\n",
     "\u{F5FF} \u{F600} \u{F601} \u{F602} \u{F603} \u{F604} \u{F605} \u{F606} \u{F607} \u{F608} \u{F609} \u{F60A} \u{F60B} \u{F60C} \u{F60D}\r\n",
 );
+
+/// Icons and pictures that a program registers with the Glyph Protocol: strokes in the text's colour,
+/// a mix of that and its own, one and two cells wide, and the ways to fit a cell.
+const SCENE_GLYPHS: [&str; 7] = [
+    "r;cp=100000;fmt=vg;vb=0,0,24,24;stroke=2,fg:M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM9 22V12h6v10",
+    "r;cp=100001;fmt=vg;vb=0,0,24,24;stroke=2,fg:M6 3v12M18 9a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM6 21a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM18 9a9 9 0 0 1-9 9",
+    "r;cp=100002;fmt=vg;width=2;vb=0,0,24,24;stroke=2,fg:M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM9 22V12h6v10",
+    "r;cp=100003;fmt=vg;width=2;vb=0,0,24,24;fill=nonzero,rad(9 8 0 12 12 11 / 0 #fff4a8 / 1 #f5a300):M12 1a11 11 0 1 0 0 22 11 11 0 0 0 0-22z|fill=nonzero,#5b3a00:M8 8a1.5 2 0 1 0 0 4 1.5 2 0 0 0 0-4zM16 8a1.5 2 0 1 0 0 4 1.5 2 0 0 0 0-4z|stroke=1.6,#5b3a00:M7 15q5 5 10 0",
+    "r;cp=100004;fmt=vg;width=2;vb=0,0,24,24;fill=nonzero,#d0342c:M2 2h20v20H2z|stroke=3,fg:M7 12l4 4 7-8",
+    "r;cp=100005;fmt=vg;vb=0,0,10,10;fit=stretch;fill=evenodd,lin(0 0 10 10 / 0 #3b82f6 / 1 #ec4899):M0 0H10V10H0zM3 3H7V7H3z",
+    "r;cp=100006;fmt=vg;vb=0,0,10,10;fit=stretch;clip=1,nonzero:M0 10L10 0V10z|fill=nonzero,lin(0 0 10 0 / 0 fg@0 / 1 fg):M0 0H10V10H0z",
+];
+
+fn show_glyphs_scene(state: &mut State) {
+    let mut grid = fixture_grid(
+        concat!(
+            "\u{100000} home  \x1b[32m\u{100001} branch\x1b[0m  \x1b[1;35m\u{100000}\u{100001}\x1b[0m\r\n",
+            "\u{100002}  home  \u{100003}  smile  \u{100004}  \x1b[33m\u{100004}  \x1b[36m\u{100004}x\x1b[0m\r\n",
+            "\u{100005}\u{100005}\u{100005}\u{100006}\x1b[31m\u{100006}\x1b[44;37m\u{100006}\u{100000}\x1b[0m\r\n",
+        )
+        .as_bytes(),
+    );
+    for registration in SCENE_GLYPHS {
+        receive(&mut grid.glyphs, registration);
+    }
+    show_tab(state, Tab::new("shell", Session::fixture(grid)));
+}
 
 /// Emoji in each style, which leaves them upright and regular.
 const SCENE_EMOJI: &str = concat!(
@@ -257,6 +285,7 @@ pub(crate) const SCENES: &[Scene] = &[
         show_scene(state, SCENE_UNICODE.as_bytes())
     }),
     ("emoji", |state| show_scene(state, SCENE_EMOJI.as_bytes())),
+    ("glyphs", show_glyphs_scene),
     ("commit-graph", |state| {
         show_scene(state, SCENE_COMMIT_GRAPH.as_bytes())
     }),

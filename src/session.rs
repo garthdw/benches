@@ -1484,6 +1484,28 @@ mod tests {
     }
 
     #[test]
+    fn a_program_registers_a_glyph_changes_it_and_clears_it() {
+        let session = spawn_shell();
+        let send =
+            |message: &str| type_line(&session, &format!("printf '\\033_25a1;{message}\\033\\\\'"));
+        let registered = |want: Option<u32>| {
+            let width = || (session.grid().glyphs.get(&'\u{100000}')).map(|glyph| glyph.width);
+            wait_until(
+                Duration::from_secs(5),
+                || format!("the glyph's width is {:?}, not {want:?}", width()),
+                || (width() == want).then_some(()),
+            );
+        };
+        let icon = "fmt=vg;vb=0,0,9,9;fill=nonzero,fg:M0 0H9V9z";
+        send(&format!("r;cp=100000;reply=0;{icon}"));
+        registered(Some(1));
+        send(&format!("r;cp=100000;reply=0;width=2;{icon}"));
+        registered(Some(2));
+        send("c;reply=0");
+        registered(None);
+    }
+
+    #[test]
     fn command_click_opens_a_file_in_the_shells_directory_and_shift_previews_it() {
         let root = tempfile::tempdir().unwrap();
         let root = root.path().canonicalize().unwrap();
