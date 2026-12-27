@@ -166,6 +166,7 @@ For example, `editor-command = "nvim +{line} {path}"` opens a file in Neovim in 
 | `mouse-hide-while-typing` | Ghostty's, then `false` | Whether typing hides the pointer over a terminal until you use it again. |
 | `scrollback-limit-lines` | Ghostty's, then `10000` | About how many lines above the screen each terminal keeps. More lines take more memory. |
 | `undo-timeout` | Ghostty's, then `5s` | How long you can [reopen a closed tab](projects-and-tabs.md#tabs), such as `5s` or `1m30s`. Its process runs until then, and may hold on to a port or a file. `0s` ends it at once. |
+| `window-close-tab-focus` | Ghostty's, then `right` | Which tab shows after you close the selected one: the one on its `left` or its `right`, or the other if there is none. Closing a tab in a [split](projects-and-tabs.md#split-panes) shows the rest of the split. |
 | `selection-word-chars` | Ghostty's | The characters that a double-click's word stops at. |
 | `clipboard-read` | Ghostty's, then `ask` | Whether programs may read the clipboard with OSC 52: `allow`, `deny` or `ask`. |
 | `clipboard-write` | Ghostty's, then `allow` | Whether programs may set the clipboard with OSC 52: `allow`, `deny` or `ask`. |

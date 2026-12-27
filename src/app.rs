@@ -690,7 +690,7 @@ pub(crate) fn request_close_tab(state: &mut State, session: u64) {
         state.workspace.reveal(session);
         request_close(state);
     } else {
-        state.workspace.close_tab(session);
+        (state.workspace).close_tab(session, state.config.close_tab_focus);
     }
 }
 
@@ -698,7 +698,7 @@ fn close_focused(state: &mut State) {
     match state.workspace.focused_tab() {
         Some((Slot::Tab(_), tab)) => {
             let session = tab.session.id();
-            state.workspace.close_tab(session);
+            (state.workspace).close_tab(session, state.config.close_tab_focus);
         }
         Some((Slot::Tray(index), _)) => state.workspace.remove_tray(index),
         Some((Slot::Overlay, tab)) => {
