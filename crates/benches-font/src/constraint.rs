@@ -3,7 +3,6 @@
 //! from `src/renderer/cell.zig`, and `Modifier` from `src/font/Metrics.zig`.
 
 use crate::nerd_font_table::{CONSTRAINTS, RANGES};
-use crate::sprite::BRANCH_DRAWING;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Size {
@@ -98,12 +97,8 @@ impl Constraint {
     };
 
     /// Ghostty's constraint for a monochrome glyph: the Nerd Font patcher's rule if it has one, else a symbol
-    /// just fits inside its cells. Branch drawing symbols have none, as they are sprites that always
-    /// fill one cell.
+    /// just fits inside its cells.
     pub fn of(character: char) -> Option<Self> {
-        if BRANCH_DRAWING.contains(&character) {
-            return None;
-        }
         let codepoint = u32::from(character);
         let index = RANGES.partition_point(|&(_, end, _)| end < codepoint);
         match RANGES.get(index) {

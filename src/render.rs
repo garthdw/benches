@@ -25,7 +25,7 @@ use benches_core::grid::{Cell, Grid, Metrics, Scrollbar};
 use benches_core::images::{Image, Placement};
 use benches_font::constraint::{Constraint, is_graphics_element, is_symbol};
 use benches_font::glyph::{Glyph, REGISTRATION_BLOCK};
-use benches_font::sprite::TiledUnderline;
+use benches_font::sprite::{self, TiledUnderline};
 use benches_font::{FnvMap, Font, FontStyle, GlyphKind, Ink, ShapedRun};
 
 /// Also the width of the scrollbar's strip, which takes the right padding.
@@ -741,12 +741,13 @@ fn blank_follows(grid: &Grid, index: usize) -> bool {
 
 /// Ghostty's `constraintWidth`: a symbol may use the next cell when that is blank, unless the row
 /// ends there or a symbol other than a graphics element precedes, so that a run of icons stays
-/// aligned. A rule capped at one cell, as Powerline's is, keeps its one-cell key: Ghostty clamps
-/// the width there, and Benches draws its sprites only in a single cell.
+/// aligned. A rule capped at one cell keeps its one-cell key, as Ghostty clamps the width there, and
+/// so do sprites, which always fill one cell.
 fn spills_into_next(grid: &Grid, index: usize, cell: &Cell) -> bool {
     let cols = usize::from(grid.cols).max(1);
     cell.cluster.is_none()
         && is_symbol(cell.character)
+        && !sprite::draws(cell.character)
         && Constraint::of(cell.character)
             .is_some_and(|constraint| constraint.max_constraint_width > 1)
         && blank_follows(grid, index)

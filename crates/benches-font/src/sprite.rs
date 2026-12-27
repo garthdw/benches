@@ -60,7 +60,7 @@ const ARCS: [Corner; 4] = [RIGHT_DOWN, LEFT_DOWN, LEFT_UP, RIGHT_UP];
 
 /// The symbols that kitty introduced for drawing git graphs, which lazygit's commit graph uses. They
 /// are private use, but no font's icons.
-pub const BRANCH_DRAWING: RangeInclusive<char> = '\u{F5D0}'..='\u{F60D}';
+const BRANCH_DRAWING: RangeInclusive<char> = '\u{F5D0}'..='\u{F60D}';
 
 /// Arms as `up right down left`, as `Canvas::lines` takes them.
 type Arms = [u8; 4];
@@ -664,21 +664,16 @@ mod tests {
     #[test]
     fn an_arc_leaves_the_line_it_joins_whole() {
         let (start, end) = band(HEIGHT, LINE);
-        for character in '\u{F5E0}'..='\u{F5ED}' {
+        let line = drawn('\u{F5D0}');
+        for character in "\u{F5E0}\u{F5E1}\u{F5E3}\u{F5E4}\u{F5E8}\u{F5E9}\u{F5EC}\u{F5ED}".chars()
+        {
             let pixels = drawn(character);
-            let line = drawn('\u{F5D0}');
-            let has_line = !matches!(
-                character,
-                '\u{F5E2}' | '\u{F5E5}'..='\u{F5E7}' | '\u{F5EA}' | '\u{F5EB}'
-            );
             for (x, y) in (start..end).flat_map(|y| (0..WIDTH).map(move |x| (x, y))) {
-                if has_line {
-                    assert_eq!(
-                        alpha(&pixels, x, y),
-                        alpha(&line, x, y),
-                        "{character:?} at {x}, {y}"
-                    );
-                }
+                assert_eq!(
+                    alpha(&pixels, x, y),
+                    alpha(&line, x, y),
+                    "{character:?} at {x}, {y}"
+                );
             }
         }
     }
@@ -698,38 +693,19 @@ mod tests {
     }
 
     #[test]
-    fn commits_are_filled_or_hollow_and_join_only_their_edges() {
-        let (left, right, up, down) = (0b1000, 0b0010, 0b0001, 0b0100);
-        // In codepoint order: nothing, then one, two, three and four edges.
-        let joined = [
-            0,
-            right,
-            left,
-            left | right,
-            down,
-            up,
-            up | down,
-            right | down,
-            left | down,
-            up | right,
-            up | left,
-            up | down | right,
-            up | down | left,
-            left | right | down,
-            left | right | up,
-            left | right | up | down,
-        ];
-        for (index, mask) in joined.into_iter().enumerate() {
+    fn commits_are_filled_or_hollow_and_join_only_the_lines_above_and_below() {
+        // The circle spans the cell's width, so lines to the sides don't show.
+        let (above, below) = ([5, 6, 9, 10, 11, 12, 14, 15], [4, 6, 7, 8, 11, 12, 13, 15]);
+        for index in 0..16 {
             for (hollow, code) in [(false, 0xF5EE), (true, 0xF5EF)] {
-                let code = code + 2 * index as u32;
+                let code = code + 2 * index;
                 let pixels = drawn(char::from_u32(code).unwrap());
                 let middle = alpha(&pixels, WIDTH / 2, HEIGHT / 2);
                 assert_eq!(middle, if hollow { 0 } else { 255 }, "U+{code:X}");
-                // The circle spans the cell's width, so only the ends above and below it tell.
                 let [top, _, bottom, _] = edges(&pixels);
                 assert_eq!(
                     (top, bottom),
-                    (mask & up != 0, mask & down != 0),
+                    (above.contains(&index), below.contains(&index)),
                     "U+{code:X}"
                 );
             }
