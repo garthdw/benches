@@ -46,6 +46,7 @@ On Linux, and to build from source, see [Installation](docs/installation.md).
 
 - [Projects and tabs](docs/projects-and-tabs.md), the [command centre](docs/command-centre.md) and
   [what a tab can do](docs/in-the-terminal.md).
+- [Coming from Ghostty](docs/coming-from-ghostty.md): what carries over and what differs.
 - [Keyboard shortcuts](docs/keyboard-shortcuts.md), on macOS and Linux.
 - [Configuration](docs/configuration.md): the config file, and what falls back to Ghostty's.
 - [Terminal compatibility](docs/terminal-compatibility.md): `TERM`, terminfo over ssh and escape

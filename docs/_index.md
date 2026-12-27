@@ -19,12 +19,15 @@ Benches draws its UI with [Rune](https://github.com/anomalyco/rune) and emulates
 2. Press `⌘N` to open a folder as a project. The project opens with the tabs that the [`tabs`](configuration.md#shell-and-tabs) setting lists.
 3. Press `⌘P` to open the [command centre](command-centre.md), which switches tabs, opens folders and runs commands.
 
+If you know Ghostty, read [Coming from Ghostty](coming-from-ghostty.md) for what carries over and what differs.
+
 ## Using Benches
 
 - [Installation](installation.md): the macOS release, and building from source on macOS and Linux.
 - [Projects and tabs](projects-and-tabs.md): projects, tabs, the drawer, split panes and windows.
 - [Command centre](command-centre.md): switch, jump to a folder, open a worktree or run a command.
 - [In the terminal](in-the-terminal.md): selection, find, links, notifications and the git overlay.
+- [Coming from Ghostty](coming-from-ghostty.md): what carries over, what differs and what is missing.
 
 ## Reference
 
