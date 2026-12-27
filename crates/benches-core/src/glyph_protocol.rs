@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use benches_font::glyph::{FORMATS, Glyph, REGISTRATION_BLOCK, Rejection};
+use benches_font::sprite;
 use memchr::memmem;
 
 /// How a program's message starts.
@@ -167,7 +168,9 @@ fn query(glyphs: &Glyphs, fields: &[&str]) -> String {
     match (field(fields, "cp"), field(fields, "grapheme")) {
         (Some(cp), None) => match codepoint(cp) {
             Some(character) => {
-                let answer = if !REGISTRATION_BLOCK.contains(&character) {
+                let answer = if sprite::draws(character) {
+                    "status=system"
+                } else if !REGISTRATION_BLOCK.contains(&character) {
                     "reason=unknown"
                 } else if glyphs.contains_key(&character) {
                     "status=glossary"
@@ -262,6 +265,9 @@ mod tests {
             ("q;cp=100000", "q;cp=100000;status=glossary"),
             ("q;cp=100001", "q;cp=100001;status="),
             ("q;cp=E0A0", "q;cp=e0a0;reason=unknown"),
+            ("q;cp=f5d0", "q;cp=f5d0;status=system"),
+            ("q;cp=2500", "q;cp=2500;status=system"),
+            ("q;cp=f60e", "q;cp=f60e;reason=unknown"),
             ("q;cp=d800", "q;reason=malformed_query"),
             ("q;cp=+61", "q;reason=malformed_query"),
             ("q", "q;reason=malformed_query"),
