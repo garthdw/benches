@@ -163,9 +163,11 @@ pub(crate) fn paste_text(
     }
 }
 
-/// Whether a press goes to the program; Shift keeps it for the terminal.
+/// Whether a press goes to the program. Shift keeps it for the terminal, unless the program asked
+/// for Shift too (XTSHIFTESCAPE).
 fn reports_presses(terminal: &Terminal<'_>, mods: key::Mods) -> Result<bool> {
-    Ok(terminal.is_mouse_tracking()? && !mods.contains(key::Mods::SHIFT))
+    Ok(terminal.is_mouse_tracking()?
+        && (!mods.contains(key::Mods::SHIFT) || terminal.mouse_shift_capture()? == Some(true)))
 }
 
 /// Ghostty's default `adjust_selection` binds: Shift alone with a cursor key moves the
@@ -607,7 +609,8 @@ impl TerminalInput {
         mods: key::Mods,
     ) -> Result<Option<mouse::Shape>> {
         let shape = self.shape.picked(terminal.mouse_shape()?);
-        Ok(shape.filter(|_| !mods.contains(key::Mods::SHIFT)))
+        let shift_selects = mods.contains(key::Mods::SHIFT) && !reports_presses(terminal, mods)?;
+        Ok(shape.filter(|_| !shift_selects))
     }
 
     /// The hover at the last pointer position, when it or the link's preview changed.
@@ -1620,6 +1623,28 @@ mod tests {
         press.mods = key::Mods::SHIFT;
         let bytes = input.pointer(&terminal, press).unwrap();
         assert!(bytes.is_empty() && input.selection_changed);
+    }
+
+    #[test]
+    fn a_program_that_asks_for_shift_gets_its_presses() {
+        let mut terminal = new_terminal(20, 5).unwrap();
+        let mut input = input_for_test();
+        let output = b"\x1b[?1000h\x1b[?1006h\x1b]22;pointer\x07";
+        terminal.vt_write(output);
+        input.read_output(&terminal, output).unwrap();
+        for (request, bytes, shape) in [
+            (
+                &b"\x1b[>1s"[..],
+                &b"\x1b[<4;3;2M"[..],
+                Some(mouse::Shape::Pointer),
+            ),
+            (b"\x1b[>0s", b"", None),
+        ] {
+            terminal.vt_write(request);
+            let press = shift_press(2, 1);
+            assert_eq!(input.pointer(&terminal, press).unwrap(), bytes);
+            assert_eq!(input.pointer_shape(&terminal, press.mods).unwrap(), shape);
+        }
     }
 
     fn select_hello(terminal: &Terminal<'_>, input: &mut TerminalInput) {

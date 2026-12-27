@@ -16,6 +16,7 @@ Selection works as it does in Ghostty:
 - Double-click selects a word, or a whole URL. The [`selection-word-chars`](configuration.md#terminal) setting decides where a word ends.
 - Triple-click selects a line. `⌘`-triple-click selects a command's output.
 - Shift-click, or Shift and an arrow key, extends the selection.
+- In a program that uses the mouse, hold Shift to select text. A program can ask to get Shift-clicks itself.
 - `⌘A` selects everything, and **Select last command output** in the command centre selects what the last command printed.
 
 Click in the command that you are typing to move the shell's cursor there. This needs a shell that asks for it in its [prompt marks](#find-and-prompts), as fish 4.1 and Ghostty's integration scripts for zsh and Bash do. The [`cursor-click-to-move`](configuration.md#terminal) setting turns it off.

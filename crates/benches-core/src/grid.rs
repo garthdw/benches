@@ -973,6 +973,32 @@ mod tests {
     }
 
     #[test]
+    fn a_full_screen_program_starts_without_the_last_ones_background_or_protected_text() {
+        let last = b"\x1b[?1049h\x1b[44m\x1bVlast\x1bW\x1b[?1049l\x1b[0m";
+        let grid = Grid::from_vt(&[last, &b"\x1b[?1049h"[..]].concat(), 20, 5).unwrap();
+        assert!(grid.cells.iter().all(|cell| cell.bg.is_none()));
+        assert!(grid.lines().iter().all(|line| line.trim().is_empty()));
+    }
+
+    #[test]
+    fn an_image_scrolls_off_the_top_of_a_full_screen_program() {
+        for (scrolled, sizes) in [(0, vec![[10, 40]]), (1, vec![[10, 20]]), (2, vec![])] {
+            let image = "\x1b_Ga=T,f=32,s=1,v=1,i=1,c=1,r=2,C=1,q=2;/wAA/w==\x1b\\";
+            let output = format!("\x1b[?1049h{image}\x1b[5;1H{}", "\n".repeat(scrolled));
+            let grid = Grid::from_vt_with_cells(output.as_bytes(), 20, 5, (10, 20)).unwrap();
+            let shown: Vec<_> = grid.images.iter().map(|image| image.size).collect();
+            assert_eq!(shown, sizes, "scrolled by {scrolled}");
+        }
+    }
+
+    #[test]
+    fn a_program_cannot_change_the_width_that_the_window_gives() {
+        let mut terminal = new_terminal(20, 5).unwrap();
+        terminal.vt_write(b"\x1b[?40h\x1b[?3h");
+        assert_eq!(terminal.cols().unwrap(), 20);
+    }
+
+    #[test]
     fn a_wide_character_takes_a_wide_cell_and_a_spacer() {
         let grid = Grid::from_vt("a世b".as_bytes(), 8, 1).unwrap();
         assert_eq!(grid.lines()[0], "a世b    ");

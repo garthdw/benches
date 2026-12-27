@@ -58,6 +58,7 @@ libghostty-vt handles the sequences that draw text and move the cursor, as in Gh
 | OSC 133 | Marks prompts, commands and their output, and says how a click moves the shell's cursor. |
 | Kitty graphics protocol | Draws images. |
 | Kitty keyboard protocol | Reports keys and modifiers that the older encoding can't. |
+| XTSHIFTESCAPE | Lets a program that uses the mouse get clicks with Shift held, which otherwise select text. |
 | Mode 2026 | Holds drawing until a program finishes its update. |
 | Mode 2031 | Tells a program when the theme changes between light and dark. |
 
