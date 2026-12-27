@@ -11,7 +11,7 @@ path = "src/font.rs"
 [dependencies]
 anyhow.workspace = true
 base64.workspace = true
-tiny-skia.workspace = true
+rune-svg.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2-core-foundation.workspace = true

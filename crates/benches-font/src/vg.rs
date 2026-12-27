@@ -1,10 +1,7 @@
 //! The `vg` payload of the Glyph Protocol: SVG path data in layers of fills, strokes and clips.
 //! Section numbers are those of <https://github.com/raphamorim/rio/blob/main/specs/glyph-protocol.md>.
 
-use tiny_skia::{
-    FillRule, GradientStop, LineCap, LineJoin, LinearGradient, Path, PathBuilder, Point,
-    RadialGradient, Shader, SpreadMode, Stroke, Transform,
-};
+use rune_svg::{Point, Transform};
 
 use crate::glyph::Rejection;
 
@@ -36,18 +33,21 @@ pub(crate) enum Colour {
 }
 
 impl Colour {
-    fn resolve(self, foreground: [u8; 3]) -> tiny_skia::Color {
-        match self {
-            Self::Foreground(alpha) => {
-                let mut colour =
-                    tiny_skia::Color::from_rgba8(foreground[0], foreground[1], foreground[2], 255);
-                colour.set_alpha(alpha);
-                colour
-            }
-            Self::Fixed([red, green, blue, alpha]) => {
-                tiny_skia::Color::from_rgba8(red, green, blue, alpha)
-            }
-        }
+    /// Attributes that paint with it, named from `property`, such as `fill` or `stop`.
+    fn attributes(self, property: &str) -> String {
+        let (colour, alpha) = match self {
+            Self::Foreground(alpha) => ("currentColor".to_owned(), alpha),
+            Self::Fixed([red, green, blue, alpha]) => (
+                format!("#{red:02x}{green:02x}{blue:02x}"),
+                f32::from(alpha) / 255.0,
+            ),
+        };
+        let name = if property == "stop" {
+            "stop-color"
+        } else {
+            property
+        };
+        format!(r#"{name}="{colour}" {property}-opacity="{alpha}""#)
     }
 }
 
@@ -63,7 +63,8 @@ pub(crate) enum Paint {
     Solid(Colour),
     Gradient {
         axis: Axis,
-        spread: SpreadMode,
+        /// As SVG's `spreadMethod`.
+        spread: &'static str,
         matrix: Transform,
         stops: Vec<(f32, Colour)>,
     },
@@ -80,57 +81,65 @@ impl Paint {
             .chain(stops.iter().map(|&(_, colour)| colour))
     }
 
-    pub fn shader(&self, foreground: [u8; 3]) -> Shader<'static> {
+    /// The gradient's element, if it is one, and the attributes that paint `property` with it.
+    fn svg(&self, property: &str, id: &str) -> (String, String) {
         let (axis, spread, matrix, stops) = match self {
-            Self::Solid(colour) => return Shader::SolidColor(colour.resolve(foreground)),
+            Self::Solid(colour) => return (String::new(), colour.attributes(property)),
             Self::Gradient {
                 axis,
                 spread,
                 matrix,
                 stops,
-            } => (axis, *spread, *matrix, stops),
+            } => (axis, spread, matrix, stops),
         };
-        let resolved = stops
-            .iter()
-            .map(|&(offset, colour)| GradientStop::new(offset, colour.resolve(foreground)))
-            .collect();
-        let gradient = match *axis {
-            Axis::Linear([x1, y1, x2, y2]) if (x1, y1) != (x2, y2) => LinearGradient::new(
-                Point::from_xy(x1, y1),
-                Point::from_xy(x2, y2),
-                resolved,
-                spread,
-                matrix,
+        let (element, geometry) = match axis {
+            Axis::Linear([x1, y1, x2, y2]) => (
+                "linearGradient",
+                format!(r#"x1="{x1}" y1="{y1}" x2="{x2}" y2="{y2}""#),
             ),
-            Axis::Radial([fx, fy, fr, cx, cy, radius]) if (fx, fy, fr) != (cx, cy, radius) => {
-                RadialGradient::new(
-                    Point::from_xy(fx, fy),
-                    fr,
-                    Point::from_xy(cx, cy),
-                    radius,
-                    resolved,
-                    spread,
-                    matrix,
+            Axis::Radial([fx, fy, focal_radius, cx, cy, radius]) => {
+                // SVG moves a focal point into the circle and paints a circle with no radius
+                // flat. The protocol does neither, and any radius above zero avoids both.
+                let [focal_radius, radius] =
+                    [focal_radius, radius].map(|radius| radius.max(f32::MIN_POSITIVE));
+                (
+                    "radialGradient",
+                    format!(
+                        r#"fx="{fx}" fy="{fy}" fr="{focal_radius}" cx="{cx}" cy="{cy}" r="{radius}""#
+                    ),
                 )
             }
-            _ => None,
         };
-        // A gradient with no extent paints its last stop, as in SVG.
-        gradient.unwrap_or_else(|| {
-            let last = stops
-                .last()
-                .map_or(Colour::Fixed([0; 4]), |&(_, last)| last);
-            Shader::SolidColor(last.resolve(foreground))
-        })
+        let stops: String = stops
+            .iter()
+            .map(|(offset, colour)| {
+                format!(r#"<stop offset="{offset}" {}/>"#, colour.attributes("stop"))
+            })
+            .collect();
+        let matrix = svg_matrix(*matrix);
+        let gradient = format!(
+            r#"<{element} id="{id}" gradientUnits="userSpaceOnUse" {geometry} spreadMethod="{spread}" gradientTransform="{matrix}">{stops}</{element}>"#
+        );
+        (gradient, format!(r#"{property}="url(#{id})""#))
     }
+}
+
+/// A stroke's style, in the words that SVG shares with the payload.
+#[derive(Debug, PartialEq)]
+pub(crate) struct Stroke {
+    width: f32,
+    cap: &'static str,
+    join: &'static str,
+    miter_limit: f32,
 }
 
 #[derive(Debug, PartialEq)]
 pub(crate) enum Kind {
-    Fill(FillRule, Paint),
+    /// With SVG's `fill-rule`.
+    Fill(&'static str, Paint),
     Stroke(Stroke, Paint),
     /// Hides the next layers, this many, outside the path.
-    Clip(usize, FillRule),
+    Clip(usize, &'static str),
 }
 
 #[derive(Debug, PartialEq)]
@@ -138,8 +147,8 @@ pub(crate) struct Layer {
     pub kind: Kind,
     /// From the path's coordinates to the viewBox's.
     pub matrix: Transform,
-    /// `None` for a path that draws nothing.
-    pub path: Option<Path>,
+    /// SVG path data, empty when it draws nothing.
+    pub path: String,
 }
 
 impl Layer {
@@ -149,6 +158,69 @@ impl Layer {
             Kind::Clip(..) => None,
         }
     }
+}
+
+fn svg_matrix(matrix: Transform) -> String {
+    let Transform {
+        xx,
+        xy,
+        yx,
+        yy,
+        x,
+        y,
+    } = matrix;
+    format!("matrix({xx} {xy} {yx} {yy} {x} {y})")
+}
+
+/// The layers as SVG elements, in the coordinates of the viewBox.
+pub(crate) fn svg(layers: &[Layer]) -> String {
+    let mut svg = String::new();
+    let mut clip: Option<(usize, String)> = None;
+    for (index, layer) in layers.iter().enumerate() {
+        let id = format!("l{index}");
+        let path = format!(
+            r#"d="{}" transform="{}""#,
+            layer.path,
+            svg_matrix(layer.matrix)
+        );
+        let (paint, attributes) = match &layer.kind {
+            Kind::Clip(count, rule) => {
+                svg +=
+                    &format!(r#"<clipPath id="{id}"><path clip-rule="{rule}" {path}/></clipPath>"#);
+                clip = Some((index + count, id));
+                continue;
+            }
+            Kind::Fill(rule, paint) => {
+                let (paint, fill) = paint.svg("fill", &id);
+                (paint, format!(r#"fill-rule="{rule}" {fill}"#))
+            }
+            Kind::Stroke(stroke, paint) => {
+                let (paint, colour) = paint.svg("stroke", &id);
+                let Stroke {
+                    width,
+                    cap,
+                    join,
+                    miter_limit,
+                } = stroke;
+                (
+                    paint,
+                    format!(
+                        r#"fill="none" {colour} stroke-width="{width}" stroke-linecap="{cap}" stroke-linejoin="{join}" stroke-miterlimit="{miter_limit}""#
+                    ),
+                )
+            }
+        };
+        svg += &paint;
+        let element = format!("<path {attributes} {path}/>");
+        // On a group, as a path's own clip would go through its matrix too.
+        svg += &match &clip {
+            Some((last, clip)) if index <= *last => {
+                format!(r#"<g clip-path="url(#{clip})">{element}</g>"#)
+            }
+            _ => element,
+        };
+    }
+    svg
 }
 
 pub(crate) fn parse(payload: &str, view: ViewBox) -> Result<Vec<Layer>> {
@@ -206,7 +278,7 @@ fn parse_layer(layer: &str, budget: &mut Budget) -> Result<Layer> {
         header.expect(b'm')?;
         header.matrix()?
     } else {
-        Transform::identity()
+        Transform::IDENTITY
     };
     header.end()?;
     let stroke_width = match &kind {
@@ -222,7 +294,7 @@ fn parse_layer(layer: &str, budget: &mut Budget) -> Result<Layer> {
 
 /// The least and most that `matrix` stretches a length by: its singular values.
 fn stretch(matrix: Transform) -> (f64, f64) {
-    let [a, b, c, d] = [matrix.sx, matrix.ky, matrix.kx, matrix.sy].map(f64::from);
+    let [a, b, c, d] = [matrix.xx, matrix.xy, matrix.yx, matrix.yy].map(f64::from);
     let most = ((a + d).hypot(b - c) + (a - d).hypot(b + c)) / 2.0;
     ((a * d - b * c).abs() / most, most)
 }
@@ -335,7 +407,7 @@ impl<'a> Scanner<'a> {
     fn matrix(&mut self) -> Result<Transform> {
         self.spaces();
         let [a, b, c, d, e, f] = self.numbers()?;
-        let matrix = Transform::from_row(a, b, c, d, e, f);
+        let matrix = Transform::new(a, b, c, d, e, f);
         let (least, most) = stretch(matrix);
         // A zero matrix has no singular values to compare, and is NaN here.
         if least >= 1.0 / MAX_STRETCH && most <= MAX_STRETCH {
@@ -345,10 +417,10 @@ impl<'a> Scanner<'a> {
         }
     }
 
-    fn fill_rule(&mut self) -> Result<FillRule> {
+    fn fill_rule(&mut self) -> Result<&'static str> {
         match self.word() {
-            "nonzero" => Ok(FillRule::Winding),
-            "evenodd" => Ok(FillRule::EvenOdd),
+            "nonzero" => Ok("nonzero"),
+            "evenodd" => Ok("evenodd"),
             _ => Err(Rejection::MalformedPayload),
         }
     }
@@ -367,17 +439,16 @@ impl<'a> Scanner<'a> {
                     rounds += 1;
                     false
                 }
-                "butt" => cap.replace(LineCap::Butt).is_some(),
-                "square" => cap.replace(LineCap::Square).is_some(),
-                "bevel" => join.replace((LineJoin::Bevel, 4.0)).is_some(),
+                "butt" => cap.replace("butt").is_some(),
+                "square" => cap.replace("square").is_some(),
+                "bevel" => join.replace(("bevel", 4.0)).is_some(),
                 "miter" => {
                     let limit = if self.peek().is_some_and(|byte| byte.is_ascii_digit()) {
                         self.number()?
                     } else {
                         4.0
                     };
-                    !(1.0..=1000.0).contains(&limit)
-                        || join.replace((LineJoin::Miter, limit)).is_some()
+                    !(1.0..=1000.0).contains(&limit) || join.replace(("miter", limit)).is_some()
                 }
                 _ => true,
             };
@@ -386,13 +457,12 @@ impl<'a> Scanner<'a> {
                 return Err(Rejection::MalformedPayload);
             }
         }
-        let (line_join, miter_limit) = join.unwrap_or((LineJoin::Round, 4.0));
+        let (join, miter_limit) = join.unwrap_or(("round", 4.0));
         Ok(Stroke {
             width,
+            cap: cap.unwrap_or("round"),
+            join,
             miter_limit,
-            line_cap: cap.unwrap_or(LineCap::Round),
-            line_join,
-            dash: None,
         })
     }
 
@@ -437,9 +507,9 @@ impl<'a> Scanner<'a> {
         self.spaces();
         let mut word = self.take_while(|byte| byte.is_ascii_alphabetic());
         let spread = match word {
-            "pad" => Some(SpreadMode::Pad),
-            "reflect" => Some(SpreadMode::Reflect),
-            "repeat" => Some(SpreadMode::Repeat),
+            "pad" => Some("pad"),
+            "reflect" => Some("reflect"),
+            "repeat" => Some("repeat"),
             _ => None,
         };
         if spread.is_some() {
@@ -447,7 +517,7 @@ impl<'a> Scanner<'a> {
             word = self.take_while(|byte| byte.is_ascii_alphabetic());
         }
         let matrix = match word {
-            "" => Transform::identity(),
+            "" => Transform::IDENTITY,
             "m" => self.matrix()?,
             _ => return Err(Rejection::MalformedPayload),
         };
@@ -474,7 +544,7 @@ impl<'a> Scanner<'a> {
         }
         Ok(Paint::Gradient {
             axis,
-            spread: spread.unwrap_or(SpreadMode::Pad),
+            spread: spread.unwrap_or("pad"),
             matrix,
             stops,
         })
@@ -488,13 +558,13 @@ struct Budget {
     length: f64,
 }
 
-/// Builds a layer's path from its data, in the layer's coordinates.
+/// Rewrites a layer's path data with absolute commands, and arcs as cubics.
 struct Outline<'a> {
     budget: &'a mut Budget,
     matrix: Transform,
     /// In viewBox units, counted once for each segment.
     stroke_width: f64,
-    builder: PathBuilder,
+    path: String,
     start: Point,
     current: Point,
     /// The last control point of the previous curve, and whether it was a cubic.
@@ -510,9 +580,9 @@ impl<'a> Outline<'a> {
             budget,
             matrix,
             stroke_width,
-            builder: PathBuilder::new(),
-            start: Point::zero(),
-            current: Point::zero(),
+            path: String::new(),
+            start: Point::ZERO,
+            current: Point::ZERO,
             control: None,
             open: false,
             draws: false,
@@ -525,8 +595,7 @@ impl<'a> Outline<'a> {
         let mut length = self.stroke_width;
         let mut previous: Option<Point> = None;
         for &point in points {
-            let mut point = point;
-            self.matrix.map_point(&mut point);
+            let point = self.matrix.transform_point(point);
             let near = |value: f32, start: f32, extent: f32| {
                 (start - view.size..=start + extent + view.size).contains(&value)
             };
@@ -550,7 +619,7 @@ impl<'a> Outline<'a> {
 
     fn move_to(&mut self, to: Point) -> Result<()> {
         self.count(&[to])?;
-        self.builder.move_to(to.x, to.y);
+        self.path += &format!("M{} {}", to.x, to.y);
         (self.start, self.current, self.open) = (to, to, true);
         Ok(())
     }
@@ -568,7 +637,7 @@ impl<'a> Outline<'a> {
     fn line_to(&mut self, to: Point) -> Result<()> {
         self.draw()?;
         self.count(&[self.current, to])?;
-        self.builder.line_to(to.x, to.y);
+        self.path += &format!("L{} {}", to.x, to.y);
         self.current = to;
         Ok(())
     }
@@ -576,7 +645,7 @@ impl<'a> Outline<'a> {
     fn quad_to(&mut self, control: Point, to: Point) -> Result<()> {
         self.draw()?;
         self.count(&[self.current, control, to])?;
-        self.builder.quad_to(control.x, control.y, to.x, to.y);
+        self.path += &format!("Q{} {} {} {}", control.x, control.y, to.x, to.y);
         (self.current, self.control) = (to, Some((control, false)));
         Ok(())
     }
@@ -584,8 +653,10 @@ impl<'a> Outline<'a> {
     fn cubic_to(&mut self, first: Point, second: Point, to: Point) -> Result<()> {
         self.draw()?;
         self.count(&[self.current, first, second, to])?;
-        self.builder
-            .cubic_to(first.x, first.y, second.x, second.y, to.x, to.y);
+        self.path += &format!(
+            "C{} {} {} {} {} {}",
+            first.x, first.y, second.x, second.y, to.x, to.y
+        );
         (self.current, self.control) = (to, Some((second, true)));
         Ok(())
     }
@@ -593,7 +664,7 @@ impl<'a> Outline<'a> {
     fn close(&mut self) -> Result<()> {
         if self.open {
             self.count(&[self.current, self.start])?;
-            self.builder.close();
+            self.path.push('Z');
             (self.current, self.open) = (self.start, false);
         }
         Ok(())
@@ -657,7 +728,7 @@ impl<'a> Outline<'a> {
         let middle_y = f64::from(from.y + to.y) / 2.0;
         let on_page = |x: f64, y: f64| {
             let (x, y) = (centre_x + rx * x, centre_y + ry * y);
-            Point::from_xy(
+            Point::new(
                 (cos * x - sin * y + middle_x) as f32,
                 (sin * x + cos * y + middle_y) as f32,
             )
@@ -675,7 +746,7 @@ impl<'a> Outline<'a> {
         Ok(())
     }
 
-    fn parse(mut self, data: &str) -> Result<Option<Path>> {
+    fn parse(mut self, data: &str) -> Result<String> {
         let mut data = Scanner::new(data);
         data.spaces();
         if !matches!(data.peek(), Some(b'M' | b'm')) {
@@ -700,19 +771,16 @@ impl<'a> Outline<'a> {
                 return Err(Rejection::MalformedPayload);
             }
         }
-        if !self.draws {
-            return Ok(None);
-        }
-        Ok(self.builder.finish())
+        Ok(if self.draws { self.path } else { String::new() })
     }
 
     fn command(&mut self, command: u8, data: &mut Scanner<'_>) -> Result<()> {
         let from = if command.is_ascii_lowercase() {
             self.current
         } else {
-            Point::zero()
+            Point::ZERO
         };
-        let point = |x: f32, y: f32| from + Point::from_xy(x, y);
+        let point = |x: f32, y: f32| from + Point::new(x, y);
         let control = self.control.take();
         match command.to_ascii_uppercase() {
             b'M' => {
@@ -723,8 +791,8 @@ impl<'a> Outline<'a> {
                 let [x, y] = data.numbers()?;
                 self.line_to(point(x, y))
             }
-            b'H' => self.line_to(Point::from_xy(from.x + data.number()?, self.current.y)),
-            b'V' => self.line_to(Point::from_xy(self.current.x, from.y + data.number()?)),
+            b'H' => self.line_to(Point::new(from.x + data.number()?, self.current.y)),
+            b'V' => self.line_to(Point::new(self.current.x, from.y + data.number()?)),
             b'C' => {
                 let [x1, y1, x2, y2, x, y] = data.numbers()?;
                 self.cubic_to(point(x1, y1), point(x2, y2), point(x, y))
@@ -782,8 +850,8 @@ mod tests {
     }
 
     fn path(data: &str) -> String {
-        let layers = parse(&format!("fill=nonzero,fg:{data}"), VIEW).unwrap();
-        format!("{:?}", layers[0].path)
+        let mut layers = parse(&format!("fill=nonzero,fg:{data}"), VIEW).unwrap();
+        layers.remove(0).path
     }
 
     #[test]
@@ -809,14 +877,18 @@ mod tests {
 
     #[test]
     fn an_arc_stays_on_its_circle() {
-        let layers = parse("fill=nonzero,fg:M4 12A8 8 0 1 1 12 20", VIEW).unwrap();
-        let bounds = layers[0]
-            .path
-            .as_ref()
-            .unwrap()
-            .compute_tight_bounds()
-            .unwrap();
-        let edges = [bounds.left(), bounds.top(), bounds.right(), bounds.bottom()];
+        // Each quarter's control points lie within the circle's bounds.
+        let path = path("M4 12A8 8 0 1 1 12 20").replace(['M', 'C'], " ");
+        let numbers: Vec<f32> = (path.split_whitespace())
+            .map(|number| number.parse().unwrap())
+            .collect();
+        let axis = |offset| numbers.iter().copied().skip(offset).step_by(2);
+        let edges = [
+            axis(0).fold(f32::INFINITY, f32::min),
+            axis(1).fold(f32::INFINITY, f32::min),
+            axis(0).fold(f32::NEG_INFINITY, f32::max),
+            axis(1).fold(f32::NEG_INFINITY, f32::max),
+        ];
         for (edge, expected) in edges.into_iter().zip([4.0, 4.0, 20.0, 20.0]) {
             assert!((edge - expected).abs() < 0.01, "{edges:?}");
         }
@@ -824,8 +896,7 @@ mod tests {
 
     #[test]
     fn a_path_that_only_moves_draws_nothing() {
-        let layers = parse("fill=nonzero,fg:M1 1zM2 2", VIEW).unwrap();
-        assert!(layers[0].path.is_none());
+        assert_eq!(path("M1 1zM2 2"), "");
     }
 
     #[test]

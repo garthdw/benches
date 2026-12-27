@@ -8,7 +8,7 @@ use base64::Engine;
 use base64::alphabet;
 use base64::engine::DecodePaddingMode;
 use base64::engine::general_purpose::{GeneralPurpose, GeneralPurposeConfig};
-use tiny_skia::{FillRule, Mask, Path, PathBuilder, PixmapMut, Transform};
+use rune_svg::{CompiledSvg, RenderOptions, SvgOptions, Transform};
 
 use crate::GlyphKind;
 use crate::vg::{self, Colour, Kind, Layer, Paint, Scanner, ViewBox};
@@ -90,8 +90,9 @@ struct Placement {
 }
 
 impl Placement {
-    /// From the glyph's coordinates to a span of pixels, or `None` if it has no size to scale.
-    fn transform(&self, (width, height): (f32, f32), baseline: f32) -> Option<Transform> {
+    /// The part of the glyph's coordinates that a span of pixels shows, as an SVG viewBox. It has no
+    /// size, or no finite one, if the glyph has none to scale.
+    fn view(&self, (width, height): (f32, f32), baseline: f32) -> [f32; 4] {
         let [top, right, bottom, left] = self.pad;
         let inner_width = width * (1.0 - left - right);
         let inner_height = height * (1.0 - top - bottom);
@@ -110,31 +111,38 @@ impl Placement {
             Fit::Cover => (across.max(down), across.max(down)),
             Fit::Stretch => (across, down),
         };
-        let place = |align, start: f32, room: f32, origin: f32| match align {
-            Align::Start => start - origin,
-            Align::Center => start + room / 2.0 - origin,
-            Align::End => start + room - origin,
-            Align::Baseline => baseline,
+        // Where the span starts, in the glyph's coordinates.
+        let start = |align, origin: f32, extent: f32, inset: f32, inner: f32, scale: f32| {
+            let room = inner / scale - extent;
+            let before = inset / scale;
+            match align {
+                Align::Start => origin - before,
+                Align::Center => origin - before - room / 2.0,
+                Align::End => origin - before - room,
+                Align::Baseline => -baseline / scale,
+            }
         };
-        let transform = Transform::from_row(
-            scale_x,
-            0.0,
-            0.0,
-            scale_y,
-            place(
-                self.align.0,
+        let (align_x, align_y) = self.align;
+        [
+            start(
+                align_x,
+                self.x,
+                self.width,
                 left * width,
-                inner_width - self.width * scale_x,
-                self.x * scale_x,
+                inner_width,
+                scale_x,
             ),
-            place(
-                self.align.1,
+            start(
+                align_y,
+                self.y,
+                self.height,
                 top * height,
-                inner_height - self.height * scale_y,
-                self.y * scale_y,
+                inner_height,
+                scale_y,
             ),
-        );
-        transform.is_valid().then_some(transform)
+            width / scale_x,
+            height / scale_y,
+        ]
     }
 }
 
@@ -163,13 +171,24 @@ fn align(value: &str) -> Option<Align> {
     }
 }
 
+/// How a glyph uses the cell's foreground.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Colouring {
+    /// Every colour is the foreground, which then tints the glyph as it does text.
+    Foreground,
+    Mixed,
+    Fixed,
+}
+
 /// A registered glyph, parsed and ready to draw at any size.
 #[derive(Debug, PartialEq)]
 pub struct Glyph {
     /// The cells it is drawn across when the one after it is blank: one or two.
     pub width: u32,
     placement: Placement,
-    layers: Vec<Layer>,
+    colouring: Colouring,
+    /// SVG elements, with the foreground as `currentColor`.
+    elements: String,
 }
 
 impl Glyph {
@@ -188,32 +207,27 @@ impl Glyph {
         } else {
             parse_glyf(keys, payload)?
         };
+        let uses = |foreground: bool| {
+            (layers.iter().filter_map(Layer::paint))
+                .flat_map(Paint::colours)
+                .any(|colour| matches!(colour, Colour::Foreground(_)) == foreground)
+        };
+        let colouring = match (uses(true), uses(false)) {
+            (_, false) => Colouring::Foreground,
+            (true, true) => Colouring::Mixed,
+            (false, true) => Colouring::Fixed,
+        };
         Ok(Self {
             width,
             placement,
-            layers,
+            colouring,
+            elements: vg::svg(&layers),
         })
-    }
-
-    fn colours(&self) -> impl Iterator<Item = Colour> {
-        self.layers
-            .iter()
-            .filter_map(Layer::paint)
-            .flat_map(Paint::colours)
-    }
-
-    /// Whether every colour is the foreground, which then tints the glyph as it does text.
-    fn is_coverage(&self) -> bool {
-        self.colours()
-            .all(|colour| matches!(colour, Colour::Foreground(_)))
     }
 
     /// Whether the pixels depend on the foreground, so each one needs its own bitmap.
     pub fn mixes_foreground(&self) -> bool {
-        !self.is_coverage()
-            && self
-                .colours()
-                .any(|colour| matches!(colour, Colour::Foreground(_)))
+        self.colouring == Colouring::Mixed
     }
 
     /// Draws over `out`, which is `width` by `height` clear pixels of premultiplied RGBA, with the
@@ -225,45 +239,26 @@ impl Glyph {
         baseline: f32,
         out: &mut [u8],
     ) -> Option<GlyphKind> {
-        let mut canvas = PixmapMut::from_bytes(out, width, height)?;
-        let (kind, foreground) = if self.is_coverage() {
-            (GlyphKind::Coverage, [255; 3])
-        } else {
-            (GlyphKind::Color, foreground)
+        let (kind, [red, green, blue]) = match self.colouring {
+            Colouring::Foreground => (GlyphKind::Coverage, [255; 3]),
+            Colouring::Mixed | Colouring::Fixed => (GlyphKind::Color, foreground),
         };
-        let Some(placed) = (self.placement).transform((width as f32, height as f32), baseline)
-        else {
-            return Some(kind);
-        };
-        let mut clip: Option<(usize, Mask)> = None;
-        for layer in &self.layers {
-            let transform = placed.pre_concat(layer.matrix);
-            if let Kind::Clip(layers, rule) = layer.kind {
-                let mut mask = Mask::new(width, height)?;
-                if let Some(path) = &layer.path {
-                    mask.fill_path(path, rule, true, transform);
-                }
-                clip = Some((layers, mask));
-                continue;
-            }
-            let mask = clip.as_ref().map(|(_, mask)| mask);
-            if let Some((path, paint)) = layer.path.as_ref().zip(layer.paint()) {
-                let paint = tiny_skia::Paint {
-                    shader: paint.shader(foreground),
-                    anti_alias: true,
-                    ..tiny_skia::Paint::default()
-                };
-                match &layer.kind {
-                    Kind::Fill(rule, _) => canvas.fill_path(path, &paint, *rule, transform, mask),
-                    Kind::Stroke(stroke, _) => {
-                        canvas.stroke_path(path, &paint, stroke, transform, mask);
-                    }
-                    Kind::Clip(..) => {}
-                }
-            }
-            clip = clip
-                .map(|(layers, mask)| (layers - 1, mask))
-                .filter(|&(layers, _)| layers > 0);
+        let view = (self.placement).view((width as f32, height as f32), baseline);
+        let [x, y, across, down] = view;
+        if view.iter().all(|value| value.is_finite()) && across > 0.0 && down > 0.0 {
+            let svg = format!(
+                r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="{x} {y} {across} {down}" preserveAspectRatio="none">{}</svg>"#,
+                self.elements
+            );
+            let options = RenderOptions {
+                target_px: [width, height],
+                current_color: Some([red, green, blue, 255]),
+                ..RenderOptions::default()
+            };
+            let drawn = CompiledSvg::parse(svg.as_bytes(), &SvgOptions::default())
+                .and_then(|svg| svg.render(&options))
+                .ok()?;
+            out.copy_from_slice(drawn.data());
         }
         Some(kind)
     }
@@ -407,8 +402,8 @@ fn parse_glyf(keys: Keys<'_>, payload: &str) -> Result<Parsed, Rejection> {
         em: (!declared).then_some(em as f32),
     };
     let layer = Layer {
-        kind: Kind::Fill(FillRule::Winding, Paint::Solid(Colour::Foreground(1.0))),
-        matrix: Transform::identity(),
+        kind: Kind::Fill("nonzero", Paint::Solid(Colour::Foreground(1.0))),
+        matrix: Transform::IDENTITY,
         path: outline(&points),
     };
     Ok((placement, vec![layer]))
@@ -523,14 +518,14 @@ fn decode_glyf(record: &[u8]) -> Result<Vec<Vec<OutlinePoint>>, Rejection> {
         .collect())
 }
 
-/// The path of TrueType contours, with a point implied between two that are off the curve.
-fn outline(contours: &[Vec<OutlinePoint>]) -> Option<Path> {
+/// The path data of TrueType contours, with a point implied between two that are off the curve.
+fn outline(contours: &[Vec<OutlinePoint>]) -> String {
     let middle = |from: OutlinePoint, to: OutlinePoint| OutlinePoint {
         x: (from.x + to.x) / 2.0,
         y: (from.y + to.y) / 2.0,
         on_curve: true,
     };
-    let mut builder = PathBuilder::new();
+    let mut path = String::new();
     for contour in contours {
         let (Some(&first), Some(&last)) = (contour.first(), contour.last()) else {
             continue;
@@ -540,26 +535,26 @@ fn outline(contours: &[Vec<OutlinePoint>]) -> Option<Path> {
             (false, true) => last,
             (false, false) => middle(last, first),
         };
-        builder.move_to(start.x, start.y);
+        path += &format!("M{} {}", start.x, start.y);
         let mut control: Option<OutlinePoint> = None;
         let rest = contour.iter().copied().skip(usize::from(first.on_curve));
         for point in rest.chain([start]) {
             match (control, point.on_curve) {
-                (None, true) => builder.line_to(point.x, point.y),
+                (None, true) => path += &format!("L{} {}", point.x, point.y),
                 (Some(control), true) => {
-                    builder.quad_to(control.x, control.y, point.x, point.y);
+                    path += &format!("Q{} {} {} {}", control.x, control.y, point.x, point.y);
                 }
                 (None, false) => {}
                 (Some(control), false) => {
                     let implied = middle(control, point);
-                    builder.quad_to(control.x, control.y, implied.x, implied.y);
+                    path += &format!("Q{} {} {} {}", control.x, control.y, implied.x, implied.y);
                 }
             }
             control = (!point.on_curve).then_some(point);
         }
-        builder.close();
+        path.push('Z');
     }
-    builder.finish()
+    path
 }
 
 #[cfg(test)]
@@ -750,6 +745,17 @@ mod tests {
             "fmt=vg;vb=0,0,10,10;fill=nonzero,rad(5 5 2 5 5 2 / 0 #000000 / 1 #ff0000):M0 0H10V10H0z",
         );
         assert_eq!(pixels[410], [255, 0, 0, 255]);
+    }
+
+    #[test]
+    fn a_radial_gradient_paints_only_the_cone_between_its_circles() {
+        for circles in ["0 5 0 6 5 2", "6 5 2 0 5 0"] {
+            let (_, pixels) = drawn(&format!(
+                "fmt=vg;vb=0,0,10,10;fill=nonzero,rad({circles} / 0 #000000 / 1 #ff0000):M0 0H10V10H0z"
+            ));
+            let alpha = |x: usize, y: usize| pixels[y * WIDTH as usize + x][3];
+            assert_eq!([alpha(12, 20), alpha(2, 11)], [255, 0], "{circles}");
+        }
     }
 
     #[test]

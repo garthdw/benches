@@ -107,8 +107,10 @@ schemars = "1.2.3"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = { version = "1.0.157", features = ["raw_value"] }
 toml = "1.2.3"
-# Draws the glyphs that programs register with the Glyph Protocol.
-tiny-skia = { version = "0.12.0", default-features = false, features = ["std", "simd"] }
+# Rune's SVG renderer, at `rune`'s revision, for the glyphs that programs register.
+rune-svg = { git = "https://github.com/anomalyco/rune", rev = "1a3acd4d2c2e2e4b2ab97f20b75999867f263aea", features = [
+  "svg",
+] }
 tempfile = "3.27.0"
 
 [profile.release]
