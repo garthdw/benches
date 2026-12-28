@@ -108,11 +108,21 @@ pub fn output(
         file.rewind()?;
         file.into()
     };
+    // `setsid` starts a new process group (`pgid == pid`) and detaches any controlling terminal,
+    // so interactive shells (`zsh -l -i`, etc.) never stop with `SIGTTIN`/`SIGTTOU`.
+    // SAFETY: `setsid` is async-signal-safe and takes no pointers or locks.
+    unsafe {
+        command.pre_exec(|| {
+            if libc::setsid() < 0 {
+                return Err(io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
     let mut child = command
         .stdin(stdin)
         .stdout(stdout.try_clone()?)
         .stderr(stderr.try_clone()?)
-        .process_group(0)
         .spawn()?;
     let group = libc::pid_t::try_from(child.id()).map_err(io::Error::other)?;
     let started = cancel.start(group);
@@ -167,7 +177,16 @@ pub fn wait_for_exit(pid: libc::pid_t) -> io::Result<()> {
             )
         };
         if waited == 0 {
-            return Ok(());
+            if matches!(
+                info.si_code,
+                libc::CLD_EXITED | libc::CLD_KILLED | libc::CLD_DUMPED
+            ) {
+                return Ok(());
+            }
+            // On macOS, `waitid(WEXITED | WNOWAIT)` can return immediately with `CLD_STOPPED`
+            // even without `WSTOPPED`; sleep before retrying so a stopped child doesn't spin.
+            thread::sleep(Duration::from_millis(10));
+            continue;
         }
         let error = io::Error::last_os_error();
         if error.kind() != io::ErrorKind::Interrupted {
@@ -264,5 +283,32 @@ mod tests {
         wait_for_exit(group).expect("the command was reaped");
         drop(stage);
         assert!(running.join().unwrap().unwrap().status.success());
+    }
+
+    #[test]
+    fn a_stopped_command_times_out_instead_of_hanging() {
+        let cancel = Cancel::default();
+        let (sender, receiver) = mpsc::channel();
+        let running = thread::spawn({
+            let cancel = cancel.clone();
+            move || {
+                let mut command = Command::new("/bin/sh");
+                command.args(["-c", "kill -STOP $$"]);
+                sender
+                    .send(output(
+                        &mut command,
+                        &[],
+                        Some(Duration::from_millis(100)),
+                        &cancel,
+                    ))
+                    .ok();
+            }
+        });
+        let error = receiver
+            .recv_timeout(Duration::from_secs(2))
+            .expect("output hung on a stopped command")
+            .unwrap_err();
+        running.join().unwrap();
+        assert_eq!(error.kind(), io::ErrorKind::TimedOut);
     }
 }
