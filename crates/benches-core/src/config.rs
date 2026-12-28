@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+use std::io::Write;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -940,20 +941,32 @@ impl Resolver<'_> {
 /// Writes a temporary file and renames it into place, so a crash never leaves half a file. A
 /// symlink stays one, as its target is replaced.
 pub fn replace_file(path: &Path, text: &str) -> Result<()> {
-    if let Some(directory) = path.parent() {
-        std::fs::create_dir_all(directory)
-            .with_context(|| format!("create {}", directory.display()))?;
-    }
     let path = path.canonicalize().unwrap_or_else(|_| path.to_owned());
-    let mut temporary = path.clone().into_os_string();
-    temporary.push(".tmp");
-    let temporary = PathBuf::from(temporary);
-    std::fs::write(&temporary, text).with_context(|| format!("write {}", temporary.display()))?;
+    let directory = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    std::fs::create_dir_all(directory)
+        .with_context(|| format!("create {}", directory.display()))?;
+    let mut temporary = tempfile::NamedTempFile::new_in(directory)
+        .with_context(|| format!("create temporary file in {}", directory.display()))?;
+    temporary
+        .as_file_mut()
+        .write_all(text.as_bytes())
+        .with_context(|| format!("write {}", temporary.path().display()))?;
     if let Ok(metadata) = path.metadata() {
-        std::fs::set_permissions(&temporary, metadata.permissions())
-            .with_context(|| format!("set the permissions of {}", temporary.display()))?;
+        std::fs::set_permissions(temporary.path(), metadata.permissions())
+            .with_context(|| format!("set the permissions of {}", temporary.path().display()))?;
     }
-    std::fs::rename(&temporary, &path).with_context(|| format!("replace {}", path.display()))
+    temporary
+        .as_file()
+        .sync_all()
+        .with_context(|| format!("sync {}", temporary.path().display()))?;
+    temporary
+        .persist(&path)
+        .map_err(|error| error.error)
+        .with_context(|| format!("replace {}", path.display()))?;
+    Ok(())
 }
 
 /// What a running session takes from the config; the rest applies to tabs opened later.
@@ -2581,5 +2594,43 @@ mod schema_tests {
     fn schema_prints_the_schema() {
         let (_root, paths) = dir_paths();
         assert_eq!(run(&paths, &["schema"]).unwrap(), schema());
+    }
+
+    #[test]
+    fn replace_file_uses_a_unique_temp_file_and_cleans_up_on_failure() {
+        let root = tempfile::tempdir().unwrap();
+        let target = root.path().join("config.toml");
+        let unrelated_tmp = root.path().join("config.toml.tmp");
+        std::fs::write(&target, "old").unwrap();
+        std::fs::write(&unrelated_tmp, "keep me").unwrap();
+
+        replace_file(&target, "new").unwrap();
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), "new");
+        assert_eq!(std::fs::read_to_string(&unrelated_tmp).unwrap(), "keep me");
+
+        let directory_target = root.path().join("subdir");
+        std::fs::create_dir(&directory_target).unwrap();
+        assert!(replace_file(&directory_target, "data").is_err());
+        let entries: Vec<_> = std::fs::read_dir(root.path())
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect();
+        assert_eq!(entries.len(), 3, "unexpected leftover files: {entries:?}");
+    }
+
+    #[test]
+    fn replace_file_preserves_symlinks_and_permissions() {
+        let root = tempfile::tempdir().unwrap();
+        let real = root.path().join("real.toml");
+        let link = root.path().join("config.toml");
+        std::fs::write(&real, "old").unwrap();
+        std::fs::set_permissions(&real, std::fs::Permissions::from_mode(0o600)).unwrap();
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+
+        replace_file(&link, "new").unwrap();
+        assert!(link.symlink_metadata().unwrap().file_type().is_symlink());
+        assert_eq!(std::fs::read_to_string(&real).unwrap(), "new");
+        let mode = real.metadata().unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600);
     }
 }
