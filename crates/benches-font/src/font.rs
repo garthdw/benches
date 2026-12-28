@@ -222,12 +222,20 @@ pub struct Font {
 
 type RunCache = FnvMap<Rc<str>, Rc<ShapedRun>>;
 
+/// The glyphs that paint a cell of a shaped run, and their horizontal offsets in eighths of a
+/// pixel. Equal signatures draw equal bitmaps, so the atlas shares them between runs without
+/// relying on hash equality.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct CellSignature {
+    face: u8,
+    glyphs: Rc<[(u16, i32)]>,
+}
+
 /// A run shaped as a whole, and which of its cells differ from standing alone.
 pub struct ShapedRun {
     pub text: Rc<str>,
-    /// Per cell, a hash of the glyphs that paint it, or 0 for a cell drawn as it would be alone.
-    /// Equal signatures draw equal bitmaps, so the atlas shares them between runs.
-    signatures: Box<[u64]>,
+    /// Per cell, the glyphs that paint it, or `None` for a cell drawn as it would be alone.
+    signatures: Box<[Option<CellSignature>]>,
     /// Ink to draw over cells that are drawn as they would be alone.
     pub spills: Box<[Spill]>,
 }
@@ -236,8 +244,7 @@ pub struct ShapedRun {
 pub struct Spill {
     /// Counted from the start of the run, so -1 and the run's length are the cells around it.
     pub cell: i32,
-    /// A hash of those glyphs, as `ShapedRun::signature` is.
-    pub signature: u64,
+    pub signature: CellSignature,
 }
 
 /// Which of the glyphs that reach into a cell to draw.
@@ -249,11 +256,8 @@ pub enum Ink {
 }
 
 impl ShapedRun {
-    pub fn signature(&self, index: usize) -> Option<u64> {
-        self.signatures
-            .get(index)
-            .copied()
-            .filter(|&hash| hash != 0)
+    pub fn signature(&self, index: usize) -> Option<&CellSignature> {
+        self.signatures.get(index).and_then(Option::as_ref)
     }
 }
 
@@ -685,7 +689,7 @@ impl Font {
         let Some(shaped) = self.backend.shape(&self.faces[face], run) else {
             return ShapedRun {
                 text,
-                signatures: vec![0; length].into(),
+                signatures: vec![None; length].into(),
                 spills: Box::default(),
             };
         };
@@ -707,9 +711,7 @@ impl Font {
         };
         // The glyphs that paint a cell, and where, say everything about its bitmap, so the same
         // ligature or spill shares one atlas entry wherever it appears.
-        let mut hasher = Fnv::default();
-        face.hash(&mut hasher);
-        let mut hashers: BTreeMap<i32, Fnv> = BTreeMap::new();
+        let mut cells: BTreeMap<i32, Vec<(u16, i32)>> = BTreeMap::new();
         let is_shaped =
             |cell| usize::try_from(cell).is_ok_and(|cell| differs.get(cell) == Some(&true));
         for (index, placed) in (0..).zip(&self.placed(face, &shaped)) {
@@ -718,30 +720,35 @@ impl Font {
                 if cell != index || is_shaped(cell) {
                     let origin = f64::from(cell) * f64::from(self.cell_width);
                     let offset = ((placed.glyph.x - origin) * 8.0).round() as i32;
-                    let cell_hasher = hashers.entry(cell).or_insert_with(|| hasher.clone());
-                    (placed.glyph.id, offset).hash(cell_hasher);
+                    cells
+                        .entry(cell)
+                        .or_default()
+                        .push((placed.glyph.id, offset));
                 }
             }
         }
+        let face = face as u8;
         let signatures = (0..)
             .zip(&differs)
             .map(|(cell, differs)| {
-                if *differs {
-                    hashers.remove(&cell).as_ref().unwrap_or(&hasher).finish() | 1
-                } else {
-                    0
-                }
+                differs.then(|| CellSignature {
+                    face,
+                    glyphs: cells.remove(&cell).unwrap_or_default().into(),
+                })
             })
             .collect();
         ShapedRun {
             text,
             signatures,
             // What is left reaches into plain cells and those around the run.
-            spills: hashers
+            spills: cells
                 .into_iter()
-                .map(|(cell, hasher)| Spill {
+                .map(|(cell, glyphs)| Spill {
                     cell,
-                    signature: hasher.finish(),
+                    signature: CellSignature {
+                        face,
+                        glyphs: glyphs.into(),
+                    },
                 })
                 .collect(),
         }
@@ -1336,10 +1343,10 @@ mod tests {
     #[test]
     fn a_ligature_has_the_same_signature_whatever_surrounds_it() {
         let font = with_features(&[]);
-        let signatures = |text: &str| -> Vec<Option<u64>> {
+        let signatures = |text: &str| -> Vec<Option<CellSignature>> {
             let shaped = font.shaped_cells(text, REGULAR);
             (0..text.chars().count())
-                .map(|index| shaped.signature(index))
+                .map(|index| shaped.signature(index).cloned())
                 .collect()
         };
         let alone = signatures("!=");
@@ -1347,6 +1354,19 @@ mod tests {
         assert_eq!(&signatures("a != b")[2..4], &alone[..]);
         assert_eq!(&signatures("xx!=yy")[2..4], &alone[..]);
         assert_ne!(alone[0], alone[1]);
+    }
+
+    #[test]
+    fn cell_signatures_compare_face_glyphs_and_offsets_exactly() {
+        let make = |face, glyphs: &[(u16, i32)]| CellSignature {
+            face,
+            glyphs: glyphs.into(),
+        };
+        assert_eq!(make(0, &[(12, 4)]), make(0, &[(12, 4)]));
+        assert_ne!(make(0, &[(12, 4)]), make(1, &[(12, 4)]));
+        assert_ne!(make(0, &[(12, 4)]), make(0, &[(13, 4)]));
+        assert_ne!(make(0, &[(12, 4)]), make(0, &[(12, 5)]));
+        assert_ne!(make(0, &[(12, 4)]), make(0, &[(12, 4), (1, 0)]));
     }
 
     #[test]
@@ -1490,7 +1510,7 @@ mod tests {
         let font = Font::new(DEFAULT_FONT_FAMILY, 18.0, 2.0).unwrap();
         let last = |text| {
             let run = font.shaped_cells(text, ITALIC);
-            run.spills.last().map(|spill| spill.signature)
+            run.spills.last().map(|spill| spill.signature.clone())
         };
         assert!(last("f").is_some());
         assert_eq!(last("f"), last("beef"));

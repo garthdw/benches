@@ -26,7 +26,7 @@ use benches_core::images::{Image, Placement};
 use benches_font::constraint::{Constraint, is_graphics_element, is_symbol};
 use benches_font::glyph::{Glyph, REGISTRATION_BLOCK};
 use benches_font::sprite::{self, TiledUnderline};
-use benches_font::{FnvMap, Font, FontStyle, GlyphKind, Ink, ShapedRun};
+use benches_font::{CellSignature, FnvMap, Font, FontStyle, GlyphKind, Ink, ShapedRun};
 
 /// Also the width of the scrollbar's strip, which takes the right padding.
 pub const PADDING_POINTS: f32 = 6.0;
@@ -75,14 +75,15 @@ fn color(rgb: [u8; 3], alpha: f32, srgb_blend: bool) -> [f32; 4] {
     [red, green, blue, alpha]
 }
 
-/// Cell `index` of a run shaped together, or the ink spilled into it. Cells are the same when
-/// their glyphs are, wherever the run sits, so the signature alone is the key.
+/// Cell `index` of a run shaped together, or the ink spilled into it. Cells with the same
+/// `CellSignature` draw the same bitmap wherever the run sits, so equality and hashing use the
+/// exact signature alone.
 #[derive(Clone)]
 struct ShapedCell {
     run: Rc<str>,
     index: i32,
     ink: Ink,
-    signature: u64,
+    signature: CellSignature,
 }
 
 impl PartialEq for ShapedCell {
@@ -680,13 +681,19 @@ fn font_style(cell: &Cell) -> FontStyle {
     }
 }
 
-fn shaped_key(run: &ShapedRun, cell: &Cell, index: i32, ink: Ink, signature: u64) -> GlyphKey {
+fn shaped_key(
+    run: &ShapedRun,
+    cell: &Cell,
+    index: i32,
+    ink: Ink,
+    signature: &CellSignature,
+) -> GlyphKey {
     GlyphKey {
         text: GlyphText::Shaped(ShapedCell {
             run: run.text.clone(),
             index,
             ink,
-            signature,
+            signature: signature.clone(),
         }),
         style: font_style(cell),
         cells: 1,
@@ -1067,7 +1074,7 @@ fn build_quads(
                         cell,
                         spill.cell,
                         Ink::Spilled,
-                        spill.signature,
+                        &spill.signature,
                     );
                     if let Some(glyph) = lookup(key) {
                         let [left, top, ..] = cell_rect(target);
