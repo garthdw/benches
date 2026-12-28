@@ -202,8 +202,11 @@ define_class!(
     #[ivars = OnClick]
     struct Delegate;
 
+    // SAFETY: `Delegate` inherits `NSObject`, which implements `NSObjectProtocol`.
     unsafe impl NSObjectProtocol for Delegate {}
 
+    // SAFETY: `Delegate` matches the Objective-C selector signature and invokes
+    // `completion_handler` on receipt.
     unsafe impl UNUserNotificationCenterDelegate for Delegate {
         #[unsafe(method(userNotificationCenter:didReceiveNotificationResponse:withCompletionHandler:))]
         fn did_receive(
