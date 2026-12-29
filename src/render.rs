@@ -1844,8 +1844,8 @@ mod tests {
     use benches_core::glyph_protocol::{Glyphs, receive};
     use std::collections::HashSet;
 
-    use crate::app::State;
     use crate::scenes::show_scene;
+    use crate::state::State;
     use crate::view::TERMINAL_MARK;
 
     /// Headless runs never draw partial frames, so this checks what they rely on.

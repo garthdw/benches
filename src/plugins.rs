@@ -20,7 +20,7 @@ use benches_plugin::{
 use rune::Tx;
 use serde_json::Value;
 
-use crate::app::{State, move_project, open_project, open_tab, open_tray, run_command};
+use crate::app::run_command;
 use crate::jump;
 use crate::keymap::Command;
 use crate::palette::{
@@ -28,6 +28,7 @@ use crate::palette::{
     start_busy,
 };
 use crate::panel::panels_of;
+use crate::state::{State, move_project, open_project, open_tab, open_tray};
 use crate::work::{CancelOnDrop, spawn_waking};
 use crate::workspace::{Project, Workspace};
 use benches_core::session::Session;

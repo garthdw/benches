@@ -15,6 +15,7 @@ mod scenes;
 mod secure_input;
 mod settings;
 mod split;
+mod state;
 #[cfg(test)]
 mod test_support;
 mod ui;
@@ -26,9 +27,10 @@ mod workspace;
 use std::io::Write;
 
 use anyhow::Context;
-use app::{WINDOW_SIZE, window_app};
+use app::window_app;
 use benches_core::{LogErr, config};
 use render::TerminalCompositor;
+use state::WINDOW_SIZE;
 use windows::{Fleet, MAIN_WINDOW};
 
 /// Linux desktops find a window's icon through the desktop entry with this name, which

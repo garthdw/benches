@@ -4,7 +4,7 @@ use rune::{
     Key, KeyEvent, KeyModifierState, KeyPlatform, Mods, Phase, PhysicalKeyCode as Code, Tx,
 };
 
-use crate::app::State;
+use crate::state::State;
 use crate::view::{Pane, pointer_used};
 use benches_core::grid::Grid;
 use benches_core::session::Session;
@@ -489,7 +489,7 @@ mod tests {
         let session = Session::spawn(
             None,
             Path::new("/tmp"),
-            &crate::app::default_config(),
+            &crate::state::default_config(),
             true,
             Arc::new(|| {}),
         )

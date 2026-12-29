@@ -4,8 +4,8 @@ use std::rc::Rc;
 
 use rune::{Anim, Cursor, Cx, El, Spring, Tx, tok};
 
-use crate::app::State;
 use crate::drag::Place;
+use crate::state::State;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum List {

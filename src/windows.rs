@@ -9,15 +9,15 @@ use rune::{
     WindowSpec,
 };
 
-use crate::app::{
-    Confirm, State, WINDOW_SIZE, default_config, dismiss_confirms, push_confirm, save_layout,
-    window_app,
-};
+use crate::app::window_app;
 use crate::drag::Arriving;
 use crate::keymap::check_keys;
 use crate::plugins::{find_plugins, load_plugins};
 use crate::render::TerminalCompositor;
 use crate::settings::{Page, settings_app};
+use crate::state::{
+    Confirm, State, WINDOW_SIZE, default_config, dismiss_confirms, push_confirm, save_layout,
+};
 use crate::ui::dark_chrome;
 use crate::workspace::{Project, SavedWorkspace, Slot};
 use benches_core::LogErr;
@@ -727,10 +727,10 @@ pub(crate) fn adopt_projects(state: &mut State) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::app::open_tab;
     use crate::keymap::Command;
     use crate::render::TerminalSource;
     use crate::scenes::fixture_tab;
+    use crate::state::open_tab;
     use crate::test_support::*;
     use crate::view::{SIDEBAR_WIDTH, TERMINAL_MARK};
     use benches_core::clipboard::{ClipboardLocation, ClipboardRequest, Terminator};

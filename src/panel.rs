@@ -18,9 +18,9 @@ use rune::{
 };
 use serde_json::Value;
 
-use crate::app::State;
 use crate::palette::show_error;
 use crate::plugins::{context, run_effects};
+use crate::state::State;
 use crate::ui::{danger, pill, reactive, success, warning};
 use crate::view::{TAB_MAX_WIDTH, TAB_STRIP_HEIGHT, resize_grip, scrolling_tabs, sidebar_metrics};
 use crate::work::{spawn_waking, try_answer};
@@ -1057,7 +1057,7 @@ done"#;
     fn a_confirmation_takes_enter_and_esc_from_the_panel() {
         let (dir, mut runtime) = open_runtime();
         press_key(&mut runtime, Key::Down);
-        let confirm = || crate::app::Confirm::Quit {
+        let confirm = || crate::state::Confirm::Quit {
             running: Vec::new(),
         };
         for key in [Key::Escape, Key::Enter] {
