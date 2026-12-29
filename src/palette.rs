@@ -331,7 +331,7 @@ impl State {
                     &self.found_folders(),
                     self.here(),
                     &self.config,
-                    &self.fleet.plugins(),
+                    &self.fleet.plugins.plugins(),
                 ),
                 ghost: None,
             },
@@ -868,7 +868,7 @@ fn run_palette(state: &mut State, index: usize, tray: bool, tx: &mut Tx) {
     let Some(action) = actions.get(index.min(actions.len().saturating_sub(1))) else {
         return;
     };
-    match action.row_action(&state.fleet.plugins()) {
+    match action.row_action(&state.fleet.plugins.plugins()) {
         Some(row_action) if tray => close_and_run(state, &row_action.action, tx),
         _ if tray && !action.takes_command_enter() => {}
         _ => close_and_run(state, action, tx),
@@ -883,7 +883,7 @@ fn close_and_run(state: &mut State, action: &Action, tx: &mut Tx) {
 /// Runs the plugin command that `[keys]` names `id`, or answers that it isn't offered here.
 pub(crate) fn run_plugin_command(state: &mut State, id: &str, tx: &mut Tx) -> bool {
     state.palette.files.forget();
-    let plugins = state.fleet.plugins();
+    let plugins = state.fleet.plugins.plugins();
     let offered = plugins::command_actions(&plugins, state.here());
     let Some((_, action)) = offered.into_iter().find(|(offered, _)| offered == id) else {
         return false;
@@ -997,7 +997,7 @@ pub(crate) fn poll_page_query(state: &mut State, now: f64, tx: &mut Tx) -> bool 
 pub(crate) fn poll_prefix(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     let call = match Query::of(&state.palette.edit.text) {
         Query::Search(query) if state.palette.open && state.palette.page.is_none() => {
-            let plugins = state.fleet.plugins();
+            let plugins = state.fleet.plugins.plugins();
             plugins::dynamic_prefix(query, &plugins, state.here())
         }
         _ => None,
@@ -1225,7 +1225,7 @@ pub(crate) fn view(state: &State, theme: &tok::Theme, accent: Color) -> Option<E
     };
     state.palette.open.then(|| {
         let rows = state.palette_rows(state.command_held);
-        let plugins = state.fleet.plugins();
+        let plugins = state.fleet.plugins.plugins();
         let (return_key, command_return) = (chord_hint("enter"), chord_hint("mod+enter"));
         let elements: Vec<El> = if let Some(busy) = &state.palette.busy {
             vec![row_label("palette-0".to_owned(), &busy.label, None, Vec::new()).w_full()]

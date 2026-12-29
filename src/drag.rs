@@ -7,13 +7,13 @@ use std::rc::Rc;
 
 use rune::{Cursor, Cx, DragPayload, El, PayloadDragOutcome, PayloadHover, PointerEvent, Tx, tok};
 
+use crate::fleet::Destination;
 use crate::reorder::{List, Reorder, Span};
 use crate::split::Edge;
 use crate::state::State;
 use crate::ui::{pane_key, pill};
 use crate::windows::{
-    Destination, move_tab_to_new_window, move_to_new_window, send_project, send_tab, tab_strays,
-    torn_off,
+    move_tab_to_new_window, move_to_new_window, send_project, send_tab, tab_strays, torn_off,
 };
 use crate::workspace::Slot;
 
@@ -345,7 +345,7 @@ fn take_in(state: &mut State, carried: &Carried, place: Place) {
             edge,
         });
     }
-    state.fleet.ask_for_dropped(Destination {
+    state.fleet.drag.ask_for_dropped(Destination {
         window: state.window,
         root: joined_root(state, carried, place),
     });
@@ -354,7 +354,7 @@ fn take_in(state: &mut State, carried: &Carried, place: Place) {
 /// Ends a drag from this window, wherever it was let go.
 fn finish(state: &mut State, outcome: PayloadDragOutcome, _: &mut Tx) {
     state.drop_place = None;
-    let destination = state.fleet.take_destination();
+    let destination = state.fleet.drag.take_destination();
     let Some(Dragging { item, .. }) = state.dragging.take() else {
         return;
     };

@@ -1097,7 +1097,7 @@ fn confirm_card(state: &State, theme: &tok::Theme) -> Option<El> {
         Confirm::Quit { .. } => (
             "quit-confirm",
             "Quit Benches?".to_owned(),
-            if state.fleet.has_window_besides(state.window) {
+            if state.fleet.windows.has_window_besides(state.window) {
                 "This ends the programs in every window. Still running in this one:".to_owned()
             } else {
                 still_running()
@@ -1735,8 +1735,8 @@ pub(crate) fn view(state: &State, cx: &mut Cx<State>) -> El {
             &theme,
             "plugin-error",
             "Plugins left out",
-            state.fleet.plugin_error().as_deref(),
-            |state| state.fleet.dismiss_plugin_error(),
+            state.fleet.plugins.plugin_error().as_deref(),
+            |state| state.fleet.plugins.dismiss_plugin_error(),
         ),
         full_disk_access_banner(state, &theme),
     ]

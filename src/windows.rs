@@ -1,363 +1,20 @@
-use std::cell::RefCell;
-use std::collections::{BTreeMap, HashMap};
-use std::path::{Path, PathBuf};
-use std::rc::Rc;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError, mpsc};
+use std::path::Path;
 
-use rune::{
-    CloseResponse, ColorScheme, QuitReason, QuitResponse, Tx, WakeKey, Waker, WindowHandle,
-    WindowSpec,
-};
+use rune::{CloseResponse, ColorScheme, QuitReason, QuitResponse, Tx, WakeKey, WindowSpec};
 
 use crate::actions::{dismiss_confirms, push_confirm, save_layout};
 use crate::app::window_app;
 use crate::drag::Arriving;
+use crate::fleet::{Destination, MAIN_WINDOW, WindowId};
 use crate::keymap::check_keys;
-use crate::plugins::{find_plugins, load_plugins};
+use crate::plugins::load_plugins;
 use crate::render::TerminalCompositor;
 use crate::settings::{Page, settings_app};
 use crate::state::{Confirm, State, WINDOW_SIZE, default_config};
 use crate::ui::dark_chrome;
-use crate::workspace::{Project, SavedWorkspace, Slot};
+use crate::workspace::{Project, Slot};
 use benches_core::LogErr;
 use benches_core::config::{Config, Paths};
-use benches_core::plugins::{self, Plugin};
-
-pub(crate) type WindowId = u32;
-
-pub const MAIN_WINDOW: WindowId = 0;
-
-/// Hands projects between the windows of the app, whose workspaces each show only their own.
-/// A project travels with its sessions running; the receiving window takes it on its next poll.
-#[derive(Clone, Default)]
-pub struct Fleet(Rc<RefCell<Windows>>);
-
-#[derive(Default)]
-struct Windows {
-    opened: WindowId,
-    entries: HashMap<WindowId, Entry>,
-    /// What each window left for the layout as the app quit.
-    saved: BTreeMap<WindowId, SavedWorkspace>,
-    wakers: Wakers,
-    plugins: Plugins,
-    /// Where the item just dropped goes, until the window it came from sends it there.
-    destination: Option<Destination>,
-    /// The settings window, once opened.
-    settings: Option<WindowHandle>,
-    /// The page the settings window turns to on its next poll.
-    settings_page: Option<Page>,
-    /// Counts configs shared between windows, so the settings window knows when to read again.
-    config_generation: u64,
-}
-
-/// Where an item dragged into another window goes.
-pub(crate) struct Destination {
-    pub(crate) window: WindowId,
-    /// The folder of the project a tab joins there, or opens if there is none.
-    pub(crate) root: Option<PathBuf>,
-}
-
-/// Each window's waker, shared with threads that wake every window once they're done.
-#[derive(Clone, Default)]
-struct Wakers(Arc<Mutex<HashMap<WindowId, Waker>>>);
-
-impl Wakers {
-    fn lock(&self) -> MutexGuard<'_, HashMap<WindowId, Waker>> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
-    /// Wakes every window but `skipped`, outside the lock and any borrow of `Windows`, as a
-    /// waker may poll a window that borrows them again.
-    fn wake_all_but(&self, skipped: Option<WindowId>) {
-        let wakers: Vec<Waker> = self
-            .lock()
-            .iter()
-            .filter(|(window, _)| Some(**window) != skipped)
-            .map(|(_, waker)| waker.clone())
-            .collect();
-        for waker in wakers {
-            waker();
-        }
-    }
-}
-
-/// The palette plugins every window offers.
-#[derive(Default)]
-struct Plugins {
-    loaded: Arc<Vec<Plugin>>,
-    /// Why plugins were left out on the last load, shown in every window until dismissed.
-    error: Option<String>,
-    /// The last load's plugins, once the login shell says which have what they require. A
-    /// later load replaces it, dropping the older answer.
-    pending: Option<mpsc::Receiver<Vec<Plugin>>>,
-    /// Counts changes to `loaded` and `error`, so each window knows when to redraw.
-    generation: u64,
-}
-
-#[derive(Default)]
-struct Entry {
-    reveal: Option<Rc<dyn Fn(u64)>>,
-    flash: Option<Rc<dyn Fn()>>,
-    ask_to_quit: Option<Rc<dyn Fn()>>,
-    configured: Option<Configured>,
-    inbox: Vec<Project>,
-    /// A config reloaded in another window, for this one to take on its next poll.
-    config: Option<Config>,
-}
-
-type Configured = Rc<dyn Fn(&Config)>;
-
-impl Fleet {
-    pub fn reserve_window(&self) -> WindowId {
-        let mut windows = self.0.borrow_mut();
-        windows.opened += 1;
-        windows.opened
-    }
-
-    pub fn register(&self, window: WindowId, waker: Waker) {
-        self.0.borrow().wakers.lock().insert(window, waker);
-    }
-
-    /// `reveal` shows a session in `window` and brings the window forward, if the window has it.
-    pub fn on_reveal(&self, window: WindowId, reveal: impl Fn(u64) + 'static) {
-        self.0
-            .borrow_mut()
-            .entries
-            .entry(window)
-            .or_default()
-            .reveal = Some(Rc::new(reveal));
-    }
-
-    /// Shows the session wherever it lives, as a clicked notification asks.
-    pub fn reveal(&self, session: u64) {
-        let reveals: Vec<_> = self
-            .0
-            .borrow()
-            .entries
-            .values()
-            .filter_map(|entry| entry.reveal.clone())
-            .collect();
-        for reveal in reveals {
-            reveal(session);
-        }
-    }
-
-    /// `flash` asks for attention to `window` without bringing it forward.
-    pub fn on_flash(&self, window: WindowId, flash: impl Fn() + 'static) {
-        self.0.borrow_mut().entries.entry(window).or_default().flash = Some(Rc::new(flash));
-    }
-
-    pub fn flash(&self, window: WindowId) {
-        let flash = (self.0.borrow().entries.get(&window)).and_then(|entry| entry.flash.clone());
-        if let Some(flash) = flash {
-            flash();
-        }
-    }
-
-    /// `configured` applies a config to what the window keeps outside its state.
-    pub fn on_config(&self, window: WindowId, configured: impl Fn(&Config) + 'static) {
-        self.0
-            .borrow_mut()
-            .entries
-            .entry(window)
-            .or_default()
-            .configured = Some(Rc::new(configured));
-    }
-
-    fn configured(&self, window: WindowId, config: &Config) {
-        let configured =
-            (self.0.borrow().entries.get(&window)).and_then(|entry| entry.configured.clone());
-        if let Some(configured) = configured {
-            configured(config);
-        }
-    }
-
-    /// `ask` quits the app, unless a program in `window` or a later one waits for an answer.
-    pub fn on_ask_to_quit(&self, window: WindowId, ask: impl Fn() + 'static) {
-        self.0
-            .borrow_mut()
-            .entries
-            .entry(window)
-            .or_default()
-            .ask_to_quit = Some(Rc::new(ask));
-    }
-
-    /// Leaves a quit to the next window after `window`. Answers whether there is one.
-    fn ask_next_to_quit(&self, window: WindowId) -> bool {
-        let next = (self.0.borrow().entries.iter())
-            .filter(|(id, _)| **id > window)
-            .filter_map(|(id, entry)| Some((*id, entry.ask_to_quit.clone()?)))
-            .min_by_key(|(id, _)| *id);
-        if let Some((_, ask)) = &next {
-            ask();
-        }
-        next.is_some()
-    }
-
-    pub fn has_window_besides(&self, window: WindowId) -> bool {
-        self.0.borrow().entries.keys().any(|id| *id != window)
-    }
-
-    pub fn unregister(&self, window: WindowId) {
-        let mut windows = self.0.borrow_mut();
-        windows.entries.remove(&window);
-        windows.wakers.lock().remove(&window);
-    }
-
-    /// Asks whichever window's item was just dropped to send it to `destination`.
-    pub(crate) fn ask_for_dropped(&self, destination: Destination) {
-        self.0.borrow_mut().destination = Some(destination);
-    }
-
-    pub(crate) fn take_destination(&self) -> Option<Destination> {
-        self.0.borrow_mut().destination.take()
-    }
-
-    pub fn send(&self, window: WindowId, project: Project) {
-        let waker = {
-            let mut windows = self.0.borrow_mut();
-            windows
-                .entries
-                .entry(window)
-                .or_default()
-                .inbox
-                .push(project);
-            windows.wakers.lock().get(&window).cloned()
-        };
-        if let Some(waker) = waker {
-            waker();
-        }
-    }
-
-    /// Records `window`'s layout at quit. Once the main window's is in, answers its layout with
-    /// the other windows' projects after its own or joined to them, so whichever window quits last saves them all.
-    /// Torn-off windows are not restored: their projects come back in the main window.
-    pub fn deposit(&self, window: WindowId, layout: SavedWorkspace) -> Option<SavedWorkspace> {
-        let mut windows = self.0.borrow_mut();
-        windows.saved.insert(window, layout);
-        let mut merged = windows.saved.get(&MAIN_WINDOW)?.clone();
-        let others = windows.saved.iter().filter(|(id, _)| **id != MAIN_WINDOW);
-        for project in others.flat_map(|(_, layout)| &layout.projects) {
-            merged.add_project(project);
-        }
-        Some(merged)
-    }
-
-    pub fn plugins(&self) -> Arc<Vec<Plugin>> {
-        self.0.borrow().plugins.loaded.clone()
-    }
-
-    #[cfg(test)]
-    pub fn set_plugins(&self, plugins: Vec<Plugin>) {
-        let mut windows = self.0.borrow_mut();
-        windows.plugins.loaded = Arc::new(plugins);
-        windows.plugins.generation += 1;
-    }
-
-    pub fn plugin_error(&self) -> Option<String> {
-        self.0.borrow().plugins.error.clone()
-    }
-
-    pub fn dismiss_plugin_error(&self) {
-        let mut windows = self.0.borrow_mut();
-        windows.plugins.error = None;
-        windows.plugins.generation += 1;
-    }
-
-    #[cfg(test)]
-    pub fn plugin_generation(&self) -> u64 {
-        self.0.borrow().plugins.generation
-    }
-
-    /// Finds the plugins in `dirs`, reporting broken ones, then asks the login shell off the UI
-    /// thread which have what they require, waking every window once it answers.
-    pub fn load_plugins(&self, dirs: &[PathBuf], config: &Config) {
-        let (found, errors) = find_plugins(dirs, config);
-        let shell = config.shell.clone();
-        let (sender, receiver) = mpsc::channel();
-        let wakers = {
-            let mut windows = self.0.borrow_mut();
-            windows.plugins.error = (!errors.is_empty()).then(|| errors.join("\n"));
-            windows.plugins.pending = Some(receiver);
-            windows.plugins.generation += 1;
-            windows.wakers.clone()
-        };
-        std::thread::spawn(move || {
-            if sender.send(plugins::available(&shell, found)).is_ok() {
-                wakers.wake_all_but(None);
-            }
-        });
-    }
-
-    pub fn plugins_loading(&self) -> bool {
-        self.0.borrow().plugins.pending.is_some()
-    }
-
-    /// Takes the plugins a load found, once they're ready, and answers the plugins'
-    /// generation, which a window compares with the one it last showed.
-    pub fn poll_plugins(&self) -> u64 {
-        let mut windows = self.0.borrow_mut();
-        let plugins = &mut windows.plugins;
-        match plugins.pending.as_ref().map(mpsc::Receiver::try_recv) {
-            Some(Ok(found)) => {
-                plugins.pending = None;
-                let replaced = std::mem::replace(&mut plugins.loaded, Arc::new(found));
-                plugins.generation += 1;
-                // A call still running holds the old plugins, so they're ended rather than left
-                // until it lets go. Off the UI thread, as ending a process group can take a while.
-                std::thread::spawn(move || replaced.iter().for_each(Plugin::shutdown));
-            }
-            Some(Err(mpsc::TryRecvError::Disconnected)) => plugins.pending = None,
-            Some(Err(mpsc::TryRecvError::Empty)) | None => {}
-        }
-        plugins.generation
-    }
-
-    /// Hands `config` to every window but `from`, which applied it itself.
-    pub fn share_config(&self, from: WindowId, config: &Config) {
-        let mut windows = self.0.borrow_mut();
-        windows.config_generation += 1;
-        for (window, entry) in &mut windows.entries {
-            if *window != from {
-                entry.config = Some(config.clone());
-            }
-        }
-        drop(windows);
-        self.wake_all_but(Some(from));
-    }
-
-    fn wake_all_but(&self, skipped: Option<WindowId>) {
-        let wakers = self.0.borrow().wakers.clone();
-        wakers.wake_all_but(skipped);
-    }
-
-    /// Has the settings window turn to `page`, once it opens if it isn't open.
-    pub(crate) fn ask_for_settings_page(&self, page: Page) {
-        self.0.borrow_mut().settings_page = Some(page);
-        self.wake_all_but(None);
-    }
-
-    pub(crate) fn take_settings_page(&self) -> Option<Page> {
-        self.0.borrow_mut().settings_page.take()
-    }
-
-    pub(crate) fn config_generation(&self) -> u64 {
-        self.0.borrow().config_generation
-    }
-
-    fn take_config(&self, window: WindowId) -> Option<Config> {
-        self.0.borrow_mut().entries.get_mut(&window)?.config.take()
-    }
-
-    pub fn take(&self, window: WindowId) -> Vec<Project> {
-        self.0
-            .borrow_mut()
-            .entries
-            .get_mut(&window)
-            .map(|entry| std::mem::take(&mut entry.inbox))
-            .unwrap_or_default()
-    }
-}
 
 const TEAR_OFF_DISTANCE: f32 = 48.0;
 const TAB_TEAR_OFF_DISTANCE: f32 = 16.0;
@@ -371,7 +28,7 @@ fn confirm_quit(state: &mut State) -> bool {
     if asks {
         push_confirm(&mut state.confirms, Confirm::Quit { running });
         if let Some(session) = state.session() {
-            state.fleet.reveal(session.id());
+            state.fleet.windows.reveal(session.id());
         }
     }
     asks
@@ -379,7 +36,7 @@ fn confirm_quit(state: &mut State) -> bool {
 
 /// Whether a quit waits for an answer here, or for the later windows to be asked in turn.
 pub(crate) fn quit_waits(state: &mut State) -> bool {
-    confirm_quit(state) || state.fleet.ask_next_to_quit(state.window)
+    confirm_quit(state) || state.fleet.windows.ask_next_to_quit(state.window)
 }
 
 /// Only closing the main window ends programs, every window's, as it quits.
@@ -452,8 +109,8 @@ pub(crate) fn move_tab_to_new_window(
 }
 
 fn open_in_new_window(state: &State, project: Project, position: Option<(i32, i32)>) {
-    let window = state.fleet.reserve_window();
-    state.fleet.send(window, project);
+    let window = state.fleet.windows.reserve_window();
+    state.fleet.windows.send(window, project);
     let (config, paths) = (state.config.clone(), state.paths.clone());
     let app = window_app(
         &state.fleet,
@@ -474,19 +131,19 @@ fn open_in_new_window(state: &State, project: Project, position: Option<(i32, i3
 
 /// Opens the settings window, or brings it forward if it's open.
 pub(crate) fn open_settings(state: &State) {
-    let open = state.fleet.0.borrow().settings.clone();
+    let open = state.fleet.config.settings();
     if let Some(handle) = open.filter(|handle| !handle.is_closed()) {
         handle.open();
         return;
     }
-    let window = state.fleet.reserve_window();
+    let window = state.fleet.windows.reserve_window();
     let app = settings_app(state.paths.clone(), state.fleet.clone(), window);
     let handle = rune::open_window(WindowSpec::from_app("settings", app));
-    state.fleet.0.borrow_mut().settings = Some(handle);
+    state.fleet.config.set_settings(handle);
 }
 
 pub(crate) fn open_about(state: &State) {
-    state.fleet.ask_for_settings_page(Page::About);
+    state.fleet.config.ask_for_settings_page(Page::About);
     open_settings(state);
 }
 
@@ -520,9 +177,9 @@ pub(crate) fn send_tab(state: &mut State, session: u64, destination: Destination
 /// Sends `project`, still running, to `window` and brings that window forward on it.
 fn hand_to(state: &State, window: WindowId, project: Project) {
     let session = project.active_tab().map(|tab| tab.session.id());
-    state.fleet.send(window, project);
+    state.fleet.windows.send(window, project);
     if let Some(session) = session {
-        state.fleet.reveal(session);
+        state.fleet.windows.reveal(session);
     }
 }
 
@@ -620,7 +277,7 @@ pub(crate) fn reload_config(state: &mut State, tx: &mut Tx) {
     match reloaded {
         Ok(config) => {
             report_config_error(state, None);
-            state.fleet.share_config(state.window, &config);
+            state.fleet.config.share_config(state.window, &config);
             apply_config(state, config, tx);
             load_plugins(state);
             state.reload_toast = ReloadToast::LoadingPlugins;
@@ -632,7 +289,7 @@ pub(crate) fn reload_config(state: &mut State, tx: &mut Tx) {
 /// Shows the reload toast once the plugins have loaded, and hides it once its time is up.
 pub(crate) fn poll_reload_toast(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     state.reload_toast = match state.reload_toast {
-        ReloadToast::LoadingPlugins if !state.fleet.plugins_loading() => {
+        ReloadToast::LoadingPlugins if !state.fleet.plugins.plugins_loading() => {
             let until = now + RELOADED_TOAST_SECONDS;
             tx.wake_at_key(RELOADED_TOAST, until);
             ReloadToast::Shown { until }
@@ -652,7 +309,7 @@ fn report_config_error(state: &mut State, error: Option<anyhow::Error>) {
 }
 
 pub(crate) fn adopt_config(state: &mut State, tx: &mut Tx) -> bool {
-    let config = state.fleet.take_config(state.window);
+    let config = state.fleet.config.take_config(state.window);
     let adopted = config.is_some();
     if let Some(config) = config {
         apply_config(state, config, tx);
@@ -666,7 +323,7 @@ fn apply_config(state: &mut State, config: Config, tx: &mut Tx) {
         tab.session.configure(&config, state.dark);
     }
     tx.set_window_transparent(config.background_opacity < 1.0);
-    state.fleet.configured(state.window, &config);
+    state.fleet.config.configured(state.window, &config);
     state.config = config;
 }
 
@@ -704,7 +361,7 @@ pub(crate) fn match_color_scheme(
 
 /// Takes the projects other windows handed over, pointing their sessions at this window.
 pub(crate) fn adopt_projects(state: &mut State) -> bool {
-    let projects = state.fleet.take(state.window);
+    let projects = state.fleet.windows.take(state.window);
     let adopted = !projects.is_empty();
     for project in projects {
         project.retarget(&state.window_waker());
@@ -727,16 +384,19 @@ pub(crate) fn adopt_projects(state: &mut State) -> bool {
 mod tests {
     use super::*;
     use crate::actions::open_tab;
+    use crate::fleet::Fleet;
     use crate::keymap::Command;
     use crate::render::TerminalSource;
     use crate::scenes::fixture_tab;
     use crate::test_support::*;
     use crate::view::{SIDEBAR_WIDTH, TERMINAL_MARK};
     use benches_core::clipboard::{ClipboardLocation, ClipboardRequest, Terminator};
+    use benches_core::plugins;
     use benches_core::protocol::Visibility;
     use benches_core::session::Session;
     use rune::{Key, Mods, Runtime};
-    use std::cell::Cell;
+    use std::cell::{Cell, RefCell};
+    use std::rc::Rc;
     use std::sync::atomic::Ordering;
 
     fn sh_config() -> Config {
@@ -751,37 +411,43 @@ mod tests {
         let dir = benches_core::test_support::stub_plugin("name = \"stub\"\nexec = \"run\"\n", "");
         let fleet = Fleet::default();
         let (waker, wakes) = counting_waker();
-        fleet.register(MAIN_WINDOW, waker);
-        let before = fleet.plugin_generation();
-        fleet.load_plugins(&[dir.path().to_owned()], &sh_config());
+        fleet.windows.register(MAIN_WINDOW, waker);
+        let before = fleet.plugins.plugin_generation();
+        fleet
+            .plugins
+            .load_plugins(&[dir.path().to_owned()], &sh_config());
         wait_until(
             std::time::Duration::from_secs(15),
             || "a wake once plugins load".to_owned(),
             || (wakes.load(Ordering::Relaxed) > 0).then_some(()),
         );
-        assert!(fleet.poll_plugins() > before);
-        assert_eq!(fleet.plugins().len(), 1);
+        assert!(fleet.plugins.poll_plugins() > before);
+        assert_eq!(fleet.plugins.plugins().len(), 1);
     }
 
     #[test]
     fn a_newer_plugin_load_replaces_one_still_probing() {
         let dir = benches_core::test_support::stub_plugin("name = \"stub\"\nexec = \"run\"\n", "");
         let fleet = Fleet::default();
-        fleet.load_plugins(&[dir.path().to_owned()], &sh_config());
+        fleet
+            .plugins
+            .load_plugins(&[dir.path().to_owned()], &sh_config());
         let disabled = Config {
             disabled_plugins: vec!["stub".to_owned()],
             ..sh_config()
         };
-        fleet.load_plugins(&[dir.path().to_owned()], &disabled);
+        fleet
+            .plugins
+            .load_plugins(&[dir.path().to_owned()], &disabled);
         wait_until(
             std::time::Duration::from_secs(15),
             || "the newer load".to_owned(),
             || {
-                fleet.poll_plugins();
-                fleet.0.borrow().plugins.pending.is_none().then_some(())
+                fleet.plugins.poll_plugins();
+                (!fleet.plugins.is_pending()).then_some(())
             },
         );
-        assert!(fleet.plugins().is_empty());
+        assert!(fleet.plugins.plugins().is_empty());
     }
 
     #[test]
@@ -792,13 +458,15 @@ mod tests {
         );
         let fleet = Fleet::default();
         let load = || {
-            fleet.load_plugins(&[dir.path().to_owned()], &sh_config());
+            fleet
+                .plugins
+                .load_plugins(&[dir.path().to_owned()], &sh_config());
             wait_until(
                 std::time::Duration::from_secs(15),
                 || "plugins to load".to_owned(),
                 || {
-                    fleet.poll_plugins();
-                    fleet.0.borrow().plugins.pending.is_none().then_some(())
+                    fleet.plugins.poll_plugins();
+                    (!fleet.plugins.is_pending()).then_some(())
                 },
             );
         };
@@ -806,7 +474,7 @@ mod tests {
         let request = benches_plugin::Request::new(plugins::next_request_id(), "start");
         let started = plugins::invoke(
             Path::new("/bin/sh"),
-            &fleet.plugins()[0],
+            &fleet.plugins.plugins()[0],
             &request,
             std::time::Duration::from_millis(100),
             &benches_core::process::Cancel::default(),
@@ -825,7 +493,7 @@ mod tests {
             .add_project(Project::new("/tmp".into(), vec![]));
         move_to_new_window(&mut state, 0, None);
         assert_eq!(state.workspace.projects.len(), 1);
-        assert!(state.fleet.take(1).is_empty());
+        assert!(state.fleet.windows.take(1).is_empty());
     }
 
     #[test]
@@ -886,7 +554,7 @@ mod tests {
                 .workspace
                 .add_project(Project::new("/tmp".into(), vec![]));
             let flashes = Rc::new(Cell::new(0));
-            state.fleet.on_flash(MAIN_WINDOW, {
+            state.fleet.windows.on_flash(MAIN_WINDOW, {
                 let flashes = flashes.clone();
                 move || flashes.set(flashes.get() + 1)
             });
@@ -951,7 +619,7 @@ mod tests {
         std::fs::create_dir_all(&paths.dir).unwrap();
         runtime.state.paths = Some(paths.clone());
         let told = Rc::new(Cell::new(0));
-        runtime.state.fleet.on_config(MAIN_WINDOW, {
+        runtime.state.fleet.config.on_config(MAIN_WINDOW, {
             let told = told.clone();
             move |_| told.set(told.get() + 1)
         });
@@ -1031,7 +699,7 @@ mod tests {
         frame_until(&mut runtime, "the toast", |runtime| {
             runtime.find("config-reloaded").is_some()
         });
-        assert_eq!(runtime.state.fleet.plugins().len(), 1);
+        assert_eq!(runtime.state.fleet.plugins.plugins().len(), 1);
         for _ in 0..(RELOADED_TOAST_SECONDS * 60.0) as usize + 60 {
             runtime.frame(1.0 / 60.0);
         }
@@ -1067,7 +735,10 @@ mod tests {
             waker: Some(second_waker),
             ..State::default()
         };
-        second_state.fleet.register(1, std::sync::Arc::new(|| {}));
+        second_state
+            .fleet
+            .windows
+            .register(1, std::sync::Arc::new(|| {}));
         let mut second = runtime_with(second_state);
         assert_eq!(second.state.workspace.projects.len(), 1);
         let before = first_wakes.load(Ordering::Relaxed);
@@ -1178,6 +849,7 @@ mod tests {
         for window in [2, MAIN_WINDOW, 1] {
             let asked = asked.clone();
             main.fleet
+                .windows
                 .on_ask_to_quit(window, move || asked.borrow_mut().push(window));
         }
         assert_eq!(
@@ -1220,7 +892,7 @@ mod tests {
                 .add_project(Project::new(root.into(), tabs));
         }
         let revealed = Rc::new(Cell::new(None));
-        second.fleet.on_reveal(MAIN_WINDOW, {
+        second.fleet.windows.on_reveal(MAIN_WINDOW, {
             let revealed = revealed.clone();
             move |session| revealed.set(Some(session))
         });
@@ -1251,13 +923,13 @@ mod tests {
             ..State::default()
         };
         let revealed = Rc::new(Cell::new(false));
-        closed.fleet.on_reveal(1, {
+        closed.fleet.windows.on_reveal(1, {
             let revealed = revealed.clone();
             move |_| revealed.set(true)
         });
         merge_into_main(&mut closed);
 
-        closed.fleet.reveal(0);
+        closed.fleet.windows.reveal(0);
         assert!(!revealed.get());
     }
 
