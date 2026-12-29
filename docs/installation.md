@@ -76,7 +76,7 @@ Besides Rust and Zig, the build needs a C toolchain and [`cargo-about`](https://
    sudo apt install build-essential libxkbcommon0 libxkbcommon-x11-0 mesa-vulkan-drivers ncurses-bin python3
    ```
 
-2. Build and install Benches, its bundled plugins and Ghostty's terminfo entry into `~/.local`:
+2. Build and install Benches, its bundled plugins, Ghostty's terminfo entry, and a desktop entry with an icon into `~/.local`:
 
    ```sh
    scripts/install-linux
@@ -84,9 +84,9 @@ Besides Rust and Zig, the build needs a C toolchain and [`cargo-about`](https://
 
    To install somewhere else, pass a prefix whose `bin` is on your `PATH`, such as `scripts/install-linux /usr/local`.
 
-3. Run `benches`.
+3. Open Benches from your app launcher, or run `benches`.
 
-`cargo run --release` also runs Benches, without the bundled plugins or the terminfo entry.
+`cargo run --release` also runs Benches, without the bundled plugins, the terminfo entry or the icon.
 
 Desktop environments usually provide the rest:
 

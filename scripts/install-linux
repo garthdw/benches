@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Linux: builds a release and installs it under PREFIX (the first argument, else $PREFIX, else
-# ~/.local): the app and its plugins' executables in PREFIX/bin, and the compiled terminfo, the
-# plugin manifests and the third-party licenses in PREFIX/share/benches, where the app looks beside
-# PREFIX/bin.
+# ~/.local): the app and its plugins' executables in PREFIX/bin, the compiled terminfo, the plugin
+# manifests and the third-party licenses in PREFIX/share/benches, where the app looks beside
+# PREFIX/bin, and a desktop entry and icon in PREFIX/share, for app launchers and taskbars.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -24,4 +24,26 @@ for dir in plugins/*/; do
   install -m 644 "plugins/$plugin/plugin.toml" "$share/plugins/$plugin/"
 done
 tic -x -o "$share/terminfo" assets/xterm-ghostty.terminfo
+
+# Desktops match a window to its entry by this name, so it's also `APP_ID` in src/main.rs.
+app_id=dev.dewet.benches
+icons=$prefix/share/icons/hicolor
+install -d "$prefix/share/applications" "$icons/256x256/apps"
+install -m 644 assets/benches.png "$icons/256x256/apps/$app_id.png"
+# GTK ignores an icon cache older than this folder, which adding an icon below it leaves untouched.
+touch "$icons"
+# The full path, as a desktop session's PATH often lacks ~/.local/bin.
+cat >"$prefix/share/applications/$app_id.desktop" <<EOF
+[Desktop Entry]
+Type=Application
+Name=Benches
+GenericName=Terminal
+Comment=A workspace where each project is a group of terminals
+Exec="$(realpath "$prefix/bin/benches")"
+Icon=$app_id
+Terminal=false
+StartupWMClass=$app_id
+Categories=System;TerminalEmulator;
+EOF
+chmod 644 "$prefix/share/applications/$app_id.desktop"
 echo "$prefix/bin/benches"

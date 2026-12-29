@@ -65,7 +65,7 @@ bundle:
 install:
     scripts/install
 
-# Linux: build and install into a prefix (default ~/.local), with the plugins and terminfo
+# Linux: build and install into a prefix (default ~/.local), with the plugins, terminfo and desktop entry
 [linux]
 install *prefix:
     scripts/install-linux "$@"
