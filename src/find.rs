@@ -33,9 +33,29 @@ pub(crate) fn open_find(state: &mut State, tx: &mut Tx) {
     let Some(session) = state.session().map(Session::id) else {
         return;
     };
+    if !state.find.open {
+        prefill_from_other_apps(state, tx);
+    }
     state.find.session = session;
     state.find.open = true;
     tx.focus("find-input", false);
+}
+
+/// Mac apps share the text last searched for. It arrives a frame or more later, so it gives way to
+/// typing, and is selected for typing to replace.
+fn prefill_from_other_apps(state: &State, tx: &mut Tx) {
+    let before = state.find.edit.text.clone();
+    tx.read_find(move |state: &mut State, shared, _| {
+        let Some(shared) = shared.filter(|shared| !shared.contains(['\n', '\r'])) else {
+            return;
+        };
+        let edit = &mut state.find.edit;
+        if state.find.open && edit.text == before {
+            edit.anchor = 0;
+            edit.focus = shared.len();
+            edit.text = shared;
+        }
+    });
 }
 
 fn close_find(state: &mut State) {
@@ -69,8 +89,11 @@ pub(crate) fn poll_find(state: &mut State, active: Option<u64>) -> bool {
     send_query(state)
 }
 
-fn step(state: &mut State, older: bool) {
+fn step(state: &mut State, older: bool, tx: &mut Tx) {
     send_query(state);
+    if !state.find.sent.is_empty() {
+        tx.copy_find(state.find.sent.clone());
+    }
     if let Some(session) = state.find_session() {
         session.search_step(older);
     }
@@ -79,7 +102,7 @@ fn step(state: &mut State, older: bool) {
 fn find_key(state: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     match event.key {
         Key::Escape => close_find(state),
-        Key::Enter => step(state, !event.mods.shift),
+        Key::Enter => step(state, !event.mods.shift, tx),
         _ if field_shortcut(state, event, tx) => {}
         _ => {
             // A poll after the edit lands sends the query.
@@ -134,11 +157,11 @@ pub(crate) fn view(state: &State, theme: &tok::Theme) -> Option<El> {
                 row()
                     .child(
                         button("find-older", "Older match", "↑")
-                            .on_press(|state: &mut State| step(state, true)),
+                            .on_press(|state: &mut State, tx: &mut Tx| step(state, true, tx)),
                     )
                     .child(
                         button("find-newer", "Newer match", "↓")
-                            .on_press(|state: &mut State| step(state, false)),
+                            .on_press(|state: &mut State, tx: &mut Tx| step(state, false, tx)),
                     )
                     .child(button("find-close", "Close find", "×").on_press(close_find)),
             ),
@@ -148,8 +171,10 @@ pub(crate) fn view(state: &State, theme: &tok::Theme) -> Option<El> {
 #[cfg(test)]
 mod tests {
     use crate::keymap::{Command, TAB_DIGIT};
+    use crate::state::State;
     use crate::test_support::*;
-    use rune::{Key, Mods};
+    use rune::clipboard::MemoryClipboard;
+    use rune::{Key, Mods, Runtime};
 
     #[test]
     fn command_f_opens_the_find_bar_and_escape_closes_it() {
@@ -183,6 +208,43 @@ mod tests {
         runtime.frame(2.0 / 60.0);
         press(&mut runtime, Key::Text("ab".into()), Mods::default());
         assert_eq!(runtime.state.find.edit.text, "ab");
+    }
+
+    /// The find bar, opened while other apps last searched for `shared`.
+    fn find_with_shared(shared: &str) -> (Runtime<State>, MemoryClipboard) {
+        let mut runtime = workspace_runtime();
+        let clipboard = rune::clipboard::memory();
+        clipboard.set_find_text(shared);
+        runtime.use_clipboard(&clipboard);
+        press_command(&mut runtime, Command::Find);
+        runtime.frame(2.0 / 60.0);
+        runtime.frame(3.0 / 60.0);
+        (runtime, clipboard)
+    }
+
+    #[test]
+    fn find_opens_with_the_text_other_apps_searched_for_ready_to_replace() {
+        let (mut runtime, _) = find_with_shared("shared");
+        assert_eq!(runtime.state.find.edit.text, "shared");
+        press(&mut runtime, Key::Text("ab".into()), Mods::default());
+        assert_eq!(runtime.state.find.edit.text, "ab");
+    }
+
+    #[test]
+    fn find_ignores_shared_text_of_several_lines() {
+        let (runtime, _) = find_with_shared("one\ntwo");
+        assert_eq!(runtime.state.find.edit.text, "");
+    }
+
+    #[test]
+    fn stepping_through_matches_shares_the_query_but_typing_does_not() {
+        let (mut runtime, clipboard) = find_with_shared("shared");
+        press(&mut runtime, Key::Text("ab".into()), Mods::default());
+        runtime.frame(4.0 / 60.0);
+        assert_eq!(clipboard.find_text().as_deref(), Some("shared"));
+        press(&mut runtime, Key::Enter, Mods::default());
+        runtime.frame(5.0 / 60.0);
+        assert_eq!(clipboard.find_text().as_deref(), Some("ab"));
     }
 
     #[test]

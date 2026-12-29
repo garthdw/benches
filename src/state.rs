@@ -380,7 +380,11 @@ pub(crate) enum Confirm {
     /// The session that refused a paste, and the text.
     Paste { session: u64, text: String },
     /// A program's OSC 52 write, held until the user agrees to replace the clipboard.
-    ClipboardWrite { session: u64, text: String },
+    ClipboardWrite {
+        session: u64,
+        text: String,
+        primary: bool,
+    },
     /// A program's clipboard read; it stays blocked until this is answered, even when refused.
     ClipboardRead {
         session: u64,

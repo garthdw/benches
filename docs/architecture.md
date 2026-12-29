@@ -47,7 +47,7 @@ flowchart TB
 ```
 
 - **`session.rs`** (in `benches-core`) holds the PTY, the process and the `Session` handle. The actor thread itself is in `actor.rs` (`Actor`, `ResizeDebounce`, `Titles`, `Publisher`).
-- **`clipboard.rs`** holds a clipboard read until the UI answers it. libghostty-vt doesn't say whether OSC 52 or OSC 5522 asked, so `ClipboardRequest` works it out from its busy reply, and answers in the same protocol.
+- **`clipboard.rs`** holds a clipboard read until the UI answers it. libghostty-vt doesn't say whether OSC 52 or OSC 5522 asked, so `ClipboardRequest` works it out from its busy reply, and answers in the same protocol. The UI (`src/actions.rs`) reads the types that the program wants one after another, within one size limit.
 - **`effects.rs`** holds `SessionEffects`, the terminal's one effect handler. It covers the terminal's replies to the program (queries, OSC 52) and what the program reports (title, folder, bell, notifications, progress, OSC 133 commands). The actor drains it after each write.
 - **`glyph_protocol.rs`** answers the Glyph Protocol, with which a program registers its own icons. libghostty-vt implements an older version, which it leaves off by default. When off, it drops the messages without a report, and when on, it doesn't share the glyphs. So `Claim` changes one byte of each message in the output, and libghostty-vt then reports it to `SessionEffects` as an unknown sequence, in order with the rest. Each `Grid` carries the registered glyphs.
 - **`osc.rs`** finds the OSC sequences in the raw output that the two modules below read, which need what libghostty-vt doesn't report. It makes one pass for all of them, so add a sequence to its `Osc` enum instead of searching the output again.
@@ -79,7 +79,7 @@ flowchart TB
 - **`constraint.rs`** ports Ghostty's `Constraint` and `constrain`: size modes, scale groups, padding and `icon_height`, which `adjust-icon-height` scales. Ghostty's `isSymbol` rule fits symbols that aren't Nerd Font icons, such as arrows, dingbats and pictographs. Its emoji rule comes before both: it scales anything drawn in colour, including flags and ZWJ sequences, to fill its cells, and centres it.
 - **`nerd_font_table.rs`** comes from Ghostty's `nerd_font_tables.zig`, which libghostty-vt's build leaves under `target/*/build/libghostty-vt-sys/*/out/src/ghostty-*/src/font/`. The bundled `crates/benches-font/assets/SymbolsNerdFont-Regular.ttf` must be the non-Mono font that Ghostty embeds, as Ghostty measured the scale groups from its glyph bounds.
 - **`sprite.rs`** draws box drawing, blocks, Powerline glyphs, branch drawing symbols and tiling underlines itself, so they meet their neighbours with no seams. Branch drawing symbols (U+F5D0–F60D) come from Kitty, and lazygit draws its commit graph with them.
-- **`glyph.rs`** parses, places and draws the glyphs that programs register with the Glyph Protocol, and **`vg.rs`** reads its vector format. Both become SVG, which Rune's `rune-svg` draws on every platform. A glyph in the text colour alone is tinted as text is. One that mixes that with colours of its own is drawn again for each text colour.
+- **`glyph.rs`** parses, places and draws the glyphs that programs register with the Glyph Protocol, and **`vg.rs`** reads its vector format. Both become SVG, which Rune's `rune-svg` draws on every platform. A glyph in the text colour alone takes its tint as text does. For one that mixes that with colours of its own, Benches draws a copy for each text colour.
 
 ## Workspace
 

@@ -3,7 +3,7 @@ use std::process::ExitStatus;
 
 use libghostty_vt::key;
 
-use crate::clipboard::ClipboardRequest;
+use crate::clipboard::{ClipboardAnswer, ClipboardReadError, ClipboardRequest};
 use crate::config::TerminalSettings;
 use crate::grid::Surface;
 use crate::terminal_input::{KeyInput, PointerInput, PointerPhase, WheelInput};
@@ -36,10 +36,10 @@ pub enum Msg {
     SearchStep {
         older: bool,
     },
-    /// The answer to `Event::ClipboardRead`; `None` is a refusal.
+    /// The answer to `Event::ClipboardRead`.
     ClipboardReply {
         read: ClipboardRequest,
-        text: Option<String>,
+        answer: Result<ClipboardAnswer, ClipboardReadError>,
     },
     Resize(Surface),
     Visibility(Visibility),
@@ -94,9 +94,11 @@ pub enum Event {
     ContextMenu {
         selected: bool,
     },
-    /// A program set the clipboard (OSC 52); `ask` is whether the user must agree first.
+    /// A program set the clipboard, or the selection if `primary` (OSC 52 or 5522); `ask` is
+    /// whether the user must agree first.
     ClipboardWrite {
         text: String,
+        primary: bool,
         ask: bool,
     },
     /// A program wants the clipboard (OSC 52 `?` or 5522); the actor holds its reply until

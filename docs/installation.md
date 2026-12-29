@@ -102,6 +102,7 @@ Desktop environments usually provide the rest:
 | Config, your themes and your plugins | `~/.config/benches` | `~/.config/benches` |
 | The saved layout | `~/.config/benches/state.json` | `~/.local/state/benches/state.json` |
 | The log of a launch without a terminal | `~/Library/Logs/benches.log` | `~/.local/state/benches/benches.log` |
+| The report of a crash, until the next launch moves it to the log | `~/.config/benches/crashes` | `~/.local/state/benches/crashes` |
 
 `XDG_CONFIG_HOME` replaces `~/.config` on both systems, and on Linux `XDG_STATE_HOME` replaces `~/.local/state`.
 

@@ -24,6 +24,11 @@ pub fn log_file(env: Env) -> Option<PathBuf> {
     Some(os::log_dir(env)?.join("benches.log"))
 }
 
+/// Holds the report of a crash until the next launch logs it.
+pub fn crash_dir(env: Env) -> Option<PathBuf> {
+    Some(state_dir(env)?.join("crashes"))
+}
+
 /// The folders Ghostty installs its themes in, searched after the user's own.
 pub fn ghostty_theme_dirs(env: Env) -> Vec<PathBuf> {
     os::ghostty_theme_dirs(env)
