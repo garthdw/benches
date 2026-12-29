@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+# Installs what scripts/docs needs and this machine lacks, through Homebrew: Hugo, Vale, Go and
+# Node. Safe to rerun.
+set -euo pipefail
+
+missing=()
+command -v hugo >/dev/null || missing+=(hugo)
+command -v vale >/dev/null || missing+=(vale)
+command -v go >/dev/null || missing+=(go)
+command -v npx >/dev/null || missing+=(node)
+
+if ((${#missing[@]})); then
+  command -v brew >/dev/null || {
+    echo "scripts/setup-docs: no Homebrew, so install these yourself: ${missing[*]}" >&2
+    exit 1
+  }
+  brew install "${missing[@]}"
+fi
+echo "Ready to check the docs: just docs"
