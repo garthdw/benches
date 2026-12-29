@@ -1,6 +1,7 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use benches_core::clipboard::ClipboardReadError;
 use benches_core::terminal_input::key::Mods as VtMods;
 use rune::{
     App, AppSpec, Chrome, ClipboardContent, ColorScheme, Ime, Key, KeyEvent, KeyboardDispatch,
@@ -10,7 +11,7 @@ use rune::{
 use crate::actions::{
     asks_to_read, close_editor, dismiss_confirms, launch_active, load_layout, open_clicked,
     open_tab, pick_folder, push_confirm, read_clipboard_for, request_close, resolve_confirm,
-    respawn, scroll, toggle_git, toggle_last_drawer,
+    respawn, scroll, toggle_git, toggle_last_drawer, write_clipboard_for,
 };
 use crate::find::{open_find, poll_find};
 use crate::input::caret_rect;
@@ -176,12 +177,24 @@ pub(crate) fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
                     changed = true;
                 }
                 Event::PasteRejected(_) => {}
-                Event::ClipboardWrite { text, ask: false } => tx.copy(text),
-                Event::ClipboardWrite { text, ask: true } if Some(tab.session.id()) == active => {
+                Event::ClipboardWrite {
+                    text,
+                    primary,
+                    ask: false,
+                } => write_clipboard_for(tx, text, primary),
+                Event::ClipboardWrite {
+                    text,
+                    primary,
+                    ask: true,
+                } if Some(tab.session.id()) == active => {
                     let session = tab.session.id();
                     push_confirm(
                         &mut state.confirms,
-                        Confirm::ClipboardWrite { session, text },
+                        Confirm::ClipboardWrite {
+                            session,
+                            text,
+                            primary,
+                        },
                     );
                     changed = true;
                 }
@@ -199,7 +212,10 @@ pub(crate) fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
                         .push(Confirm::ClipboardRead { session, read });
                     changed = true;
                 }
-                Event::ClipboardRead { read, .. } => tab.session.clipboard_reply(read, None),
+                Event::ClipboardRead { read, .. } => {
+                    tab.session
+                        .clipboard_reply(read, Err(ClipboardReadError::Denied));
+                }
                 Event::Title(title) => {
                     tab.program_title = Some(title).filter(|title| !title.is_empty());
                     changed = true;
@@ -652,8 +668,8 @@ pub(crate) fn window_app(
 mod tests {
     use super::*;
     use crate::actions::{
-        move_project, open_file, open_tray, request_close_project, restart_tray, save_layout,
-        tray_action,
+        CLIPBOARD_READ_LIMIT, move_project, open_file, open_tray, request_close_project,
+        restart_tray, save_layout, tray_action,
     };
     use crate::keymap::{PROJECT_DIGIT, TAB_DIGIT};
     use crate::render::TerminalSource;
@@ -2727,6 +2743,83 @@ mod tests {
         }
     }
 
+    /// What a program is sent that asks over OSC 5522 for `wanted`, in base64, once the user
+    /// allows it.
+    fn read_with_kitty(wanted: &str, content: ClipboardContent) -> String {
+        // The tty echoes what `cat` is sent, so the reply shows on the grid.
+        let program = format!(r#"sh -c 'printf "ready\033]5522;type=read;{wanted}\007"; cat'"#);
+        let (mut runtime, clipboard) = printed(&program, "ready");
+        clipboard.set_content(content);
+        allowed_read(&mut runtime, &["status=DONE", "status=E"])
+    }
+
+    /// Allows the program's clipboard read, then waits until it is sent one of `ends`.
+    fn allowed_read(runtime: &mut Runtime<State>, ends: &[&str]) -> String {
+        wait_until(
+            Duration::from_secs(5),
+            || "the read never asked".to_owned(),
+            || {
+                runtime.frame(1.0 / 60.0);
+                (!runtime.state.confirms.is_empty()).then_some(())
+            },
+        );
+        press(runtime, Key::Enter, Mods::default());
+        wait_until(
+            Duration::from_secs(5),
+            || "the read was never answered".to_owned(),
+            || {
+                runtime.frame(1.0 / 60.0);
+                let session = runtime.state.session()?;
+                let echoed: String = (session.grid().lines().iter())
+                    .map(|line| line.trim_end())
+                    .collect();
+                ends.iter()
+                    .any(|end| echoed.contains(end))
+                    .then_some(echoed)
+            },
+        )
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_program_sets_and_reads_the_primary_selection_apart_from_the_clipboard() {
+        // Sets the primary selection to `new`, then the clipboard to `done`.
+        let set = r#"sh -c 'printf "ready\033]52;p;bmV3\007\033]52;c;ZG9uZQ==\007"; cat'"#;
+        let (mut runtime, clipboard) = printed(set, "ready");
+        wait_for_copy(&mut runtime, &clipboard, "done");
+        assert_eq!(clipboard.primary_text().as_deref(), Some("new"));
+
+        let read = r#"sh -c 'printf "ready\033]52;p;?\007"; cat'"#;
+        let (mut runtime, clipboard) = printed(read, "ready");
+        clipboard.set_text("clipboard");
+        clipboard.set_primary_text("hi");
+        let echoed = allowed_read(&mut runtime, &["]52;p;"]);
+        assert!(echoed.contains("]52;p;aGk="), "{echoed}");
+    }
+
+    #[test]
+    fn a_program_reads_each_type_it_wants_that_the_clipboard_has() {
+        let content = ClipboardContent::new("hi").with_html("<b>");
+        // `text/html image/png text/plain`
+        let echoed = read_with_kitty("dGV4dC9odG1sIGltYWdlL3BuZyB0ZXh0L3BsYWlu", content);
+        for data in ["mime=dGV4dC9odG1s;PGI+", "mime=dGV4dC9wbGFpbg==;aGk="] {
+            assert!(echoed.contains(data), "{data}: {echoed}");
+        }
+        assert!(!echoed.contains("mime=aW1hZ2UvcG5n"), "{echoed}");
+    }
+
+    #[test]
+    fn a_program_reading_more_than_the_limit_gets_an_error() {
+        let half = vec![0; CLIPBOARD_READ_LIMIT / 2 + 1];
+        let content = ClipboardContent::new("")
+            .with_type("a/a", half.clone())
+            .with_type("b/b", half);
+        // `a/a b/b`
+        let echoed = read_with_kitty("YS9hIGIvYg==", content);
+        assert!(echoed.contains("status=EIO"), "{echoed}");
+        assert!(!echoed.contains("status=DATA"), "{echoed}");
+    }
+
     #[test]
     fn a_clipboard_read_asks_before_answering() {
         let runtime = pending_clipboard(pending_read);
@@ -2754,6 +2847,7 @@ mod tests {
         let mut runtime = pending_clipboard(|session| Confirm::ClipboardWrite {
             session,
             text: "hi".to_owned(),
+            primary: false,
         });
         assert!(runtime.find("clipboard-write-confirm").is_some());
         press(&mut runtime, Key::Enter, Mods::default());

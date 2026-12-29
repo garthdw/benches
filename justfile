@@ -8,6 +8,10 @@ default:
 setup:
     scripts/setup
 
+# Install what `just docs` needs, through Homebrew: Hugo, Vale, Go and Node
+setup-docs:
+    scripts/setup-docs
+
 # Run what CI runs on the code
 check:
     cargo fmt --check

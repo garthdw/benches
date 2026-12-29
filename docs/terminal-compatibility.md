@@ -54,7 +54,7 @@ libghostty-vt handles the sequences that draw text and move the cursor, as in Gh
 | OSC 7501 | Shows a [symbol for the program's status](in-the-terminal.md) in the tab, and tells you when it's waiting for you. |
 | OSC 52 | Reads or sets the clipboard, as the [clipboard settings](configuration.md#terminal) allow. |
 | OSC 1337 `Copy` | Sets the clipboard, as OSC 52 does. |
-| OSC 5522 | Reads or sets the clipboard's text, and tells a program about a paste, in Kitty's clipboard protocol. Images and other types aren't supported. |
+| OSC 5522 | Reads the clipboard, sets its text, and tells a program about a paste, in Kitty's clipboard protocol. Programs can read any type, such as an image, but set only text. |
 | OSC 133 | Marks prompts, commands and their output, and says how a click moves the shell's cursor. |
 | Kitty graphics protocol | Draws images. |
 | [Glyph Protocol](https://github.com/raphamorim/rio/blob/main/specs/glyph-protocol.md) | Draws icons that a program supplies itself, so they need no special font. Benches takes them as `vg` and `glyf`, not as `colrv0` or `colrv1`. |

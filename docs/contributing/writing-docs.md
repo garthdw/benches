@@ -85,6 +85,6 @@ Take screenshots with [`scripts/film`](testing.md#film-the-app), so that they sh
 1. Run `scripts/docs`. It lints the pages with Vale, checks the links and the Mermaid diagrams, and builds the site. The docs have no warnings, so fix any that it prints.
 2. Run `scripts/docs serve`, and read the page at `http://localhost:1313/benches/`.
 
-`scripts/docs` needs `vale`, `hugo`, `go` and `npx`: `brew install vale hugo go node`.
+`scripts/docs` needs `vale`, `hugo`, `go` and `npx`. `scripts/setup-docs`, or `just setup-docs`, installs the missing ones with Homebrew.
 
 `docs-site/` holds the [Hugo](https://gohugo.io) project that builds the site, on the [Hextra](https://imfing.github.io/hextra/) theme. Its layouts, the checks and the Vale rules come from [docs-kit](https://github.com/garthdw/docs-kit), which `docs-site/go.mod` pins. The `docs` workflow checks the docs on each pull request that changes them, and publishes the site to GitHub Pages when a release is published. The site describes the latest release, so a change on `main` waits for the next one. To fix a page sooner, run the workflow by hand on a branch or tag that has the fix.

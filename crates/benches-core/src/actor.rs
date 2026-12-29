@@ -511,8 +511,8 @@ impl Actor {
                         input.select_last_output(&terminal).log_err("select output");
                         dirty = true;
                     }
-                    Ok(Msg::ClipboardReply { read, text }) => {
-                        self.input.send(read.answer(text.as_deref())).log_err("queue clipboard reply");
+                    Ok(Msg::ClipboardReply { read, answer }) => {
+                        self.input.send(read.answer(answer.as_ref().map_err(|error| *error))).log_err("queue clipboard reply");
                     }
                     Ok(Msg::Focus(focused)) => {
                         let mut publisher = publisher.borrow_mut();

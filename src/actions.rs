@@ -1,10 +1,11 @@
 //! Domain mutators that act on a window's `State` across modules.
 
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use anyhow::Context;
 use benches_core::LogErr;
-use benches_core::clipboard::ClipboardRequest;
+use benches_core::clipboard::{ClipboardAnswer, ClipboardReadError, ClipboardRequest};
 use benches_core::config;
 use benches_core::link::{Opener, opener};
 use benches_core::process::{quote, run_until_exit};
@@ -12,7 +13,7 @@ use benches_core::protocol::Scroll;
 use benches_core::session::Session;
 use benches_core::terminal_input::open_link;
 use benches_platform::Link;
-use rune::{ClipboardContent, FileDialogOptions, Tx};
+use rune::{ClipboardOffer, ClipboardReadOptions, FileDialogOptions, Tx};
 
 use crate::panel::{DOCK_WIDTH, clamp_dock};
 use crate::state::{Confirm, State};
@@ -326,13 +327,94 @@ pub(crate) fn asks_to_read(confirms: &[Confirm], session: u64) -> bool {
     )
 }
 
+/// Only Linux has a selection apart from the clipboard; elsewhere the clipboard stands in for it.
+const HAS_PRIMARY: bool = cfg!(target_os = "linux");
+
+/// Sets the clipboard, or the selection if `primary`, to a program's text.
+pub(crate) fn write_clipboard_for(tx: &mut Tx, text: String, primary: bool) {
+    if primary && HAS_PRIMARY {
+        tx.offer_primary_selection_formats(ClipboardOffer::new().text(text));
+    } else {
+        tx.copy(text);
+    }
+}
+
+/// The most a program may read at once, as its whole answer waits in memory for the PTY.
+pub(crate) const CLIPBOARD_READ_LIMIT: usize = 32 * 1024 * 1024;
+/// How long the app that owns the clipboard may go without sending anything.
+const CLIPBOARD_READ_TIMEOUT: Duration = Duration::from_secs(5);
+
 /// Hands the program its clipboard once the UI has read it.
 pub(crate) fn read_clipboard_for(tx: &mut Tx, session: u64, read: ClipboardRequest) {
-    tx.read_clipboard(
-        move |state: &mut State, content: &ClipboardContent, _: &mut Tx| {
-            answer_clipboard_read(state, session, read, Some(content.text().to_owned()));
-        },
-    );
+    let wanted = read.wanted();
+    let mut reading = ClipboardReading {
+        session,
+        primary: read.primary() && HAS_PRIMARY,
+        read,
+        mimes: wanted.mimes.into_iter(),
+        answer: ClipboardAnswer::default(),
+        left: CLIPBOARD_READ_LIMIT,
+    };
+    if wanted.list && reading.primary {
+        // Rune doesn't list the selection's types, and text is what selections hold.
+        tx.read_primary_selection(move |state: &mut State, text, tx| {
+            reading.answer.available = text.map(|_| "text/plain".to_owned()).into_iter().collect();
+            reading.read_next(state, tx);
+        });
+    } else if wanted.list {
+        tx.clipboard_formats(move |state: &mut State, available, tx| {
+            reading.answer.available = available;
+            reading.read_next(state, tx);
+        });
+    } else if let Some(mime) = reading.mimes.next() {
+        reading.read_type(mime, tx);
+    }
+}
+
+/// A program's clipboard read in progress, which takes one type at a time.
+struct ClipboardReading {
+    session: u64,
+    read: ClipboardRequest,
+    primary: bool,
+    mimes: std::vec::IntoIter<String>,
+    answer: ClipboardAnswer,
+    left: usize,
+}
+
+impl ClipboardReading {
+    fn read_next(mut self, state: &State, tx: &mut Tx) {
+        match self.mimes.next() {
+            Some(mime) => self.read_type(mime, tx),
+            None => answer_clipboard_read(state, self.session, self.read, Ok(self.answer)),
+        }
+    }
+
+    fn read_type(mut self, mime: String, tx: &mut Tx) {
+        let options = ClipboardReadOptions::new()
+            .max_bytes(self.left)
+            .idle_timeout(CLIPBOARD_READ_TIMEOUT);
+        let (primary, wanted) = (self.primary, mime.clone());
+        let then = move |state: &mut State, contents, tx: &mut Tx| {
+            match contents {
+                Ok(contents) => {
+                    self.left = self.left.saturating_sub(Vec::len(&contents));
+                    self.answer.contents.push((mime, contents));
+                }
+                Err(rune::ClipboardReadError::Unavailable) => {}
+                Err(error) => {
+                    eprintln!("benches: read {mime:?} from the clipboard for a program: {error}");
+                    let failed = Err(ClipboardReadError::IoError);
+                    return answer_clipboard_read(state, self.session, self.read, failed);
+                }
+            }
+            self.read_next(state, tx);
+        };
+        if primary {
+            tx.read_primary_selection_format_with(wanted, options, then);
+        } else {
+            tx.read_clipboard_format_with(wanted, options, then);
+        }
+    }
 }
 
 /// Drops the confirms `keep` turns down, refusing their clipboard reads. Answers whether any went.
@@ -347,7 +429,7 @@ pub(crate) fn dismiss_confirms(
     let any = !dismissed.is_empty();
     for confirm in dismissed {
         if let Confirm::ClipboardRead { session, read } = confirm {
-            answer_clipboard_read(state, session, read, None);
+            answer_clipboard_read(state, session, read, Err(ClipboardReadError::Denied));
         }
     }
     any
@@ -357,10 +439,10 @@ fn answer_clipboard_read(
     state: &State,
     session: u64,
     read: ClipboardRequest,
-    text: Option<String>,
+    answer: Result<ClipboardAnswer, ClipboardReadError>,
 ) {
     if let Some(session) = state.workspace.session_by_id(session) {
-        session.clipboard_reply(read, text);
+        session.clipboard_reply(read, answer);
     }
 }
 
@@ -375,7 +457,7 @@ pub(crate) fn resolve_confirm(state: &mut State, index: usize, confirmed: bool, 
             if confirmed && active {
                 read_clipboard_for(tx, session, read);
             } else {
-                answer_clipboard_read(state, session, read, None);
+                answer_clipboard_read(state, session, read, Err(ClipboardReadError::Denied));
             }
         }
         _ if !confirmed => {}
@@ -386,7 +468,7 @@ pub(crate) fn resolve_confirm(state: &mut State, index: usize, confirmed: bool, 
             }
         }
         _ if !active => {}
-        Confirm::ClipboardWrite { text, .. } => tx.copy(text),
+        Confirm::ClipboardWrite { text, primary, .. } => write_clipboard_for(tx, text, primary),
         Confirm::Paste { text, .. } => {
             if let Some(session) = state.session() {
                 session.paste(text, true);

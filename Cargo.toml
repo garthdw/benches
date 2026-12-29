@@ -54,7 +54,7 @@ benches-font = { path = "crates/benches-font" }
 benches-plugin = { path = "crates/benches-plugin" }
 benches-platform = { path = "crates/benches-platform" }
 # A fork whose `ghostty-main` branch builds a Ghostty commit newer than the release upstream pins.
-libghostty-vt = { git = "https://github.com/garthdw/libghostty-rs", rev = "f51b264b8751cd76f0cbd50f036bab9c695c6ac2", features = [
+libghostty-vt = { git = "https://github.com/garthdw/libghostty-rs", rev = "bcf7a1fefaca774b0aed6d1b75bb23f54f4989d7", features = [
   "png",
   # Builds Ghostty's pinned source with Zig, rather than link an installed libghostty-vt.
   "vendored",
@@ -119,13 +119,15 @@ zbus = { version = "5.19", default-features = false, features = ["async-io"] }
 # backend, `png` draws colour emoji strikes in Rune's text and encodes snaps, and `text-edit`
 # registers the hook that the command centre's and find bar's text inputs need. Without
 # `virtual-list`, a plugin panel's rows silently don't show.
-rune = { git = "https://github.com/anomalyco/rune", rev = "1a3acd4d2c2e2e4b2ab97f20b75999867f263aea", default-features = false, features = [
+rune = { git = "https://github.com/anomalyco/rune", rev = "b6259a00119867e35ff1d26a38f04f49fd415afc", default-features = false, features = [
   "aat",
   "accessibility",
   "autohint",
   "dbus",
   "devtools",
+  "eager-scroll-cull",
   "embedded-fonts",
+  "kde-blur",
   "layer-effects",
   "metal-backend",
   "metal-wgsl-compiler",
@@ -133,15 +135,16 @@ rune = { git = "https://github.com/anomalyco/rune", rev = "1a3acd4d2c2e2e4b2ab97
   "partial-damage",
   "png",
   "retained-paint",
+  "retained-region",
   "svg",
   "text-edit",
   "tt-hinting",
   "virtual-list",
   "x11",
 ] }
-rune-kit = { git = "https://github.com/anomalyco/rune", rev = "1a3acd4d2c2e2e4b2ab97f20b75999867f263aea", version = "0.0.1", default-features = false }
+rune-kit = { git = "https://github.com/anomalyco/rune", rev = "b6259a00119867e35ff1d26a38f04f49fd415afc", version = "0.0.1", default-features = false }
 # Rune's SVG renderer, at `rune`'s revision, for the glyphs that programs register.
-rune-svg = { git = "https://github.com/anomalyco/rune", rev = "1a3acd4d2c2e2e4b2ab97f20b75999867f263aea", features = [
+rune-svg = { git = "https://github.com/anomalyco/rune", rev = "b6259a00119867e35ff1d26a38f04f49fd415afc", features = [
   "svg",
 ] }
 tempfile = "3.27.0"

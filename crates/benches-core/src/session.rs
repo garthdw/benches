@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 use crate::LogErr;
 use crate::Waker;
 use crate::actor::{Actor, store, terminate};
-use crate::clipboard::ClipboardRequest;
+use crate::clipboard::{ClipboardAnswer, ClipboardReadError, ClipboardRequest};
 use crate::config::Config;
 use crate::grid::{Grid, Surface, bundled_terminfo, terminfo_name};
 use crate::process::{inspect, shell_directory};
@@ -554,8 +554,12 @@ impl Session {
         self.send(Msg::SearchStep { older });
     }
 
-    pub fn clipboard_reply(&self, read: ClipboardRequest, text: Option<String>) {
-        self.send(Msg::ClipboardReply { read, text });
+    pub fn clipboard_reply(
+        &self,
+        read: ClipboardRequest,
+        answer: Result<ClipboardAnswer, ClipboardReadError>,
+    ) {
+        self.send(Msg::ClipboardReply { read, answer });
     }
 
     /// Ends the process but keeps its last screen.
@@ -912,7 +916,11 @@ mod tests {
                     _ => None,
                 },
             );
-            session.clipboard_reply(held, Some("hi".to_owned()));
+            let answer = ClipboardAnswer {
+                available: Vec::new(),
+                contents: vec![("text/plain".to_owned(), b"hi".to_vec())],
+            };
+            session.clipboard_reply(held, Ok(answer));
             wait_until(
                 Duration::from_secs(5),
                 || {
