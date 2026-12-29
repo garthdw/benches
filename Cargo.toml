@@ -119,13 +119,15 @@ zbus = { version = "5.19", default-features = false, features = ["async-io"] }
 # backend, `png` draws colour emoji strikes in Rune's text and encodes snaps, and `text-edit`
 # registers the hook that the command centre's and find bar's text inputs need. Without
 # `virtual-list`, a plugin panel's rows silently don't show.
-rune = { git = "https://github.com/anomalyco/rune", rev = "1a3acd4d2c2e2e4b2ab97f20b75999867f263aea", default-features = false, features = [
+rune = { git = "https://github.com/anomalyco/rune", rev = "c2f0b1c7b45bc3fa148c51c7f2a59c5cb59b3205", default-features = false, features = [
   "aat",
   "accessibility",
   "autohint",
   "dbus",
   "devtools",
+  "eager-scroll-cull",
   "embedded-fonts",
+  "kde-blur",
   "layer-effects",
   "metal-backend",
   "metal-wgsl-compiler",
@@ -133,15 +135,16 @@ rune = { git = "https://github.com/anomalyco/rune", rev = "1a3acd4d2c2e2e4b2ab97
   "partial-damage",
   "png",
   "retained-paint",
+  "retained-region",
   "svg",
   "text-edit",
   "tt-hinting",
   "virtual-list",
   "x11",
 ] }
-rune-kit = { git = "https://github.com/anomalyco/rune", rev = "1a3acd4d2c2e2e4b2ab97f20b75999867f263aea", version = "0.0.1", default-features = false }
+rune-kit = { git = "https://github.com/anomalyco/rune", rev = "c2f0b1c7b45bc3fa148c51c7f2a59c5cb59b3205", version = "0.0.1", default-features = false }
 # Rune's SVG renderer, at `rune`'s revision, for the glyphs that programs register.
-rune-svg = { git = "https://github.com/anomalyco/rune", rev = "1a3acd4d2c2e2e4b2ab97f20b75999867f263aea", features = [
+rune-svg = { git = "https://github.com/anomalyco/rune", rev = "c2f0b1c7b45bc3fa148c51c7f2a59c5cb59b3205", features = [
   "svg",
 ] }
 tempfile = "3.27.0"

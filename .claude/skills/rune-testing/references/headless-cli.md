@@ -20,7 +20,7 @@ cargo run -- --snap "$SCRATCH/out.png" --scene fixture --size 960x640 --scale 2
 | `--tree-at T1,T2,...` | Also write `out.<i>.json` at each time (seconds or `mark:NAME±S`) in one run; needs `--tree` |
 | `--settle` | Before each captured frame (`--snap`, `--tree`, and every `--video`, `--out`, `--strip` or `--frames` frame, honouring `--start` and `--every`), run up to 3 zero-dt layout passes, then wait for `App::settle_ready(timeout, \|state\| …)` if the app set one (Benches doesn't): zero-dt frames that drain `AppHandle::update`s until it holds or times out, per frame. With a custom `Compositor` (Benches' grid) the wait comes after the compositor renders, and up to 256 more zero-dt compositor passes run while it calls `Frame::request_redraw`. A timeout warns on stderr per frame plus an end-of-run summary, and `--tree` records `"settle"` |
 | `--window KEY`, `--list-windows` | Capture the window keyed `KEY` (`--list-windows` lists them); with it, `--script` keys, focus and pointer capture resolve in that window only, so a missing key fails instead of hitting the main window. An event's own `"window"` picks another |
-| `--font-smoothing MODE` | Override the app's `FontSmoothing` (`on`, `off`, `windfoil`, …). Headless keeps `On` even on a host with `AppleFontSmoothing = 0`, so Rune-drawn text can differ from that host's window. Benches' terminal glyphs come from its own rasteriser and ignore it |
+| `--font-smoothing MODE` | Override the app's `FontSmoothing` (`system`, `on`, `off`, `windfoil`, …). Headless keeps `On` even on a host with `AppleFontSmoothing = 0`, so Rune-drawn text can differ from that host's window. Benches' terminal glyphs come from its own rasteriser and ignore it |
 | `--frames N --fps 60 --start S --out DIR` | Dump frames |
 | `--video OUT.mp4 --start S --duration D` | Encode frames with `ffmpeg`. With `--realtime` and `--script` it films a real shell; `scripts/film` wraps that with an isolated home |
 | `--strip out.png --crop x,y,w,h --every K` | Tile dumped frames; repeat `--crop` for several areas |
@@ -28,7 +28,7 @@ cargo run -- --snap "$SCRATCH/out.png" --scene fixture --size 960x640 --scale 2
 | `--pointer`, `--keys [CORNER]` | Draw presses or keycaps on dumped frames; only in builds with Benches' `keys-overlay` feature |
 | `--realtime` | Hold frames to the wall clock, print `rune-mark NAME T`, run `on_ready` after frame one |
 
-Flags also take `--flag=value`; a switch such as `--settle` refuses a value. `--until-idle SECS` stops a capture after that long at rest and `--max-duration SECS` caps it, and `--clip-out FILE.json` writes a sidecar with the clip's sizes, marks and frame times; all three are experimental.
+Flags also take `--flag=value`; a switch such as `--settle` refuses a value. Every flag has a `--rune-` alias (`--rune-snap`), and everything after `--` goes to the app untouched. An unprefixed flag that makes the run headless prints a one-line `rune: running headless because …` note on stderr. `--until-idle SECS` stops a capture after that long at rest and `--max-duration SECS` caps it, and `--clip-out FILE.json` writes a sidecar with the clip's sizes, marks and frame times; all three are experimental.
 
 A headless run calls `on_quit` and waits for `on_quit_cleanup` before it exits, a failed script included.
 
@@ -52,7 +52,7 @@ A headless run calls `on_quit` and waits for `on_quit_cleanup` before it exits, 
 - `{"type": "ime", "commit": "…"}` or `{"type": "ime", "preedit": "…", "cursor": [start, end]}`; an empty preedit ends the composition
 - Pointer: `{"t": 0.5, "type": "move", "key": "project-1"}` (or `"x"`, `"y"` in points) hovers an element, so a hover state snapshots with `--snap --at 1`. Also `down`, `up`, `tap`/`click`, `double-click`, `drag`, `wheel`, `scroll`, `secondary-click`, `pointer-leave`, `"button": "middle"`.
 - `{"type": "drag", "key": "tab-1", "to": "tab-3"}` drags to the `to` element's centre as measured at drag start (instead of `dx`/`dy`; not both).
-- `"wait_s": 2` on any keyed event (pointer, `drop_files`, `focus_key`) makes a headless run pump zero-dt frames, clock stopped, until the key mounts, failing with `script: no element with key … after … s`. Use it for elements that appear after off-thread work, such as plugin palette rows. `--window-script` ignores it.
+- `"wait_s": 2` on any keyed event (pointer, `drop_files`, `focus_key`) makes a headless run pump zero-dt frames, clock stopped, until the key mounts, failing with `script: no element with key … after … s`. Use it for elements that appear after off-thread work, such as plugin palette rows. `{"type": "wait", "key": K, "wait_s": 2}` only waits, sending no input; a keyed event without a `"type"` is a tap. `--window-script` ignores both.
 - The rest: read `src/tooling/script.rs` for exact field names.
 
 ## `--window-script`
