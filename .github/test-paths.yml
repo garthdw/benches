@@ -40,7 +40,7 @@ macos:
   # Their tests run on CoreText, Metal and macOS's processes and shell.
   - src/cell.wgsl
   - src/render.rs
-  - src/session.rs
+  - crates/benches-core/src/session.rs
   - crates/benches-font/assets/**
   - .github/test-paths.yml
   - .github/workflows/ci.yml

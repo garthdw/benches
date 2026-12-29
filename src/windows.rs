@@ -731,11 +731,11 @@ mod tests {
     use crate::keymap::Command;
     use crate::render::TerminalSource;
     use crate::scenes::fixture_tab;
-    use crate::session::Session;
     use crate::test_support::*;
     use crate::view::{SIDEBAR_WIDTH, TERMINAL_MARK};
     use benches_core::clipboard::{ClipboardLocation, ClipboardRequest, Terminator};
     use benches_core::protocol::Visibility;
+    use benches_core::session::Session;
     use rune::{Key, Mods, Runtime};
     use std::cell::Cell;
     use std::sync::atomic::Ordering;

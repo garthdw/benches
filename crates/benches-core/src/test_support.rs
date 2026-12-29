@@ -1,4 +1,4 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use libghostty_vt::color::Rgb;
@@ -95,6 +95,23 @@ pub fn stub_plugin(manifest: &str, script: &str) -> tempfile::TempDir {
     std::fs::write(plugin.join("plugin.toml"), manifest).unwrap();
     write_executable(&plugin.join("run"), &format!("#!/bin/sh\n{script}\n"));
     directory
+}
+
+/// `program` as found on `PATH`, which on NixOS is the only place a shell such as bash lives.
+/// Says so when it's missing, as the caller then skips its checks.
+pub fn installed(program: &str) -> Option<PathBuf> {
+    let found = std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
+        .map(|directory| directory.join(program))
+        .find(|path| {
+            use std::os::unix::fs::PermissionsExt;
+            path.metadata().is_ok_and(|metadata| {
+                metadata.is_file() && metadata.permissions().mode() & 0o111 != 0
+            })
+        });
+    if found.is_none() {
+        eprintln!("skipped: no {program} on PATH");
+    }
+    found
 }
 
 pub fn wait_until<T>(

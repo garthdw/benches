@@ -28,8 +28,8 @@ use crate::palette::{
     rank_page, show_error, spawn_waking, start_busy,
 };
 use crate::panel::panels_of;
-use crate::session::Session;
 use crate::workspace::{Project, Workspace};
+use benches_core::session::Session;
 
 /// A call to a plugin, which a row makes on Enter.
 #[derive(Clone, Debug, PartialEq)]
