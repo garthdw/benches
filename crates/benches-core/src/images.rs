@@ -4,7 +4,8 @@ use std::sync::Arc;
 use anyhow::{Context, Result};
 use libghostty_vt::Terminal;
 use libghostty_vt::kitty::graphics::ImageFormat;
-use libghostty_vt::render::{ImageIterator, ImageLayer, ImageProtocol, Snapshot};
+pub use libghostty_vt::render::ImageLayer;
+use libghostty_vt::render::{ImageIterator, ImageProtocol, Snapshot};
 
 /// Straight-alpha RGBA pixels, converted off the UI thread so it only uploads them.
 pub struct Image {

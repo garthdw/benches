@@ -9,7 +9,7 @@ use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use anyhow::{Context, Result, anyhow};
-use libghostty_vt::color::Rgb;
+use benches_core::grid::Rgb;
 use rune::{
     Align, App, AppSpec, Chord, ChordKey, ChordMod, Color, ColorScheme, Cx, El, Key, KeyEvent,
     KeyPlatform, Mods, ScrollSpec, TextEdit, Tx, WakeKey, col, el, row, spacer, text, tok,

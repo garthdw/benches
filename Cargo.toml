@@ -13,7 +13,6 @@ benches-font.workspace = true
 benches-platform.workspace = true
 benches-plugin.workspace = true
 rune.workspace = true
-libghostty-vt.workspace = true
 bytemuck.workspace = true
 crossbeam-channel.workspace = true
 libc.workspace = true

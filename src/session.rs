@@ -10,8 +10,8 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use anyhow::Result;
+use benches_core::terminal_input::{key, mouse};
 use crossbeam_channel::{Receiver, Sender, bounded, unbounded};
-use libghostty_vt::{key, mouse};
 use nix::errno::Errno;
 use nix::fcntl::{FcntlArg, OFlag, fcntl};
 use nix::poll::{PollFd, PollFlags, PollTimeout, poll};
@@ -658,13 +658,11 @@ mod tests {
     use crate::app::default_config;
     use crate::test_support::{installed, wait_until};
     use benches_core::config::{Theme, Themes};
+    use benches_core::grid::{CursorStyle, Rgb, Underline};
     use benches_core::grid::{FRAME, GridBuilder, Presentation, Scrollbar, new_terminal};
     use benches_core::protocol::{ProgramState, Progress, ProgressKind};
     use benches_core::terminal_input::TerminalInput;
     use benches_core::test_support::{TEST_SURFACE, pointer_at, wheel_by};
-    use libghostty_vt::color::Rgb;
-    use libghostty_vt::style::Underline;
-    use libghostty_vt::terminal::CursorStyle;
     use nix::errno::Errno;
     use nix::unistd::Pid;
     use std::process::ExitStatus;
@@ -1538,10 +1536,7 @@ mod tests {
         };
         let file = root.join("app.rs");
         assert_eq!(click(LINK_MODS), (file.clone(), Some(7), false));
-        assert_eq!(
-            click(LINK_MODS | libghostty_vt::key::Mods::SHIFT),
-            (file, Some(7), true)
-        );
+        assert_eq!(click(LINK_MODS | key::Mods::SHIFT), (file, Some(7), true));
     }
 
     #[test]

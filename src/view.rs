@@ -2,8 +2,8 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::Duration;
 
-use libghostty_vt::color::Rgb;
-use libghostty_vt::mouse;
+use benches_core::grid::Rgb;
+use benches_core::terminal_input::mouse;
 use rune::color::srgb_decode;
 use rune::tok;
 use rune::{

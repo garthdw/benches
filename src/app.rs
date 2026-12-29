@@ -4,7 +4,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use libghostty_vt::key::Mods as VtMods;
+use benches_core::terminal_input::key::Mods as VtMods;
 use rune::{
     App, AppSpec, Chrome, ClipboardContent, ColorScheme, FileDialogOptions, Ime, Key, KeyEvent,
     KeyPlatform, KeyboardDispatch, Live, MenuItem, Modifier, Mods, PointerDispatch, PopupItem,
@@ -1460,11 +1460,11 @@ mod tests {
     use crate::test_support::*;
     use crate::view::{DRAWER_HEIGHT, RAIL_WIDTH, SIDEBAR_WIDTH};
     use crate::workspace;
+    use benches_core::clipboard::ClipboardLocation;
     use benches_core::clipboard::Terminator;
     use benches_core::protocol::{Progress, ProgressKind};
     use benches_core::terminal_input::{Hover, LinkPreview};
     use benches_core::test_support::TEST_SURFACE;
-    use libghostty_vt::effect::ClipboardLocation;
     use rune::{
         Cursor, Env, KeyFallback, KeyModifierState, PhysicalInput, PhysicalKeyCode, PointerButton,
         Runtime, WheelEvent,
@@ -1485,7 +1485,7 @@ mod tests {
     #[test]
     fn the_window_follows_the_system_appearance() {
         let mut state = workspace_state();
-        state.config.themes.light.background = libghostty_vt::color::Rgb {
+        state.config.themes.light.background = benches_core::grid::Rgb {
             r: 0xf0,
             g: 0xf0,
             b: 0xf0,
