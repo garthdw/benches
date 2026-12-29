@@ -88,6 +88,21 @@ pub(crate) fn pill(
     )
 }
 
+/// A pill whose label shows in full in a tooltip while it is cut short.
+pub(crate) fn tab_pill(
+    theme: &tok::Theme,
+    key: String,
+    label: &str,
+    active: bool,
+    markers: impl IntoIterator<Item = El>,
+) -> El {
+    let title = pill_title(theme, label, active).help_when_truncated(label);
+    reactive(
+        theme,
+        pill_around(theme, key, label, active, markers, title),
+    )
+}
+
 fn pill_title(theme: &tok::Theme, label: &str, active: bool) -> El {
     let medium = active.then(|| Span::new(0, label.len()).weight(500.0));
     pill_text(theme, label, medium.into_iter().collect())

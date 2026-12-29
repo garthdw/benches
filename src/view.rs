@@ -27,7 +27,7 @@ use crate::split::{Axis, DIVIDER, Layout};
 use crate::state::{Confirm, State};
 use crate::ui::{
     PILL_PADDING, PILL_RADIUS, button, chrome_theme, danger, keycap, keycap_in, pane_key, pill,
-    reactive, success, warning,
+    reactive, success, tab_pill, warning,
 };
 use crate::windows::{
     ReloadToast, move_tab_to_new_window, move_to_main_window, move_to_new_window,
@@ -969,7 +969,7 @@ fn tab_strip(
                 let active = index == project.active_tab;
                 let key = List::Tabs.key(index);
                 let label = tab.label();
-                let pill = pill(
+                let pill = tab_pill(
                     theme,
                     key.clone(),
                     label,
@@ -1331,7 +1331,7 @@ fn tray_bar(
             let key = chip_key(index);
             let open = project.drawer_shows(index);
             let session = tab.session.id();
-            pill(
+            tab_pill(
                 theme,
                 key.clone(),
                 tab.label(),
@@ -1964,6 +1964,28 @@ mod tests {
         state.workspace.projects[1].name = long.to_owned();
         let runtime = runtime_with(state);
         assert_eq!(help_by_text(&runtime, long), None);
+    }
+
+    #[test]
+    fn a_title_cut_short_has_a_tooltip_with_all_of_it() {
+        let long = "~/dev/benches: cargo install --path . --locked --force";
+        for (title, help) in [("short", None), (long, Some(long.to_owned()))] {
+            let mut state = workspace_state();
+            add_scene_tray(&mut state);
+            let project = &mut state.workspace.projects[0];
+            project.tabs[2].program_title = Some(title.to_owned());
+            let mut runtime = runtime_with(state);
+            settle(&mut runtime);
+            assert_eq!(help_by_text(&runtime, title), help);
+
+            runtime.update(|state, _| {
+                let project = &mut state.workspace.projects[0];
+                project.tabs[2].program_title = None;
+                project.tray[0].program_title = Some(title.to_owned());
+            });
+            settle(&mut runtime);
+            assert_eq!(help_by_text(&runtime, title), help);
+        }
     }
 
     #[test]

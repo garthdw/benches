@@ -21,7 +21,7 @@ use serde_json::Value;
 use crate::palette::show_error;
 use crate::plugins::{context, run_effects};
 use crate::state::State;
-use crate::ui::{danger, pill, reactive, success, warning};
+use crate::ui::{danger, reactive, success, tab_pill, warning};
 use crate::view::{TAB_MAX_WIDTH, TAB_STRIP_HEIGHT, resize_grip, scrolling_tabs, sidebar_metrics};
 use crate::work::{spawn_waking, try_answer};
 use benches_core::session::Retarget;
@@ -708,7 +708,7 @@ fn header(state: &State, theme: &tok::Theme, dock: &Dock) -> El {
             let tabs = panels.iter().enumerate().map(|(index, panel)| {
                 let shown = index == dock.shown;
                 let title = &panel.toggle.title;
-                let tab = pill(theme, tab_key(index), title, shown, None)
+                let tab = tab_pill(theme, tab_key(index), title, shown, None)
                     .max_w(TAB_MAX_WIDTH)
                     .on_press(move |state: &mut State, tx: &mut Tx| show(state, index, tx));
                 if shown && !state.dock_focused {
