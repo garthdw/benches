@@ -16,6 +16,7 @@ Benches is a Cargo workspace. The UI is the root `benches` package, built on [Ru
 | `benches` (root) | `app`, `view`, `input`, `render`, `reorder`, `drag`, `session`, `split`, `workspace`, `windows`, `palette`, `plugins`, `panel`, `keymap`, `find`, `jump`, `scenes`, `secure_input` and `main`. |
 | `benches-core` (`core.rs`, which also holds `LogErr`) | `actor`, `effects`, `glyph_protocol`, `protocol`, `grid`, `terminal_input`, `link`, `search`, `images`, `config`, `history`, `process` and `plugins`: discovery, manifest checks, `requires` probing and the oneshot and persistent runners. |
 | `benches-font` (`font.rs`) | `font`, `coretext`, `swash`, `colr`, `constraint`, `sprite`, `glyph`, `vg` and `nerd_font_table`, with `DEFAULT_FONT_FAMILY` and the `Fnv` hasher. |
+| `benches-command` (`command.rs`) | Running cancellable commands and ending their process groups, shared by `benches-platform` and `benches-plugin` without pulling desktop OS dependencies into plugins. |
 | `benches-platform` (`platform.rs`) | OS services behind one API. See [Platforms](#platforms). |
 | `benches-plugin` (`plugin.rs`) | The [plugin manifest and protocol](plugins/reference.md) as serde types, plus `strip_escapes` and `abbreviate_home`, shared by the host and plugins written in Rust. |
 | `plugins/worktrunk` (`benches-worktrunk`) | The bundled `worktrunk` plugin, which runs `wt list` and `wt switch --create`. It depends only on `benches-plugin`. |
@@ -30,7 +31,7 @@ flowchart LR
   ui["app, view, input, render"] --> session --> actor --> protocol --> grid["grid, terminal_input"]
 ```
 
-Across crates, `benches` depends on `benches-core`, which depends on `benches-font`, `benches-platform` and `benches-plugin`. The font and platform crates depend on neither core nor each other, and the font crate stays free of libghostty.
+Across crates, `benches` depends on `benches-core`, which depends on `benches-font`, `benches-platform` and `benches-plugin`. Both `benches-platform` and `benches-plugin` depend on `benches-command`, keeping plugins free of desktop OS dependencies. The font and platform crates depend on neither core nor each other, and the font crate stays free of libghostty.
 
 ## From the shell to the screen
 
@@ -138,7 +139,7 @@ Its files:
 
 
 - `platform.rs` declares each service and forwards to `os`, which `#[cfg(target_os)]` binds to `macos.rs` or `linux.rs`. Both share `open_pty`, except for opening the replica. The crate's `Cargo.toml` lists each OS's dependencies under its target.
-- `command.rs` runs commands and ends their process groups. The plugins share it through `benches-plugin`.
+- `benches-command` (`command.rs`) runs commands and ends their process groups; `benches-platform` re-exports it as `command`, and plugins share it through `benches-plugin`.
 - On Linux, each D-Bus user (notifications, revealing a file) blocks on its own thread, using zbus over async-io.
 - `dirs.rs` holds the folders for config, state, logs, Ghostty's themes, and the installed terminfo and bundled plugins, branching with `cfg!`. Those last two are `PREFIX/share/benches/{terminfo,plugins}` beside `PREFIX/bin` on Linux, and `Contents/Resources` in the app bundle.
 

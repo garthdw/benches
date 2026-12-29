@@ -64,7 +64,7 @@ flowchart LR
   - **Reload config** ends the old process group, and a plugin should exit when its stdin closes.
   - The host notices an exit by waiting on the process, not by its stdout closing, which a child that another thread forks can briefly hold open on macOS.
   - It saves starting the login shell for each call: `fish -l -i -c true` measured 60–170 ms, and `wt list` 250 ms end to end.
-- **`benches_plugin::serve`**: a Rust plugin's loop for either mode, answering each request on its own thread. A `cancel` line fires the request's `Cancel`. That kills the process group of the command that the request runs through `command::output`, from `benches-platform`, which Benches runs its own commands with. So Esc on the `worktrunk` plugin's `wt switch --create` still ends `wt` and its hooks.
+- **`benches_plugin::serve`**: a Rust plugin's loop for either mode, answering each request on its own thread. A `cancel` line fires the request's `Cancel`. That kills the process group of the command that the request runs through `command::output`, from `benches-command`, which Benches runs its own commands with. So Esc on the `worktrunk` plugin's `wt switch --create` still ends `wt` and its hooks.
 - **Timeouts**: the manifest's `timeout`, defaulting to 5 s, as the jump command's does.
 - **Sharing**: `Fleet` holds one set of plugins for the app, shared across windows. The host drops stale responses by their `id`.
 

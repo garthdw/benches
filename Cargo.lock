@@ -207,6 +207,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "benches-command"
+version = "0.7.0"
+dependencies = [
+ "libc",
+ "tempfile",
+]
+
+[[package]]
 name = "benches-core"
 version = "0.7.0"
 dependencies = [
@@ -263,6 +271,7 @@ version = "0.7.0"
 dependencies = [
  "async-channel",
  "async-io",
+ "benches-command",
  "block2",
  "futures-util",
  "libc",
@@ -278,7 +287,7 @@ dependencies = [
 name = "benches-plugin"
 version = "0.7.0"
 dependencies = [
- "benches-platform",
+ "benches-command",
  "nix",
  "schemars",
  "serde",
