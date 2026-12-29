@@ -1127,6 +1127,10 @@ mod tests {
         } else {
             "Unifont"
         };
+        assert!(
+            family_faces(&Os::new(), family, 26.0).is_some(),
+            "{family} isn't installed; docs/contributing/testing.md lists the fonts the tests need"
+        );
         let font = Font::new(family, 13.0, 2.0).unwrap();
         let names = face_names(&font);
         assert!(names.iter().all(|name| name == &names[0]), "{names:?}");
