@@ -31,6 +31,10 @@ use benches_core::{LogErr, config};
 use render::TerminalCompositor;
 use windows::{Fleet, MAIN_WINDOW};
 
+/// Linux desktops find a window's icon through the desktop entry with this name, which
+/// `scripts/install-linux` installs.
+const APP_ID: &str = "dev.dewet.benches";
+
 const HELP: &str = "\
 Benches, a workspace where each project is a group of terminals
 
@@ -163,6 +167,7 @@ fn main() {
         );
         return;
     }
+    rune::set_app_id(APP_ID);
     #[cfg(debug_assertions)]
     if args.first().is_some_and(|name| name == "settings") {
         settings::settings_app(config::Paths::from_env(), Fleet::default(), MAIN_WINDOW).run();
