@@ -24,10 +24,11 @@ use crate::app::{State, move_project, open_project, open_tab, open_tray, run_com
 use crate::jump;
 use crate::keymap::Command;
 use crate::palette::{
-    Action, CancelOnDrop, Outcome, Page, PageRow, RowAction, open_page, open_palette_with,
-    rank_page, show_error, spawn_waking, start_busy,
+    Action, Outcome, Page, PageRow, RowAction, open_page, open_palette_with, rank_page, show_error,
+    start_busy,
 };
 use crate::panel::panels_of;
+use crate::work::{CancelOnDrop, spawn_waking};
 use crate::workspace::{Project, Workspace};
 use benches_core::session::Session;
 
