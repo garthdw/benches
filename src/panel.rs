@@ -421,7 +421,7 @@ fn open(
     info: ProjectInfo,
     cwd: Option<PathBuf>,
 ) -> Result<OpenPanel> {
-    let plugins = state.fleet.plugins();
+    let plugins = state.fleet.plugins.plugins();
     let declared = plugins.iter().enumerate().find_map(|(index, plugin)| {
         let mut panels = panels_of(plugin);
         Some((index, panels.find(|panel| panel.is(toggle))?))
@@ -499,7 +499,7 @@ pub(crate) fn poll_panels(state: &mut State, tx: &mut Tx) -> bool {
 /// Opens again the panels of projects moved to another folder, and those kept by the plugins
 /// from before a reload, whose processes end with them.
 fn reopen_stale(state: &mut State) -> bool {
-    let plugins = state.fleet.plugins();
+    let plugins = state.fleet.plugins.plugins();
     let mut stale = Vec::new();
     for (index, project) in state.workspace.projects.iter().enumerate() {
         // Backwards, as a panel that is gone moves those after it.
@@ -930,7 +930,7 @@ done"#;
     /// `runtime` with the stub plugin loaded.
     fn stub_in(runtime: Runtime<State>) -> (tempfile::TempDir, Runtime<State>) {
         let (dir, plugins) = load_stub(MANIFEST, SCRIPT);
-        runtime.state.fleet.set_plugins(plugins);
+        runtime.state.fleet.plugins.set_plugins(plugins);
         (dir, runtime)
     }
 
@@ -1251,7 +1251,7 @@ done"#;
             .add_project(Project::new(root, Vec::new()));
         toggle_changes(&mut second);
         wait_for_requests(&dir, "opens", 3);
-        runtime.state.fleet.send(1, project);
+        runtime.state.fleet.windows.send(1, project);
         frame_until(&mut second, "the tabs of both panels", |second| {
             second.find("panel-tab-1").is_some()
         });
@@ -1275,7 +1275,7 @@ done"#;
     fn a_panel_says_its_plugin_stopped_and_reopens() {
         let (dir, mut runtime) = open_runtime();
         press_key(&mut runtime, Key::Down);
-        runtime.state.fleet.plugins()[0].shutdown();
+        runtime.state.fleet.plugins.plugins()[0].shutdown();
         frame_until(&mut runtime, "the stop notice", |runtime| {
             runtime.find("panel-reopen").is_some()
         });
@@ -1297,7 +1297,7 @@ done"#;
         let (only_changes, _) = MANIFEST.rsplit_once("[[panel]]").unwrap();
         std::fs::write(dir.path().join("stub/plugin.toml"), only_changes).unwrap();
         let (reloaded, _) = plugins::discover(&[dir.path().to_owned()], &[]);
-        runtime.state.fleet.set_plugins(reloaded);
+        runtime.state.fleet.plugins.set_plugins(reloaded);
         frame_until(&mut runtime, "the panel to open again", |runtime| {
             requests(&dir, "opens").len() == 3 && runtime.find(&row_key("a")).is_some()
         });

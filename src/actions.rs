@@ -221,7 +221,7 @@ pub(crate) fn save_layout(state: &State) -> anyhow::Result<()> {
     layout.full_disk_access_asked = state.full_disk_access_asked;
     layout.sidebar_width = Some(state.sidebar_width).filter(|width| *width != SIDEBAR_WIDTH);
     layout.dock_width = Some(state.dock_width).filter(|width| *width != DOCK_WIDTH);
-    let Some(layout) = state.fleet.deposit(state.window, layout) else {
+    let Some(layout) = state.fleet.windows.deposit(state.window, layout) else {
         return Ok(());
     };
     let json = serde_json::to_string_pretty(&layout)?;

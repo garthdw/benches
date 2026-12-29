@@ -87,7 +87,7 @@ impl PluginCall {
 /// Finds the plugins in the bundled and user folders for every window.
 pub(crate) fn load_plugins(state: &mut State) {
     let Some(paths) = &state.paths else { return };
-    (state.fleet).load_plugins(&plugin_dirs(paths), &state.config);
+    (state.fleet.plugins).load_plugins(&plugin_dirs(paths), &state.config);
 }
 
 /// The folders plugins are found in: the bundled ones, then the user's.
@@ -124,7 +124,7 @@ pub(crate) fn find_plugins(dirs: &[PathBuf], config: &Config) -> (Vec<Plugin>, V
 
 /// Whether the plugins or why some were left out changed since this window last showed them.
 pub(crate) fn poll_plugins(state: &mut State) -> bool {
-    let generation = state.fleet.poll_plugins();
+    let generation = state.fleet.plugins.poll_plugins();
     let changed = generation != state.plugins_shown;
     state.plugins_shown = generation;
     changed
@@ -485,7 +485,7 @@ pub(crate) fn find_folders(
     query: String,
     cancel: &Cancel,
 ) -> mpsc::Receiver<Option<Vec<PathBuf>>> {
-    let plugins = state.fleet.plugins();
+    let plugins = state.fleet.plugins.plugins();
     let typed = query.chars().count();
     let context = context(state);
     let jump = (state.config.jump_command.clone()).map(|command| Source::Jump {
@@ -580,7 +580,7 @@ fn spawn_call<T: Send + 'static>(
     cancel: &Cancel,
     then: impl FnOnce(Result<Response>) -> T + Send + 'static,
 ) -> Result<mpsc::Receiver<T>> {
-    let plugins = state.fleet.plugins();
+    let plugins = state.fleet.plugins.plugins();
     let index = plugins
         .iter()
         .position(|plugin| plugin.name() == call.plugin)
@@ -894,7 +894,7 @@ esac"#;
     fn plugin_runtime() -> (tempfile::TempDir, Runtime<State>) {
         let (dir, plugins) = stub();
         let runtime = palette_runtime();
-        runtime.state.fleet.set_plugins(plugins);
+        runtime.state.fleet.plugins.set_plugins(plugins);
         (dir, runtime)
     }
 
@@ -1087,7 +1087,7 @@ esac"#;
         let script = format!("echo $$ >> pids\nwhile read -r line; do\n{body}\ndone");
         let (dir, plugins) = load_stub(&manifest, &script);
         let mut runtime = palette_runtime();
-        runtime.state.fleet.set_plugins(plugins);
+        runtime.state.fleet.plugins.set_plugins(plugins);
         type_and_enter(&mut runtime, "stub feature");
         wait_for_answer(&mut runtime);
         press(&mut runtime, Key::Enter, Mods::default());
@@ -1243,7 +1243,7 @@ printf '{{"id":%s,"subjects":[{{"folder":{{"path":"/dev"}}}},{{"folder":{{"path"
         plugins.push(provider);
         let mut runtime = palette_runtime();
         runtime.state.config.jump_command = Some(JUMP_TO_DEV.to_owned());
-        runtime.state.fleet.set_plugins(plugins);
+        runtime.state.fleet.plugins.set_plugins(plugins);
         press(&mut runtime, Key::Text("site".into()), Mods::default());
         frame_until(&mut runtime, "both sources' folders", |runtime| {
             runtime.state.found_folders().len() == 3
@@ -1277,7 +1277,7 @@ printf '{{"id":%s,"subjects":[{{"folder":{{"path":"/dev"}}}},{{"folder":{{"path"
     fn providers_wait_for_two_characters() {
         let (dir, provider) = provider();
         let state = workspace_state();
-        state.fleet.set_plugins(vec![provider]);
+        state.fleet.plugins.set_plugins(vec![provider]);
         let found = |query: &str| {
             let found = find_folders(&state, query.to_owned(), &Cancel::default());
             found.recv_timeout(Duration::from_secs(15)).unwrap()
@@ -1292,7 +1292,7 @@ printf '{{"id":%s,"subjects":[{{"folder":{{"path":"/dev"}}}},{{"folder":{{"path"
         let (_dir, provider) = provider_after("sleep 30");
         let mut state = workspace_state();
         state.config.jump_command = Some(JUMP_TO_DEV.to_owned());
-        state.fleet.set_plugins(vec![provider]);
+        state.fleet.plugins.set_plugins(vec![provider]);
         let cancel = Cancel::default();
         let found = find_folders(&state, "site".to_owned(), &cancel);
         assert_eq!(
@@ -1607,7 +1607,7 @@ printf '{{"id":%s,"subjects":[{{"folder":{{"path":"/dev"}}}},{{"folder":{{"path"
     #[test]
     fn create_worktree_types_wt_and_a_branch_then_offers_creating_it() {
         let mut runtime = palette_runtime();
-        runtime.state.fleet.set_plugins(worktrunk());
+        runtime.state.fleet.plugins.set_plugins(worktrunk());
         type_and_enter(&mut runtime, "create worktree");
         assert!(runtime.state.palette.open);
         assert_eq!(runtime.state.palette.edit.text, "wt ");
@@ -1647,9 +1647,9 @@ printf '{{"id":%s,"subjects":[{{"folder":{{"path":"/dev"}}}},{{"folder":{{"path"
         crate::windows::start_config(&mut state, launch);
         let mut runtime = runtime_with(state);
         frame_until(&mut runtime, "plugins to load", |runtime| {
-            runtime.state.fleet.plugins().len() == 1
+            runtime.state.fleet.plugins.plugins().len() == 1
         });
-        let error = runtime.state.fleet.plugin_error().unwrap();
+        let error = runtime.state.fleet.plugins.plugin_error().unwrap();
         assert!(error.contains("broken/plugin.toml"), "{error}");
         assert!(runtime.find("plugin-error").is_some());
         std::fs::write(
@@ -1659,7 +1659,7 @@ printf '{{"id":%s,"subjects":[{{"folder":{{"path":"/dev"}}}},{{"folder":{{"path"
         .unwrap();
         runtime.update(crate::windows::reload_config);
         frame_until(&mut runtime, "the disabled plugin to go", |runtime| {
-            runtime.state.fleet.plugins().is_empty()
+            runtime.state.fleet.plugins.plugins().is_empty()
         });
     }
 }

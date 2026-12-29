@@ -14,6 +14,7 @@ use crate::actions::{
     respawn, scroll, toggle_git, toggle_last_drawer, write_clipboard_for,
 };
 use crate::find::{open_find, poll_find};
+use crate::fleet::{Fleet, WindowId};
 use crate::input::caret_rect;
 use crate::keymap::{
     COPY, Command, Matched, PASTE, digit_list, is_plugin_command, pressed, shortcut, shortcut_hints,
@@ -29,9 +30,9 @@ use crate::split::Layout;
 use crate::state::{Confirm, State};
 use crate::view::{shown_items, view, window_title};
 use crate::windows::{
-    Fleet, WindowId, adopt_config, adopt_projects, move_tab_to_new_window, move_to_main_window,
-    move_to_new_window, on_close, on_close_request, on_quit, on_quit_request, open_about,
-    open_settings, poll_appearance, poll_reload_toast, quit_waits, reload_config,
+    adopt_config, adopt_projects, move_tab_to_new_window, move_to_main_window, move_to_new_window,
+    on_close, on_close_request, on_quit, on_quit_request, open_about, open_settings,
+    poll_appearance, poll_reload_toast, quit_waits, reload_config,
 };
 use crate::workspace::{Project, Slot, Status};
 use benches_core::LogErr;
@@ -259,7 +260,7 @@ pub(crate) fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
         {
             // Only a bell has neither; other notifications have a banner that says more.
             if title.is_empty() && body.is_empty() && !state.workspace.window_focused {
-                state.fleet.flash(state.window);
+                state.fleet.windows.flash(state.window);
             }
             let notification = Notification::new(&project.name, tab.label(), title, body);
             notify::post(session, &notification);
@@ -360,7 +361,7 @@ pub(crate) fn modifiers_changed(state: &mut State, mods: Mods) -> bool {
     let command_changed = std::mem::replace(&mut state.command_held, mods.cmd) != mods.cmd;
     let digits_changed = std::mem::replace(&mut state.digits_shown, digits) != digits;
     let plugin_labels = if state.config.keys.keys().any(|id| is_plugin_command(id)) {
-        crate::plugins::command_actions(&state.fleet.plugins(), state.here())
+        crate::plugins::command_actions(&state.fleet.plugins.plugins(), state.here())
             .into_iter()
             .map(|(id, action)| (id, action.label(&state.config.working_directory)))
             .collect()
@@ -559,7 +560,7 @@ pub(crate) fn window_app(
     let spec = AppSpec::<State> {
         scenes: crate::scenes::SCENES,
         setup: Some(|state, waker| {
-            state.fleet.register(state.window, waker.clone());
+            state.fleet.windows.register(state.window, waker.clone());
             state.waker = Some(waker);
         }),
         poll: Some(poll),
@@ -628,11 +629,11 @@ pub(crate) fn window_app(
             let fleet = fleet.clone();
             move |handle| {
                 let handle = handle.clone();
-                fleet.on_flash(window, move || handle.flash(true));
+                fleet.windows.on_flash(window, move || handle.flash(true));
             }
         });
     let handle = app.handle();
-    fleet.on_config(window, {
+    fleet.config.on_config(window, {
         let handle = handle.clone();
         move |config| match handle.set_menu(menu_items(config)) {
             // Only macOS shows the menu.
@@ -640,7 +641,7 @@ pub(crate) fn window_app(
             Err(error) => eprintln!("benches: update the menu: {error}"),
         }
     });
-    fleet.on_ask_to_quit(window, {
+    fleet.windows.on_ask_to_quit(window, {
         let handle = handle.clone();
         move || {
             handle.update(|state, tx| {
@@ -650,7 +651,7 @@ pub(crate) fn window_app(
             });
         }
     });
-    fleet.on_reveal(window, move |session| {
+    fleet.windows.on_reveal(window, move |session| {
         let opener = handle.clone();
         handle.update(move |state, _| {
             // A project just handed over from another window may still wait in the inbox.
@@ -671,6 +672,7 @@ mod tests {
         CLIPBOARD_READ_LIMIT, move_project, open_file, open_tray, request_close_project,
         restart_tray, save_layout, tray_action,
     };
+    use crate::fleet::MAIN_WINDOW;
     use crate::keymap::{PROJECT_DIGIT, TAB_DIGIT};
     use crate::render::TerminalSource;
     use crate::reorder::List;
@@ -681,7 +683,6 @@ mod tests {
     use crate::view::{
         DRAWER_HEIGHT, DRAWER_MARK, OVERLAY_MARK, RAIL_WIDTH, SIDEBAR_WIDTH, TERMINAL_MARK,
     };
-    use crate::windows::MAIN_WINDOW;
     use crate::workspace::{self, SavedWorkspace, Tab, Workspace};
     use benches_core::clipboard::{ClipboardLocation, ClipboardRequest, Terminator};
     use benches_core::config::{OptionAsAlt, Side};
@@ -3097,24 +3098,24 @@ mod tests {
         let mut runtime = workspace_runtime();
         pick_from_menu(&mut runtime, "project-1", "move").unwrap();
         assert_eq!(runtime.state.workspace.projects.len(), 1);
-        assert_eq!(runtime.state.fleet.take(1).len(), 1);
+        assert_eq!(runtime.state.fleet.windows.take(1).len(), 1);
     }
 
     #[test]
     fn a_torn_off_windows_project_menu_moves_its_last_project_to_the_main_window() {
         let fleet = Fleet::default();
-        fleet.send(1, Project::new("/tmp".into(), vec![]));
+        fleet.windows.send(1, Project::new("/tmp".into(), vec![]));
         let mut second = second_window(&fleet, 1);
         assert_eq!(second.shell_request, None);
         pick_from_menu(&mut second, "project-0", "main").unwrap();
-        assert_eq!(fleet.take(MAIN_WINDOW).len(), 1);
+        assert_eq!(fleet.windows.take(MAIN_WINDOW).len(), 1);
         assert_eq!(second.shell_request, Some(rune::Shell::Close));
     }
 
     #[test]
     fn a_lone_projects_menu_offers_no_move_to_a_new_window() {
         let fleet = Fleet::default();
-        fleet.send(1, Project::new("/tmp".into(), vec![]));
+        fleet.windows.send(1, Project::new("/tmp".into(), vec![]));
         let mut second = second_window(&fleet, 1);
         assert!(pick_from_menu(&mut second, "project-0", "move").is_err());
         assert_eq!(second.state.workspace.projects.len(), 1);
@@ -3143,7 +3144,7 @@ mod tests {
     fn merging_a_torn_off_window_moves_every_project_to_the_main_window() {
         let fleet = Fleet::default();
         for root in ["/tmp", "/usr"] {
-            fleet.send(1, Project::new(root.into(), vec![]));
+            fleet.windows.send(1, Project::new(root.into(), vec![]));
         }
         let mut second = second_window(&fleet, 1);
         assert_eq!(second.shell_request, None);
@@ -3157,22 +3158,22 @@ mod tests {
         second.frame(2.0 / 60.0);
         assert_eq!(second.shell_request, Some(rune::Shell::Close));
         // The headless runtime doesn't run `on_close`, which hands the projects over.
-        assert!(fleet.take(MAIN_WINDOW).is_empty());
+        assert!(fleet.windows.take(MAIN_WINDOW).is_empty());
         on_close(&mut second.state, &mut Tx::default());
-        assert_eq!(fleet.take(MAIN_WINDOW).len(), 2);
+        assert_eq!(fleet.windows.take(MAIN_WINDOW).len(), 2);
     }
 
     #[test]
     fn a_project_menu_moves_the_project_it_opened_on_after_the_projects_change() {
         let fleet = Fleet::default();
         for root in ["/tmp", "/usr", "/var"] {
-            fleet.send(1, Project::new(root.into(), vec![]));
+            fleet.windows.send(1, Project::new(root.into(), vec![]));
         }
         let mut second = second_window(&fleet, 1);
         open_menu(&mut second, "project-1");
         second.state.workspace.take_project(0);
         pick(&mut second, "main").unwrap();
-        let moved: Vec<_> = (fleet.take(MAIN_WINDOW).into_iter())
+        let moved: Vec<_> = (fleet.windows.take(MAIN_WINDOW).into_iter())
             .map(|project| project.root)
             .collect();
         assert_eq!(moved, [PathBuf::from("/usr")]);
@@ -3303,7 +3304,7 @@ mod tests {
         let mut runtime = workspace_runtime();
         drag_item(&mut runtime, "project-1", (SIDEBAR_WIDTH + 200.0, 300.0));
         assert_eq!(runtime.state.workspace.projects.len(), 1);
-        assert_eq!(runtime.state.fleet.take(1).len(), 1);
+        assert_eq!(runtime.state.fleet.windows.take(1).len(), 1);
     }
 
     #[test]
@@ -3451,7 +3452,7 @@ mod tests {
         let root = runtime.state.active_root().unwrap();
         drag_item(&mut runtime, "tab-1", (400.0, 700.0));
         assert_eq!(sessions(&runtime), [before[0], before[2]]);
-        let moved = runtime.state.fleet.take(1);
+        let moved = runtime.state.fleet.windows.take(1);
         let [project] = &moved[..] else {
             panic!("{} projects", moved.len());
         };
@@ -3494,8 +3495,10 @@ mod tests {
         let main = workspace_runtime();
         let fleet = &main.state.fleet;
         let tabs = vec![fixture_tab("shell", b"$ ")];
-        let window = fleet.reserve_window();
-        fleet.send(window, Project::new("/usr".into(), tabs));
+        let window = fleet.windows.reserve_window();
+        fleet
+            .windows
+            .send(window, Project::new("/usr".into(), tabs));
         let mut second = second_window(fleet, window);
         settle(&mut second);
         (main, second)
@@ -3912,6 +3915,6 @@ mod tests {
         let mut runtime = workspace_runtime();
         drag_item(&mut runtime, "project-1", (SIDEBAR_WIDTH - 20.0, 300.0));
         assert_eq!(runtime.state.workspace.projects.len(), 2);
-        assert!(runtime.state.fleet.take(1).is_empty());
+        assert!(runtime.state.fleet.windows.take(1).is_empty());
     }
 }

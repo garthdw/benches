@@ -19,11 +19,12 @@ use rune_kit::{
     PaletteSeed, Select, SelectAppearance, SelectOption, Switch, TextInput,
 };
 
+use crate::fleet::{Fleet, WindowId};
 use crate::keymap::{COMMANDS, Command, KeyError, check_keys, plugin_command_hint};
 use crate::plugins::{command_id, plugin_dirs};
 use crate::state::default_config;
 use crate::ui::{chrome_theme, danger, pill};
-use crate::windows::{Fleet, WindowId, load_config, match_color_scheme};
+use crate::windows::{load_config, match_color_scheme};
 use benches_core::LogErr;
 use benches_core::config::{self, Change, Config, Origin, Paths, ThemeNames, Written};
 use benches_core::plugins::{self, Plugin};
@@ -734,7 +735,7 @@ impl Settings {
 
     /// Turns to the page another window asked for, if one did.
     fn take_page(&mut self) -> bool {
-        let page = self.fleet.take_settings_page();
+        let page = self.fleet.config.take_settings_page();
         if let Some(page) = page {
             self.turn_to(page);
         }
@@ -743,7 +744,7 @@ impl Settings {
 
     /// Shows what the user's files give now.
     fn read(&mut self) {
-        self.config_generation = self.fleet.config_generation();
+        self.config_generation = self.fleet.config.config_generation();
         let Some(paths) = self.paths.clone() else {
             return;
         };
@@ -844,12 +845,12 @@ impl Settings {
             return Ok(());
         };
         let config = config::save(&paths, changes, default_config(), check_keys)?;
-        self.fleet.share_config(self.window, &config);
-        self.config_generation = self.fleet.config_generation();
+        self.fleet.config.share_config(self.window, &config);
+        self.config_generation = self.fleet.config.config_generation();
         if config.disabled_plugins != self.config.disabled_plugins
             || config.plugin_settings != self.config.plugin_settings
         {
-            (self.fleet).load_plugins(&plugin_dirs(&paths), &config);
+            (self.fleet.plugins).load_plugins(&plugin_dirs(&paths), &config);
         }
         self.show(config, &paths);
         Ok(())
@@ -971,7 +972,7 @@ pub(crate) fn settings_app(paths: Option<Paths>, fleet: Fleet, window: WindowId)
     App::new(AppSpec::<Settings> {
         scenes: SCENES,
         setup: Some(|state, waker| {
-            state.fleet.register(state.window, waker.clone());
+            state.fleet.windows.register(state.window, waker.clone());
             let fonts = state.fonts.clone();
             std::thread::spawn(move || {
                 fonts.get_or_init(font_options);
@@ -1020,7 +1021,7 @@ fn open(paths: Option<Paths>, fleet: Fleet, window: WindowId) -> Settings {
 /// the fonts once found, saves a number once its pause ends, and keeps the window's native
 /// appearance with the theme's.
 fn poll(state: &mut Settings, _: f64, tx: &mut Tx) -> bool {
-    let stale = state.config_generation != state.fleet.config_generation();
+    let stale = state.config_generation != state.fleet.config.config_generation();
     if stale {
         state.read();
     }
@@ -2160,7 +2161,7 @@ mod tests {
     fn a_change_reaches_the_other_windows_and_theirs_reach_this_one() {
         let (_root, mut runtime) = open_on("");
         let fleet = runtime.state.fleet.clone();
-        fleet.on_flash(1, || {});
+        fleet.windows.on_flash(1, || {});
         let mut window = second_window(&fleet, 1);
         type_in(&mut runtime, "jump-command", "j");
         window.frame(1.0);
@@ -2231,13 +2232,13 @@ mod tests {
     fn a_plugins_settings_are_written_to_its_table_and_reload_it() {
         let (_root, mut runtime) = open_on("# mine\n");
         turn_to(&mut runtime, Page::Plugin(0));
-        assert!(!runtime.state.fleet.plugins_loading());
+        assert!(!runtime.state.fleet.plugins.plugins_loading());
         type_number(&mut runtime, "plugins.stub.limit", "12");
         assert!(file(&runtime).ends_with("limit = 9\n"));
         type_number(&mut runtime, "plugins.stub.limit", "7");
         assert_eq!(runtime.state.refused, None);
         assert_eq!(file(&runtime), "# mine\n\n[plugins.stub]\nlimit = 7\n");
-        assert!(runtime.state.fleet.plugins_loading());
+        assert!(runtime.state.fleet.plugins.plugins_loading());
         type_in(&mut runtime, "plugins.stub.skip", "a, b");
         assert_eq!(
             file(&runtime),
@@ -2365,12 +2366,12 @@ mod tests {
     #[test]
     fn another_window_can_ask_for_a_page_before_and_after_this_one_opens() {
         let fleet = Fleet::default();
-        fleet.ask_for_settings_page(Page::About);
+        fleet.config.ask_for_settings_page(Page::About);
         let mut settings = open(None, fleet.clone(), 7);
         assert_eq!(settings.page, Page::About);
         settings.turn_to(Page::General);
         assert!(!settings.take_page());
-        fleet.ask_for_settings_page(Page::About);
+        fleet.config.ask_for_settings_page(Page::About);
         assert!(settings.take_page());
         assert_eq!(settings.page, Page::About);
     }

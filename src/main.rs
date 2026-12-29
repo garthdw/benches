@@ -3,6 +3,7 @@ mod app;
 mod cli;
 mod drag;
 mod find;
+mod fleet;
 mod input;
 mod jump;
 mod keymap;
@@ -31,9 +32,9 @@ use std::path::Path;
 use anyhow::Context;
 use app::window_app;
 use benches_core::{LogErr, config};
+use fleet::{Fleet, MAIN_WINDOW};
 use render::TerminalCompositor;
 use state::WINDOW_SIZE;
-use windows::{Fleet, MAIN_WINDOW};
 
 /// Linux desktops find a window's icon through the desktop entry with this name, which
 /// `scripts/install-linux` installs.
@@ -232,7 +233,7 @@ fn main() {
     }
     let handle = app.handle();
     benches_platform::notify::start(move |session| match session {
-        Some(session) => handle.update(move |state, _| state.fleet.reveal(session)),
+        Some(session) => handle.update(move |state, _| state.fleet.windows.reveal(session)),
         None => handle.open(),
     });
     benches_platform::repeat_held_keys();

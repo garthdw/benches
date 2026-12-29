@@ -9,11 +9,11 @@ pub(crate) use benches_core::test_support::{wait_for_pid, wait_for_pid_exit, wai
 use rune::{Chord, ChordKey, ChordMod, Env, Key, KeyEvent, KeyPlatform, Mods, Runtime, Waker};
 
 use crate::app::{on_key, poll};
+use crate::fleet::{Fleet, WindowId};
 use crate::keymap::Command;
 use crate::scenes::{show_crowded_scene, show_workspace_scene};
 use crate::state::State;
 use crate::view::view;
-use crate::windows::{Fleet, WindowId};
 use crate::workspace::{Project, Workspace};
 
 // `started` keeps the first poll from spawning a real shell.
@@ -207,7 +207,7 @@ pub(crate) fn second_window(fleet: &Fleet, window: WindowId) -> Runtime<State> {
         window,
         ..State::default()
     };
-    state.fleet.register(window, Arc::new(|| {}));
+    state.fleet.windows.register(window, Arc::new(|| {}));
     runtime_with(state)
 }
 

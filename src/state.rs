@@ -15,6 +15,7 @@ use rune::{ColorScheme, KeyPlatform, Live, Waker, WindowPlacement};
 
 use crate::drag::{Arriving, Dragging, Place};
 use crate::find::Find;
+use crate::fleet::{Fleet, MAIN_WINDOW, WindowId};
 use crate::keymap::ShortcutHint;
 use crate::palette::Palette;
 use crate::panel::DOCK_WIDTH;
@@ -23,7 +24,7 @@ use crate::reorder::List;
 use crate::secure_input::SecureInput;
 use crate::split::{DIVIDER, Layout};
 use crate::view::{DRAWER_MARK, OVERLAY_MARK, PANE_MARK, SIDEBAR_WIDTH, TERMINAL_MARK};
-use crate::windows::{Fleet, MAIN_WINDOW, ReloadToast, WindowId};
+use crate::windows::ReloadToast;
 use crate::workspace::{Status, Tab, Workspace};
 
 /// A new window's size in points, unless `--window-size` sets the main window's.
