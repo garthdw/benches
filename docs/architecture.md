@@ -13,8 +13,8 @@ Benches is a Cargo workspace. The UI is the root `benches` package, built on [Ru
 
 | Crate | Holds |
 |-------|-------|
-| `benches` (root) | `app`, `view`, `input`, `render`, `reorder`, `drag`, `session`, `split`, `workspace`, `windows`, `palette`, `plugins`, `panel`, `keymap`, `find`, `jump`, `scenes`, `secure_input` and `main`. |
-| `benches-core` (`core.rs`, which also holds `LogErr`) | `actor`, `effects`, `glyph_protocol`, `protocol`, `grid`, `terminal_input`, `link`, `search`, `images`, `config`, `history`, `process` and `plugins`: discovery, manifest checks, `requires` probing and the oneshot and persistent runners. |
+| `benches` (root) | `app`, `view`, `input`, `render`, `reorder`, `drag`, `split`, `workspace`, `windows`, `palette`, `plugins`, `panel`, `keymap`, `find`, `jump`, `scenes`, `secure_input` and `main`. |
+| `benches-core` (`core.rs`, which also holds `LogErr`) | `session`, `actor`, `effects`, `glyph_protocol`, `protocol`, `grid`, `terminal_input`, `link`, `search`, `images`, `config`, `history`, `process` and `plugins`: discovery, manifest checks, `requires` probing and the oneshot and persistent runners. |
 | `benches-font` (`font.rs`) | `font`, `coretext`, `swash`, `colr`, `constraint`, `sprite`, `glyph`, `vg` and `nerd_font_table`, with `DEFAULT_FONT_FAMILY` and the `Fnv` hasher. |
 | `benches-command` (`command.rs`) | Running cancellable commands and ending their process groups, shared by `benches-core` and `benches-plugin` without pulling desktop OS dependencies into plugins. |
 | `benches-platform` (`platform.rs`) | OS services behind one API. See [Platforms](#platforms). |
@@ -46,7 +46,7 @@ flowchart TB
   poll --> compositor["TerminalCompositor<br>draws quads"]
 ```
 
-- **`session.rs`** holds the PTY, the process and the `Session` handle. The actor thread itself is in `actor.rs` (`Actor`, `ResizeDebounce`, `Titles`, `Publisher`).
+- **`session.rs`** (in `benches-core`) holds the PTY, the process and the `Session` handle. The actor thread itself is in `actor.rs` (`Actor`, `ResizeDebounce`, `Titles`, `Publisher`).
 - **`clipboard.rs`** holds a clipboard read until the UI answers it. libghostty-vt doesn't say whether OSC 52 or OSC 5522 asked, so `ClipboardRequest` works it out from its busy reply, and answers in the same protocol.
 - **`effects.rs`** holds `SessionEffects`, the terminal's one effect handler. It covers the terminal's replies to the program (queries, OSC 52) and what the program reports (title, folder, bell, notifications, progress, OSC 133 commands). The actor drains it after each write.
 - **`glyph_protocol.rs`** answers the Glyph Protocol, with which a program registers its own icons. libghostty-vt implements an older version, which it leaves off by default. When off, it drops the messages without a report, and when on, it doesn't share the glyphs. So `Claim` changes one byte of each message in the output, and libghostty-vt then reports it to `SessionEffects` as an unknown sequence, in order with the rest. Each `Grid` carries the registered glyphs.

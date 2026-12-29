@@ -9,8 +9,21 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use crate::LogErr;
+use crate::Waker;
+use crate::actor::{Actor, store, terminate};
+use crate::clipboard::ClipboardRequest;
+use crate::config::Config;
+use crate::grid::{Grid, Surface, bundled_terminfo, terminfo_name};
+use crate::process::{inspect, shell_directory};
+use crate::protocol::{Event, Msg, Scroll, Visibility};
+use crate::terminal_input::{
+    Hover, KeyInput, LINK_MODS, LinkPreview, PointerInput, PointerPhase, WheelInput, key, mouse,
+};
 use anyhow::Result;
-use benches_core::terminal_input::{key, mouse};
+use benches_platform::{
+    FALLBACK_LOCALE, foreground_process_group, open_pty, process_name, system_locale,
+};
 use crossbeam_channel::{Receiver, Sender, bounded, unbounded};
 use nix::errno::Errno;
 use nix::fcntl::{FcntlArg, OFlag, fcntl};
@@ -18,21 +31,6 @@ use nix::poll::{PollFd, PollFlags, PollTimeout, poll};
 use nix::sys::select::{FdSet, select};
 use nix::sys::signal::{SigHandler, Signal, signal};
 use nix::sys::time::{TimeVal, TimeValLike};
-use rune::Waker;
-
-use benches_core::LogErr;
-use benches_core::actor::{Actor, store, terminate};
-use benches_core::clipboard::ClipboardRequest;
-use benches_core::config::Config;
-use benches_core::grid::{Grid, Surface, bundled_terminfo, terminfo_name};
-use benches_core::process::{inspect, shell_directory};
-use benches_core::protocol::{Event, Msg, Scroll, Visibility};
-use benches_core::terminal_input::{
-    Hover, KeyInput, LINK_MODS, LinkPreview, PointerInput, PointerPhase, WheelInput,
-};
-use benches_platform::{
-    FALLBACK_LOCALE, foreground_process_group, open_pty, process_name, system_locale,
-};
 
 /// The latest Ghostty release in the source that libghostty-vt is built from, whose own version
 /// counts separately. Programs turn on features by it, such as Claude Code its progress reports.
@@ -389,12 +387,12 @@ impl Session {
         }
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn publish_fixture(&self, grid: Grid) {
         store(&self.grid, grid);
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn set_hover(&self, hover: Hover) {
         self.hover.store(hover as u8, Ordering::Release);
     }
@@ -601,7 +599,7 @@ impl Session {
         self.visibility.get()
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn focused(&self) -> bool {
         self.focused.get()
     }
@@ -655,18 +653,25 @@ fn descriptor_limit() -> libc::c_int {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::app::default_config;
-    use crate::test_support::{installed, wait_until};
-    use benches_core::config::{Theme, Themes};
-    use benches_core::grid::{CursorStyle, Rgb, Underline};
-    use benches_core::grid::{FRAME, GridBuilder, Presentation, Scrollbar, new_terminal};
-    use benches_core::protocol::{ProgramState, Progress, ProgressKind};
-    use benches_core::terminal_input::TerminalInput;
-    use benches_core::test_support::{TEST_SURFACE, pointer_at, wheel_by};
+    use crate::config::{Theme, Themes};
+    use crate::grid::{
+        CursorStyle, FRAME, GridBuilder, Presentation, Rgb, Scrollbar, Underline, new_terminal,
+    };
+    use crate::protocol::{ProgramState, Progress, ProgressKind};
+    use crate::terminal_input::TerminalInput;
+    use crate::test_support::{TEST_SURFACE, installed, pointer_at, wait_until, wheel_by};
     use nix::errno::Errno;
     use nix::unistd::Pid;
     use std::process::ExitStatus;
     use std::time::Duration;
+
+    fn default_config() -> Config {
+        Config {
+            shell: PathBuf::from("/bin/sh"),
+            progress_timeout: Duration::from_secs(1),
+            ..Config::default()
+        }
+    }
 
     fn spawn_shell() -> Session {
         spawn_ready(&default_config())
@@ -784,24 +789,21 @@ mod tests {
 
     fn type_line(session: &Session, line: &str) {
         for character in line.chars() {
-            session.key(crate::input::map_text(
-                &character.to_string(),
-                rune::Mods::default(),
-                None,
-                None,
-            ));
+            session.key(KeyInput {
+                key: key::Key::Unidentified,
+                mods: key::Mods::empty(),
+                consumed: key::Mods::empty(),
+                text: Some(character.to_string()),
+                unshifted: character,
+            });
         }
-        session.key(
-            crate::input::map_key(
-                &rune::KeyEvent {
-                    key: rune::Key::Enter,
-                    mods: rune::Mods::default(),
-                },
-                None,
-                None,
-            )
-            .unwrap(),
-        );
+        session.key(KeyInput {
+            key: key::Key::Enter,
+            mods: key::Mods::empty(),
+            consumed: key::Mods::empty(),
+            text: None,
+            unshifted: '\0',
+        });
     }
 
     fn wait_for_line(session: &Session, want: &str) {
@@ -2183,86 +2185,5 @@ mod tests {
             false,
         );
         wait_for_line(&session, "report:[?997;2n");
-    }
-
-    #[test]
-    fn ctrl_c_interrupts_the_foreground_process() {
-        let session = spawn_shell();
-        let sleep = unique_sleep(4343);
-        type_line(&session, &format!("echo started; {sleep} && echo slept"));
-        wait_for_line(&session, "started");
-        wait_for_busy(&session, true);
-        let ctrl_c = crate::input::map_text(
-            "c",
-            rune::Mods {
-                ctrl: true,
-                ..rune::Mods::default()
-            },
-            Some(rune::PhysicalKeyCode::KeyC),
-            Some('c'),
-        );
-        let sleeping = || pgrep(&sleep);
-        // `sleep` holds the terminal before it resets its signal handling, so an early ^C is lost.
-        // Resend only after the previous one has had time to take effect.
-        wait_until(
-            Duration::from_secs(15),
-            || "sleep was never interrupted".to_owned(),
-            || {
-                if !sleeping() {
-                    return Some(());
-                }
-                session.key(ctrl_c.clone());
-                let settled = Instant::now() + Duration::from_secs(1);
-                while sleeping() && Instant::now() < settled {
-                    thread::sleep(Duration::from_millis(20));
-                }
-                None
-            },
-        );
-        wait_for_busy(&session, false);
-        type_line(&session, "echo after-4");
-        wait_for_line(&session, "after-4");
-        assert!(
-            !session
-                .grid()
-                .lines()
-                .iter()
-                .any(|line| line.trim_end() == "slept")
-        );
-    }
-
-    #[test]
-    fn command_backspace_clears_the_line() {
-        let session = spawn_shell();
-        session.key(crate::input::map_text(
-            "echo stale",
-            rune::Mods::default(),
-            None,
-            None,
-        ));
-        let cmd = rune::Mods {
-            cmd: true,
-            logo: true,
-            ..rune::Mods::default()
-        };
-        session.key(
-            crate::input::line_editing(
-                &rune::KeyEvent {
-                    key: rune::Key::Backspace,
-                    mods: cmd,
-                },
-                rune::KeyPlatform::Mac,
-            )
-            .unwrap(),
-        );
-        type_line(&session, "echo fresh-7");
-        wait_for_line(&session, "fresh-7");
-        assert!(
-            !session
-                .grid()
-                .lines()
-                .iter()
-                .any(|line| line.contains("stale"))
-        );
     }
 }

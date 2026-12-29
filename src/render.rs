@@ -17,11 +17,11 @@ use rune::compose::{CacheTrim, Compositor, DeviceKey, Frame};
 use rune::render::EffectSite;
 use rune::wgpu;
 
-use crate::session::Session;
 use benches_core::LogErr;
 use benches_core::config::FontConfig;
 use benches_core::grid::{Cell, Grid, Metrics, Scrollbar};
 use benches_core::images::{Image, Placement};
+use benches_core::session::Session;
 use benches_font::constraint::{Constraint, is_graphics_element, is_symbol};
 use benches_font::glyph::{Glyph, REGISTRATION_BLOCK};
 use benches_font::sprite::{self, TiledUnderline};

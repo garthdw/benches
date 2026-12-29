@@ -26,7 +26,6 @@ use crate::plugins::poll_plugins;
 use crate::render::{TerminalCompositor, TerminalSource};
 use crate::reorder::List;
 use crate::secure_input::SecureInput;
-use crate::session::{Attention, Retarget, Session};
 use crate::split::{DIVIDER, Layout};
 use crate::view::{
     DRAWER_MARK, OVERLAY_MARK, PANE_MARK, SIDEBAR_WIDTH, TERMINAL_MARK, clamp_sidebar, shown_items,
@@ -47,6 +46,7 @@ use benches_core::grid::{ECHO_WAIT, Grid, Metrics, Surface};
 use benches_core::link::{Opener, opener};
 use benches_core::process::{quote, run_until_exit};
 use benches_core::protocol::{Event, Scroll, Visibility};
+use benches_core::session::{Attention, Retarget, Session};
 use benches_core::terminal_input::open_link;
 use benches_platform::Link;
 use benches_platform::notify::{self, Notification};

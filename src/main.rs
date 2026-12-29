@@ -12,7 +12,6 @@ mod reorder;
 mod row_icons;
 mod scenes;
 mod secure_input;
-mod session;
 mod settings;
 mod split;
 #[cfg(test)]

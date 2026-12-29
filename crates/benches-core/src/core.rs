@@ -15,6 +15,7 @@ pub mod process;
 mod prompt_click;
 pub mod protocol;
 pub mod search;
+pub mod session;
 pub mod terminal_input;
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_support;

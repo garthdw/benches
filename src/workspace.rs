@@ -6,11 +6,11 @@ use std::time::Instant;
 use serde::{Deserialize, Serialize};
 
 use crate::panel::Dock;
-use crate::session::{Attention, Retarget, Session};
 use crate::split::{Edge, Layout};
 use benches_core::config::Side;
 use benches_core::grid::Grid;
 use benches_core::protocol::{ProgramState, Progress, Visibility};
+use benches_core::session::{Attention, Retarget, Session};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Status {

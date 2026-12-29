@@ -5,9 +5,9 @@ use rune::{
 };
 
 use crate::app::State;
-use crate::session::Session;
 use crate::view::{Pane, pointer_used};
 use benches_core::grid::Grid;
+use benches_core::session::Session;
 use benches_core::terminal_input::{KeyInput, PointerInput, PointerPhase};
 
 pub fn vt_mods(mods: Mods) -> VtMods {
@@ -480,5 +480,162 @@ mod tests {
             .key(&mut terminal, command_key(Key::Command('k'), false))
             .unwrap();
         assert_eq!(bytes, b"\x1b[107;9u");
+    }
+
+    fn spawn_shell() -> Session {
+        use std::path::Path;
+        use std::sync::Arc;
+        use std::time::Duration;
+        let session = Session::spawn(
+            None,
+            Path::new("/tmp"),
+            &crate::app::default_config(),
+            true,
+            Arc::new(|| {}),
+        )
+        .unwrap();
+        type_line(&session, "printf 'benches-%s\\n' ready");
+        benches_core::test_support::wait_until(
+            Duration::from_secs(15),
+            || format!("the shell never prompted: {:#?}", session.grid().lines()),
+            || {
+                let lines = session.grid().lines();
+                let ready = lines
+                    .iter()
+                    .rposition(|line| line.trim_end().ends_with("benches-ready"))?;
+                lines[ready + 1..]
+                    .iter()
+                    .any(|line| !line.trim().is_empty())
+                    .then_some(())
+            },
+        );
+        session
+    }
+
+    fn type_line(session: &Session, line: &str) {
+        for character in line.chars() {
+            session.key(map_text(
+                &character.to_string(),
+                Mods::default(),
+                None,
+                None,
+            ));
+        }
+        session.key(
+            map_key(
+                &KeyEvent {
+                    key: Key::Enter,
+                    mods: Mods::default(),
+                },
+                None,
+                None,
+            )
+            .unwrap(),
+        );
+    }
+
+    fn wait_for_line(session: &Session, want: &str) {
+        benches_core::test_support::wait_until(
+            std::time::Duration::from_secs(15),
+            || format!("{want} never arrived: {:#?}", session.grid().lines()),
+            || {
+                let lines = session.grid().lines();
+                lines
+                    .iter()
+                    .any(|line| line.trim_end() == want)
+                    .then_some(())
+            },
+        );
+    }
+
+    #[test]
+    fn ctrl_c_interrupts_the_foreground_process() {
+        use std::time::{Duration, Instant};
+        let session = spawn_shell();
+        let sleep = format!("sleep 4343.{}", std::process::id());
+        type_line(&session, &format!("echo started; {sleep} && echo slept"));
+        wait_for_line(&session, "started");
+        benches_core::test_support::wait_until(
+            Duration::from_secs(15),
+            || "never busy".to_owned(),
+            || session.busy().then_some(()),
+        );
+        let ctrl_c = map_text(
+            "c",
+            Mods {
+                ctrl: true,
+                ..Mods::default()
+            },
+            Some(Code::KeyC),
+            Some('c'),
+        );
+        let sleeping = || {
+            std::process::Command::new("pgrep")
+                .args(["-fx", &sleep])
+                .output()
+                .map(|output| !output.stdout.is_empty())
+                .unwrap()
+        };
+        // `sleep` holds the terminal before it resets its signal handling, so an early ^C is lost.
+        // Resend only after the previous one has had time to take effect.
+        benches_core::test_support::wait_until(
+            Duration::from_secs(15),
+            || "sleep was never interrupted".to_owned(),
+            || {
+                if !sleeping() {
+                    return Some(());
+                }
+                session.key(ctrl_c.clone());
+                let settled = Instant::now() + Duration::from_secs(1);
+                while sleeping() && Instant::now() < settled {
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+                None
+            },
+        );
+        benches_core::test_support::wait_until(
+            Duration::from_secs(15),
+            || "never idle".to_owned(),
+            || (!session.busy()).then_some(()),
+        );
+        type_line(&session, "echo after-4");
+        wait_for_line(&session, "after-4");
+        assert!(
+            !session
+                .grid()
+                .lines()
+                .iter()
+                .any(|line| line.trim_end() == "slept")
+        );
+    }
+
+    #[test]
+    fn command_backspace_clears_the_line() {
+        let session = spawn_shell();
+        session.key(map_text("echo stale", Mods::default(), None, None));
+        let cmd = Mods {
+            cmd: true,
+            logo: true,
+            ..Mods::default()
+        };
+        session.key(
+            line_editing(
+                &KeyEvent {
+                    key: Key::Backspace,
+                    mods: cmd,
+                },
+                KeyPlatform::Mac,
+            )
+            .unwrap(),
+        );
+        type_line(&session, "echo fresh-7");
+        wait_for_line(&session, "fresh-7");
+        assert!(
+            !session
+                .grid()
+                .lines()
+                .iter()
+                .any(|line| line.contains("stale"))
+        );
     }
 }

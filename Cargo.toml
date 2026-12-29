@@ -16,7 +16,6 @@ rune.workspace = true
 bytemuck.workspace = true
 crossbeam-channel.workspace = true
 libc.workspace = true
-nix.workspace = true
 anyhow.workspace = true
 serde.workspace = true
 serde_json.workspace = true
@@ -35,6 +34,7 @@ swash = ["benches-font/swash"]
 [dev-dependencies]
 benches-core = { workspace = true, features = ["test-support"] }
 benches-font = { workspace = true, features = ["test-support"] }
+nix.workspace = true
 tempfile.workspace = true
 
 [workspace]

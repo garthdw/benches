@@ -21,12 +21,12 @@ use serde_json::Value;
 use crate::app::State;
 use crate::palette::{show_error, spawn_waking, try_answer};
 use crate::plugins::{context, project_info, run_effects};
-use crate::session::Retarget;
 use crate::view::{
     TAB_MAX_WIDTH, TAB_STRIP_HEIGHT, danger, pill, reactive, resize_grip, scrolling_tabs,
     sidebar_metrics, success, warning,
 };
 use crate::workspace::Project;
+use benches_core::session::Retarget;
 
 pub(crate) const DOCK_WIDTH: f32 = 320.0;
 const DOCK_WIDTHS: (f32, f32) = (240.0, 1200.0);

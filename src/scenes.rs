@@ -7,7 +7,6 @@ use crate::app::{Confirm, State};
 use anyhow::Context;
 
 use crate::palette::{Action, Page, PageRow, RowAction};
-use crate::session::Session;
 use crate::split::Edge;
 use crate::windows::ReloadToast;
 use crate::workspace::{Project, Status, Tab};
@@ -16,6 +15,7 @@ use benches_core::glyph_protocol::receive;
 use benches_core::grid::{Grid, GridBuilder, Presentation, new_terminal};
 use benches_core::protocol::{ProgramState, Progress, ProgressKind};
 use benches_core::search::Searcher;
+use benches_core::session::Session;
 use benches_core::terminal_input::LinkPreview;
 use benches_plugin::{Effect, RowIcon};
 
