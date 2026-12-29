@@ -19,7 +19,8 @@ use libghostty_vt::selection::gesture::{
 };
 use libghostty_vt::selection::{Adjustment, Selection};
 use libghostty_vt::terminal::ScrollViewport;
-use libghostty_vt::{Terminal, fmt, key, mouse, paste};
+use libghostty_vt::{Terminal, fmt, paste};
+pub use libghostty_vt::{key, mouse};
 
 use crate::LogErr;
 use crate::grid::{Scrollbar, Surface};

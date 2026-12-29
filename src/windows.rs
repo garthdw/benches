@@ -690,7 +690,7 @@ pub(crate) fn poll_appearance(state: &mut State, tx: &mut Tx) -> bool {
 /// Gives the window the native appearance that suits `background`, unless it's `shown` already.
 pub(crate) fn match_color_scheme(
     shown: &mut Option<ColorScheme>,
-    background: libghostty_vt::color::Rgb,
+    background: benches_core::grid::Rgb,
     tx: &mut Tx,
 ) {
     let scheme = if dark_chrome(background) {
@@ -734,9 +734,8 @@ mod tests {
     use crate::session::Session;
     use crate::test_support::*;
     use crate::view::{SIDEBAR_WIDTH, TERMINAL_MARK};
-    use benches_core::clipboard::{ClipboardRequest, Terminator};
+    use benches_core::clipboard::{ClipboardLocation, ClipboardRequest, Terminator};
     use benches_core::protocol::Visibility;
-    use libghostty_vt::effect::ClipboardLocation;
     use rune::{Key, Mods, Runtime};
     use std::cell::Cell;
     use std::sync::atomic::Ordering;

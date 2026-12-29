@@ -1,7 +1,7 @@
 use anyhow::{Context, Result};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
-use libghostty_vt::effect::ClipboardLocation;
+pub use libghostty_vt::effect::ClipboardLocation;
 
 /// How libghostty turns away a busy OSC 5522 read, before the request's options.
 const KITTY_BUSY: &str = "\x1b]5522;type=read:status=EBUSY";

@@ -3,12 +3,13 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
-use libghostty_vt::color::Rgb;
+pub use libghostty_vt::color::Rgb;
 use libghostty_vt::mode::Mode;
 use libghostty_vt::render::{CellIteration, CellIterator, Colors, Dirty, RowIterator};
 use libghostty_vt::screen::{CellContentTag, CellWide, Screen};
-use libghostty_vt::style::{StyleColor, Underline};
-use libghostty_vt::terminal::CursorStyle;
+use libghostty_vt::style::StyleColor;
+pub use libghostty_vt::style::Underline;
+pub use libghostty_vt::terminal::CursorStyle;
 use libghostty_vt::{RenderState, Terminal};
 
 use crate::LogErr;

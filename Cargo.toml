@@ -39,7 +39,6 @@ rune = { git = "https://github.com/anomalyco/rune", rev = "1a3acd4d2c2e2e4b2ab97
   "virtual-list",
   "x11",
 ] }
-libghostty-vt.workspace = true
 bytemuck = { version = "1", features = ["derive"] }
 crossbeam-channel.workspace = true
 libc.workspace = true

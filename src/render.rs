@@ -7,11 +7,10 @@ use std::sync::{Arc, Weak};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use benches_core::grid::{CursorStyle, Underline};
+use benches_core::images::ImageLayer;
 use bytemuck::{Pod, Zeroable, cast_slice};
 use crossbeam_channel::{Receiver, Sender, bounded, unbounded};
-use libghostty_vt::render::ImageLayer;
-use libghostty_vt::style::Underline;
-use libghostty_vt::terminal::CursorStyle;
 use rune::Waker;
 use rune::color::srgb_decode;
 use rune::compose::{CacheTrim, Compositor, DeviceKey, Frame};

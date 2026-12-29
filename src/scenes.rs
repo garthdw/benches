@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use libghostty_vt::effect::ClipboardLocation;
+use benches_core::clipboard::ClipboardLocation;
 use rune::TextEdit;
 
 use crate::app::{Confirm, State};

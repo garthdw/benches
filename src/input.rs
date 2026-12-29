@@ -1,5 +1,5 @@
-use libghostty_vt::key::{Key as Vt, Mods as VtMods};
-use libghostty_vt::mouse;
+use benches_core::terminal_input::key::{Key as Vt, Mods as VtMods};
+use benches_core::terminal_input::mouse;
 use rune::{
     Key, KeyEvent, KeyModifierState, KeyPlatform, Mods, Phase, PhysicalKeyCode as Code, Tx,
 };
