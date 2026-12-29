@@ -746,6 +746,7 @@ fn sidebar(
                     }
                 })
                 .on_press(move |state: &mut State| state.workspace.select_project(index))
+                .on_middle_press(move |state: &mut State| request_close_project(state, index))
                 .on_secondary_press(move |state: &mut State, _, tx: &mut Tx| {
                     let to_main = state
                         .is_torn_off()

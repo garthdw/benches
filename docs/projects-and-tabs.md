@@ -17,6 +17,8 @@ To move a project and its tabs to another folder, type `m` and the folder in the
 
 Press `⌘B` to hide or show the sidebar, and drag its edge to make it wider or narrower. To select a project by its place in the sidebar, hold `⌃` to number the projects, then press a digit.
 
+To close a project, point to it in the sidebar and click its **×**, or click it with the middle button. When programs are running in the project, Benches asks first.
+
 Benches saves your projects when it quits, with each tab's command, and each shell's folder. On the next launch, a project's tabs start when you first select it. Benches leaves out a project whose folder no longer exists.
 
 ## Tabs
