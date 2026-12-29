@@ -27,7 +27,7 @@ Programs can read and set the clipboard's text with OSC 52, or with Kitty's clip
 
 ## Find and prompts
 
-Press `⌘F` to find text in the scrollback. Benches highlights every match.
+Press `⌘F` to find text in the scrollback. Benches highlights every match. On macOS, find opens with the text that you last searched for in another app, and shares yours once you step through its matches.
 
 ![Matches highlighted in scrollback](images/find.png)
 
