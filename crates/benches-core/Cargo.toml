@@ -9,6 +9,7 @@ publish.workspace = true
 path = "src/core.rs"
 
 [dependencies]
+benches-command.workspace = true
 benches-font.workspace = true
 benches-platform.workspace = true
 benches-plugin.workspace = true

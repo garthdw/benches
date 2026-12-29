@@ -9,7 +9,6 @@ use std::path::PathBuf;
 use std::process::Command;
 use std::sync::{Mutex, PoisonError};
 
-pub mod command;
 pub mod dirs;
 #[cfg(target_os = "linux")]
 mod linux;

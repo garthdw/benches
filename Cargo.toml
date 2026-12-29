@@ -48,6 +48,7 @@ license = "MIT OR Apache-2.0"
 publish = false
 
 [workspace.dependencies]
+benches-command = { path = "crates/benches-command" }
 benches-core = { path = "crates/benches-core" }
 benches-font = { path = "crates/benches-font" }
 benches-plugin = { path = "crates/benches-plugin" }

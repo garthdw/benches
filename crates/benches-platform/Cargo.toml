@@ -10,7 +10,6 @@ path = "src/platform.rs"
 
 [dependencies]
 libc.workspace = true
-tempfile.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2-core-foundation.workspace = true
@@ -18,6 +17,9 @@ objc2.workspace = true
 block2.workspace = true
 objc2-foundation.workspace = true
 objc2-user-notifications.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
 
 # zbus over async-io, without tokio. Each D-Bus user blocks on its futures on its own thread.
 [target.'cfg(target_os = "linux")'.dependencies]
