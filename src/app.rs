@@ -7,6 +7,11 @@ use rune::{
     MenuItem, Modifier, Mods, PointerDispatch, PopupItem, PopupMenu, PrewarmEffects, Tx, WakeKey,
 };
 
+use crate::actions::{
+    asks_to_read, close_editor, dismiss_confirms, launch_active, load_layout, open_clicked,
+    open_tab, pick_folder, push_confirm, read_clipboard_for, request_close, resolve_confirm,
+    respawn, scroll, toggle_git, toggle_last_drawer,
+};
 use crate::find::{open_find, poll_find};
 use crate::input::caret_rect;
 use crate::keymap::{
@@ -20,11 +25,7 @@ use crate::panel::{self, poll_panels};
 use crate::plugins::poll_plugins;
 use crate::render::TerminalCompositor;
 use crate::split::Layout;
-use crate::state::{
-    Confirm, State, asks_to_read, close_editor, dismiss_confirms, launch_active, load_layout,
-    open_clicked, open_tab, pick_folder, push_confirm, read_clipboard_for, request_close,
-    resolve_confirm, respawn, scroll, toggle_git, toggle_last_drawer,
-};
+use crate::state::{Confirm, State};
 use crate::view::{shown_items, view, window_title};
 use crate::windows::{
     Fleet, WindowId, adopt_config, adopt_projects, move_tab_to_new_window, move_to_main_window,
@@ -650,15 +651,16 @@ pub(crate) fn window_app(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::actions::{
+        move_project, open_file, open_tray, request_close_project, restart_tray, save_layout,
+        tray_action,
+    };
     use crate::keymap::{PROJECT_DIGIT, TAB_DIGIT};
     use crate::render::TerminalSource;
     use crate::reorder::List;
     use crate::scenes::*;
     use crate::split::DIVIDER;
-    use crate::state::{
-        MAX_FONT_SIZE, MIN_FONT_SIZE, WINDOW_SIZE, default_config, move_project, open_file,
-        open_tray, request_close_project, restart_tray, save_layout, tray_action,
-    };
+    use crate::state::{MAX_FONT_SIZE, MIN_FONT_SIZE, WINDOW_SIZE, default_config};
     use crate::test_support::*;
     use crate::view::{
         DRAWER_HEIGHT, DRAWER_MARK, OVERLAY_MARK, RAIL_WIDTH, SIDEBAR_WIDTH, TERMINAL_MARK,

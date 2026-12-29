@@ -10,15 +10,16 @@ use rune::{
     spacer, text, text_input,
 };
 
+use crate::actions::{
+    merge_project, move_active_tab, open_project, open_tab, open_tray, tray_action,
+};
 use crate::app::{field_shortcut, run_command};
 use crate::jump;
 use crate::keymap::{COMMANDS, Command, chord_hint, is_plugin_command, plugin_command_hint};
 use crate::panel::{PanelToggle, toggle_panel};
 use crate::plugins::{self, Here, PluginCall, ProjectFiles, QueryRows};
 use crate::row_icons::{command_icon, icon_of};
-use crate::state::{
-    State, merge_project, move_active_tab, open_project, open_tab, open_tray, tray_action,
-};
+use crate::state::State;
 use crate::ui::{danger, keycap, pill_spans};
 use crate::work::{CancelOnDrop, Lookup, spawn_waking, try_answer};
 use crate::workspace::{Status, Workspace};

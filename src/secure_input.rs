@@ -38,9 +38,10 @@ mod tests {
     use rune::Tx;
 
     use super::*;
+    use crate::actions::open_tab;
     use crate::app::run_command;
     use crate::keymap::Command;
-    use crate::state::{State, open_tab};
+    use crate::state::State;
 
     fn secure_input_state() -> State {
         let mut state = State::default();
