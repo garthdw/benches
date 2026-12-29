@@ -15,8 +15,8 @@ rune-svg.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2-core-foundation.workspace = true
-objc2-core-graphics = "0.3"
-objc2-core-text = "0.3"
+objc2-core-graphics.workspace = true
+objc2-core-text.workspace = true
 fontique = { workspace = true, optional = true }
 harfrust = { workspace = true, optional = true }
 skrifa = { workspace = true, optional = true }
