@@ -81,9 +81,38 @@ pub(crate) fn pill(
     active: bool,
     markers: impl IntoIterator<Item = El>,
 ) -> El {
+    let title = pill_title(theme, label, active);
+    reactive(
+        theme,
+        pill_around(theme, key, label, active, markers, title),
+    )
+}
+
+/// A pill whose label shows in full in a tooltip while it is cut short.
+pub(crate) fn tab_pill(
+    theme: &tok::Theme,
+    key: String,
+    label: &str,
+    active: bool,
+    markers: impl IntoIterator<Item = El>,
+) -> El {
+    let title = pill_title(theme, label, active).help_when_truncated(label);
+    reactive(
+        theme,
+        pill_around(theme, key, label, active, markers, title),
+    )
+}
+
+fn pill_title(theme: &tok::Theme, label: &str, active: bool) -> El {
     let medium = active.then(|| Span::new(0, label.len()).weight(500.0));
-    let spans = medium.into_iter().collect();
-    reactive(theme, pill_spans(theme, key, label, active, markers, spans))
+    pill_text(theme, label, medium.into_iter().collect())
+}
+
+fn pill_text(theme: &tok::Theme, label: &str, spans: Vec<Span>) -> El {
+    text(label.to_owned())
+        .color(theme.text)
+        .spans(spans)
+        .truncate()
 }
 
 /// A pill whose label is styled by `spans`.
@@ -95,17 +124,24 @@ pub(crate) fn pill_spans(
     markers: impl IntoIterator<Item = El>,
     spans: Vec<Span>,
 ) -> El {
+    let title = pill_text(theme, label, spans);
+    pill_around(theme, key, label, active, markers, title)
+}
+
+fn pill_around(
+    theme: &tok::Theme,
+    key: String,
+    label: &str,
+    active: bool,
+    markers: impl IntoIterator<Item = El>,
+    title: El,
+) -> El {
     button(theme, key, label, active)
         .px(PILL_PADDING)
         .py(4.0)
         .radius(PILL_RADIUS)
         .children(markers)
-        .child(
-            text(label.to_owned())
-                .color(theme.text)
-                .spans(spans)
-                .truncate(),
-        )
+        .child(title)
 }
 
 pub(crate) fn keycap(theme: &tok::Theme, hint: impl IntoTextStr) -> El {
