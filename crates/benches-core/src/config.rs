@@ -649,16 +649,6 @@ pub fn schema() -> String {
     format!("{:#}\n", schemars::schema_for!(File).as_value())
 }
 
-/// `benches config init|migrate|schema`, run before the app starts.
-pub fn command(args: &[String], paths: &Paths, out: &mut impl std::io::Write) -> Result<()> {
-    match args {
-        [name] if name == "init" => init(paths),
-        [name] if name == "migrate" => migrate(paths),
-        [name] if name == "schema" => write!(out, "{}", schema()).context("print schema"),
-        _ => bail!("usage: benches config init|migrate|schema"),
-    }
-}
-
 fn write_schema(paths: &Paths) -> Result<()> {
     std::fs::create_dir_all(&paths.dir)
         .with_context(|| format!("create {}", paths.dir.display()))?;
@@ -666,7 +656,7 @@ fn write_schema(paths: &Paths) -> Result<()> {
         .with_context(|| format!("write {}", paths.schema().display()))
 }
 
-fn init(paths: &Paths) -> Result<()> {
+pub fn init(paths: &Paths) -> Result<()> {
     if paths.config().exists() {
         bail!(
             "{} already exists; run `benches config migrate` to update it",
@@ -679,7 +669,7 @@ fn init(paths: &Paths) -> Result<()> {
 }
 
 /// Edits the first line as text, which keeps every comment and the key order as written.
-fn migrate(paths: &Paths) -> Result<()> {
+pub fn migrate(paths: &Paths) -> Result<()> {
     let text = read_optional(&paths.config())?
         .with_context(|| format!("no {}; run `benches config init`", paths.config().display()))?;
     text.parse::<toml_edit::DocumentMut>()
@@ -2457,13 +2447,18 @@ mod schema_tests {
     }
 
     fn run(paths: &Paths, args: &[&str]) -> Result<String> {
-        let mut out = Vec::new();
-        command(
-            &args.iter().map(|arg| (*arg).to_owned()).collect::<Vec<_>>(),
-            paths,
-            &mut out,
-        )?;
-        Ok(String::from_utf8(out).unwrap())
+        match args {
+            ["init"] => {
+                init(paths)?;
+                Ok(String::new())
+            }
+            ["migrate"] => {
+                migrate(paths)?;
+                Ok(String::new())
+            }
+            ["schema"] => Ok(schema()),
+            _ => bail!("unexpected args: {args:?}"),
+        }
     }
 
     fn read(paths: &Paths, name: &str) -> String {
