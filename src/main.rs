@@ -26,6 +26,7 @@ mod work;
 mod workspace;
 
 use std::io::Write;
+use std::path::Path;
 
 use anyhow::Context;
 use app::window_app;
@@ -128,6 +129,14 @@ fn log_to_file_without_terminal() -> anyhow::Result<()> {
     Ok(())
 }
 
+/// Logs the crashes of earlier runs, such as one in libghostty or a GPU driver, which end the app
+/// before it can log anything itself.
+fn log_crashes(dir: &Path) {
+    for report in rune::take_crash_reports_in(dir) {
+        eprint!("benches: an earlier run ended in a {}", report.details());
+    }
+}
+
 fn exit_on_error<T>(result: anyhow::Result<T>) -> T {
     result.unwrap_or_else(|error| {
         eprintln!("benches: {error:#}");
@@ -195,12 +204,19 @@ fn main() {
     }
     let size = exit_on_error(window_size(&args));
     log_to_file_without_terminal().log_err("log file");
+    // A debug build would take the installed app's reports.
+    let crash_dir = (!cfg!(debug_assertions))
+        .then(|| benches_platform::dirs::crash_dir(&|name| std::env::var_os(name)))
+        .flatten();
+    if let Some(dir) = &crash_dir {
+        log_crashes(dir);
+    }
     let fleet = Fleet::default();
     let paths = config::Paths::from_env();
     let launch = windows::load_config(paths.as_ref());
     let config = launch.0.clone();
     let compositor = TerminalCompositor::prewarmed(&config.font);
-    let app = window_app(
+    let mut app = window_app(
         &fleet,
         MAIN_WINDOW,
         size,
@@ -211,6 +227,9 @@ fn main() {
             windows::start_config(state, launch);
         },
     );
+    if let Some(dir) = crash_dir {
+        app = app.capture_crashes(dir);
+    }
     let handle = app.handle();
     benches_platform::notify::start(move |session| match session {
         Some(session) => handle.update(move |state, _| state.fleet.reveal(session)),
