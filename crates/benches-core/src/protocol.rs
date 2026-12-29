@@ -3,7 +3,7 @@ use std::process::ExitStatus;
 
 use libghostty_vt::key;
 
-use crate::clipboard::ClipboardRequest;
+use crate::clipboard::{ClipboardAnswer, ClipboardReadError, ClipboardRequest};
 use crate::config::TerminalSettings;
 use crate::grid::Surface;
 use crate::terminal_input::{KeyInput, PointerInput, PointerPhase, WheelInput};
@@ -36,10 +36,10 @@ pub enum Msg {
     SearchStep {
         older: bool,
     },
-    /// The answer to `Event::ClipboardRead`; `None` is a refusal.
+    /// The answer to `Event::ClipboardRead`.
     ClipboardReply {
         read: ClipboardRequest,
-        text: Option<String>,
+        answer: Result<ClipboardAnswer, ClipboardReadError>,
     },
     Resize(Surface),
     Visibility(Visibility),

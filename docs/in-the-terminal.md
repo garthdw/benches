@@ -25,6 +25,8 @@ Right-click selects the word or link under the pointer, and opens a menu with Co
 
 Programs can read and set the clipboard's text with OSC 52, or with Kitty's clipboard protocol, OSC 5522. By default, Benches lets them set it, and asks before they read it. The [`clipboard-read` and `clipboard-write`](configuration.md#terminal) settings change this.
 
+Over OSC 5522, a program can also read other types, such as images and HTML, and list the types that the clipboard holds. Listing them needs no permission, unless `clipboard-read` is `deny`. A read of more than 32 MiB fails.
+
 ## Find and prompts
 
 Press `⌘F` to find text in the scrollback. Benches highlights every match. On macOS, find opens with the text that you last searched for in another app, and shares yours once you step through its matches.

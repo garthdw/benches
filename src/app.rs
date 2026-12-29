@@ -1,6 +1,7 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use benches_core::clipboard::ClipboardReadError;
 use benches_core::terminal_input::key::Mods as VtMods;
 use rune::{
     App, AppSpec, Chrome, ClipboardContent, ColorScheme, Ime, Key, KeyEvent, KeyboardDispatch,
@@ -199,7 +200,10 @@ pub(crate) fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
                         .push(Confirm::ClipboardRead { session, read });
                     changed = true;
                 }
-                Event::ClipboardRead { read, .. } => tab.session.clipboard_reply(read, None),
+                Event::ClipboardRead { read, .. } => {
+                    tab.session
+                        .clipboard_reply(read, Err(ClipboardReadError::Denied));
+                }
                 Event::Title(title) => {
                     tab.program_title = Some(title).filter(|title| !title.is_empty());
                     changed = true;
@@ -652,8 +656,8 @@ pub(crate) fn window_app(
 mod tests {
     use super::*;
     use crate::actions::{
-        move_project, open_file, open_tray, request_close_project, restart_tray, save_layout,
-        tray_action,
+        CLIPBOARD_READ_LIMIT, move_project, open_file, open_tray, request_close_project,
+        restart_tray, save_layout, tray_action,
     };
     use crate::keymap::{PROJECT_DIGIT, TAB_DIGIT};
     use crate::render::TerminalSource;
@@ -2725,6 +2729,62 @@ mod tests {
                 terminator: Terminator::StringTerminator,
             },
         }
+    }
+
+    /// What a program is sent that asks over OSC 5522 for `wanted`, in base64, once the user
+    /// allows it.
+    fn read_with_kitty(wanted: &str, content: ClipboardContent) -> String {
+        // The tty echoes what `cat` is sent, so the reply shows on the grid.
+        let program = format!(r#"sh -c 'printf "ready\033]5522;type=read;{wanted}\007"; cat'"#);
+        let (mut runtime, clipboard) = printed(&program, "ready");
+        clipboard.set_content(content);
+        wait_until(
+            Duration::from_secs(5),
+            || "the read never asked".to_owned(),
+            || {
+                runtime.frame(1.0 / 60.0);
+                (!runtime.state.confirms.is_empty()).then_some(())
+            },
+        );
+        press(&mut runtime, Key::Enter, Mods::default());
+        wait_until(
+            Duration::from_secs(5),
+            || "the read was never answered".to_owned(),
+            || {
+                runtime.frame(1.0 / 60.0);
+                let session = runtime.state.session()?;
+                let echoed: String = (session.grid().lines().iter())
+                    .map(|line| line.trim_end())
+                    .collect();
+                ["status=DONE", "status=E"]
+                    .iter()
+                    .any(|end| echoed.contains(end))
+                    .then_some(echoed)
+            },
+        )
+    }
+
+    #[test]
+    fn a_program_reads_each_type_it_wants_that_the_clipboard_has() {
+        let content = ClipboardContent::new("hi").with_html("<b>");
+        // `text/html image/png text/plain`
+        let echoed = read_with_kitty("dGV4dC9odG1sIGltYWdlL3BuZyB0ZXh0L3BsYWlu", content);
+        for data in ["mime=dGV4dC9odG1s;PGI+", "mime=dGV4dC9wbGFpbg==;aGk="] {
+            assert!(echoed.contains(data), "{data}: {echoed}");
+        }
+        assert!(!echoed.contains("mime=aW1hZ2UvcG5n"), "{echoed}");
+    }
+
+    #[test]
+    fn a_program_reading_more_than_the_limit_gets_an_error() {
+        let half = vec![0; CLIPBOARD_READ_LIMIT / 2 + 1];
+        let content = ClipboardContent::new("")
+            .with_type("a/a", half.clone())
+            .with_type("b/b", half);
+        // `a/a b/b`
+        let echoed = read_with_kitty("YS9hIGIvYg==", content);
+        assert!(echoed.contains("status=EIO"), "{echoed}");
+        assert!(!echoed.contains("status=DATA"), "{echoed}");
     }
 
     #[test]

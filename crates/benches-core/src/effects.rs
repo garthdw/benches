@@ -14,7 +14,7 @@ use libghostty_vt::effect::{
 use libghostty_vt::report::{ColorScheme, SizeReportSize};
 
 use crate::LogErr;
-use crate::clipboard::ClipboardRequest;
+use crate::clipboard::{ClipboardRequest, Wanted};
 use crate::config::{ClipboardAccess, TerminalSettings, Theme};
 use crate::glyph_protocol::{self, Glyphs};
 use crate::protocol::{Event, ProgramState, Progress, ProgressKind};
@@ -85,9 +85,9 @@ pub(crate) fn color_scheme(theme: &Theme) -> ColorScheme {
 /// The terminal's one effect handler: its replies to the program, and what the program reports.
 pub(crate) struct SessionEffects {
     pty: Sender<Vec<u8>>,
-    /// Whether the clipboard read being held needs the user's permission. Its busy reply is kept
-    /// from the program, as `Msg::ClipboardReply` sends the real one.
-    holding_read: Option<bool>,
+    /// What the clipboard read being held asks for, and whether it needs the user's permission.
+    /// Its busy reply is kept from the program, as `Msg::ClipboardReply` sends the real one.
+    holding_read: Option<(Wanted, bool)>,
     scheme: ColorScheme,
     features: Vec<DeviceAttributeFeature>,
     clipboard_read: ClipboardAccess,
@@ -185,9 +185,9 @@ impl SessionEffects {
 impl effect::OnPtyWrite for SessionEffects {
     fn on_pty_write<'t>(&mut self, _: &'t Terminal<'_>, data: &'t [u8]) {
         // A reply we can't read goes to the program, which would otherwise wait forever.
-        if let Some(ask) = self.holding_read.take()
+        if let Some((wanted, ask)) = self.holding_read.take()
             && let Some(read) =
-                ClipboardRequest::from_busy_reply(data).log_err("hold a clipboard read")
+                ClipboardRequest::from_busy_reply(data, wanted).log_err("hold a clipboard read")
         {
             (self.reported.clipboard).push(Event::ClipboardRead { read, ask });
         } else {
@@ -383,12 +383,19 @@ impl effect::OnClipboardRead for SessionEffects {
                 .with_available_mimes(&[ClipboardMime::new(b"text/plain")])
                 .finish();
         }
-        let text_only = request.mimes().eq([&b"text/plain"[..]]) && !request.list();
+        let wanted = Wanted {
+            mimes: (request.mimes())
+                .map(|mime| String::from_utf8_lossy(mime).into_owned())
+                .collect(),
+            list: request.list(),
+        };
         let error = match self.clipboard_read {
-            _ if !text_only => ClipboardReadError::Unsupported,
             ClipboardAccess::Deny => ClipboardReadError::Denied,
+            _ if wanted == Wanted::default() => return request.reply(Ok(&[])).finish(),
             access => {
-                self.holding_read = Some(access == ClipboardAccess::Ask);
+                // Kitty lists the types without asking, as that shares none of the contents.
+                let ask = access == ClipboardAccess::Ask && !wanted.mimes.is_empty();
+                self.holding_read = Some((wanted, ask));
                 ClipboardReadError::Busy
             }
         };
@@ -818,6 +825,49 @@ mod tests {
             clipboard_session(ClipboardAccess::Deny, ClipboardAccess::Allow, READ);
         assert!(events.is_empty());
         assert_eq!(replies, b"\x1b]52;c;\x07");
+    }
+
+    #[test]
+    fn an_osc_5522_read_says_which_types_it_wants() {
+        // `. image/png text/html` in base64.
+        let read = b"\x1b]5522;type=read:id=r;LiBpbWFnZS9wbmcgdGV4dC9odG1s\x07";
+        let (events, replies) =
+            clipboard_session(ClipboardAccess::Ask, ClipboardAccess::Allow, read);
+        let [Event::ClipboardRead { read, ask: true }] = &events[..] else {
+            panic!("{} events", events.len());
+        };
+        let wanted = read.wanted();
+        assert_eq!(wanted.mimes, ["image/png", "text/html"]);
+        assert!(wanted.list);
+        assert!(replies.is_empty());
+    }
+
+    #[test]
+    fn listing_the_types_needs_no_permission_unless_reads_are_denied() {
+        let list = b"\x1b]5522;type=read;Lg==\x07";
+        let (events, _) = clipboard_session(ClipboardAccess::Ask, ClipboardAccess::Allow, list);
+        assert!(matches!(
+            &events[..],
+            [Event::ClipboardRead { ask: false, .. }]
+        ));
+        let (events, replies) =
+            clipboard_session(ClipboardAccess::Deny, ClipboardAccess::Allow, list);
+        assert!(events.is_empty());
+        assert_eq!(replies, b"\x1b]5522;type=read:status=EPERM\x07");
+    }
+
+    #[test]
+    fn a_read_of_no_types_is_answered() {
+        let (events, replies) = clipboard_session(
+            ClipboardAccess::Ask,
+            ClipboardAccess::Allow,
+            b"\x1b]5522;type=read\x07",
+        );
+        assert!(events.is_empty());
+        assert_eq!(
+            String::from_utf8_lossy(&replies),
+            "\x1b]5522;type=read:status=OK\x07\x1b]5522;type=read:status=DONE\x07"
+        );
     }
 
     #[test]
