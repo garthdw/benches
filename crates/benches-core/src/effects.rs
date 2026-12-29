@@ -14,7 +14,7 @@ use libghostty_vt::effect::{
 use libghostty_vt::report::{ColorScheme, SizeReportSize};
 
 use crate::LogErr;
-use crate::clipboard::{ClipboardRequest, Wanted};
+use crate::clipboard::{ClipboardLocation, ClipboardRequest, Wanted};
 use crate::config::{ClipboardAccess, TerminalSettings, Theme};
 use crate::glyph_protocol::{self, Glyphs};
 use crate::protocol::{Event, ProgramState, Progress, ProgressKind};
@@ -356,6 +356,7 @@ impl effect::OnClipboardWrite for SessionEffects {
             (access, Some(text)) => {
                 self.reported.clipboard.push(Event::ClipboardWrite {
                     text,
+                    primary: request.location() != ClipboardLocation::Standard,
                     ask: access == ClipboardAccess::Ask,
                 });
                 request.reply(Ok(())).finish()
@@ -782,7 +783,7 @@ mod tests {
         let (events, replies) =
             clipboard_session(ClipboardAccess::Ask, ClipboardAccess::Allow, WRITE_HI);
         assert!(
-            matches!(&events[..], [Event::ClipboardWrite { text, ask: false }] if text == "hi")
+            matches!(&events[..], [Event::ClipboardWrite { text, primary: false, ask: false }] if text == "hi")
         );
         assert!(replies.is_empty());
     }
@@ -790,7 +791,9 @@ mod tests {
     #[test]
     fn an_osc_52_write_waits_for_the_user_when_asking() {
         let (events, _) = clipboard_session(ClipboardAccess::Ask, ClipboardAccess::Ask, WRITE_HI);
-        assert!(matches!(&events[..], [Event::ClipboardWrite { text, ask: true }] if text == "hi"));
+        assert!(
+            matches!(&events[..], [Event::ClipboardWrite { text, ask: true, .. }] if text == "hi")
+        );
     }
 
     #[test]

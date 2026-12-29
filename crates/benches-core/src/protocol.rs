@@ -94,9 +94,11 @@ pub enum Event {
     ContextMenu {
         selected: bool,
     },
-    /// A program set the clipboard (OSC 52); `ask` is whether the user must agree first.
+    /// A program set the clipboard, or the selection if `primary` (OSC 52 or 5522); `ask` is
+    /// whether the user must agree first.
     ClipboardWrite {
         text: String,
+        primary: bool,
         ask: bool,
     },
     /// A program wants the clipboard (OSC 52 `?` or 5522); the actor holds its reply until

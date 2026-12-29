@@ -11,7 +11,7 @@ use rune::{
 use crate::actions::{
     asks_to_read, close_editor, dismiss_confirms, launch_active, load_layout, open_clicked,
     open_tab, pick_folder, push_confirm, read_clipboard_for, request_close, resolve_confirm,
-    respawn, scroll, toggle_git, toggle_last_drawer,
+    respawn, scroll, toggle_git, toggle_last_drawer, write_clipboard_for,
 };
 use crate::find::{open_find, poll_find};
 use crate::input::caret_rect;
@@ -177,12 +177,24 @@ pub(crate) fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
                     changed = true;
                 }
                 Event::PasteRejected(_) => {}
-                Event::ClipboardWrite { text, ask: false } => tx.copy(text),
-                Event::ClipboardWrite { text, ask: true } if Some(tab.session.id()) == active => {
+                Event::ClipboardWrite {
+                    text,
+                    primary,
+                    ask: false,
+                } => write_clipboard_for(tx, text, primary),
+                Event::ClipboardWrite {
+                    text,
+                    primary,
+                    ask: true,
+                } if Some(tab.session.id()) == active => {
                     let session = tab.session.id();
                     push_confirm(
                         &mut state.confirms,
-                        Confirm::ClipboardWrite { session, text },
+                        Confirm::ClipboardWrite {
+                            session,
+                            text,
+                            primary,
+                        },
                     );
                     changed = true;
                 }
@@ -2738,6 +2750,11 @@ mod tests {
         let program = format!(r#"sh -c 'printf "ready\033]5522;type=read;{wanted}\007"; cat'"#);
         let (mut runtime, clipboard) = printed(&program, "ready");
         clipboard.set_content(content);
+        allowed_read(&mut runtime, &["status=DONE", "status=E"])
+    }
+
+    /// Allows the program's clipboard read, then waits until it is sent one of `ends`.
+    fn allowed_read(runtime: &mut Runtime<State>, ends: &[&str]) -> String {
         wait_until(
             Duration::from_secs(5),
             || "the read never asked".to_owned(),
@@ -2746,7 +2763,7 @@ mod tests {
                 (!runtime.state.confirms.is_empty()).then_some(())
             },
         );
-        press(&mut runtime, Key::Enter, Mods::default());
+        press(runtime, Key::Enter, Mods::default());
         wait_until(
             Duration::from_secs(5),
             || "the read was never answered".to_owned(),
@@ -2756,12 +2773,28 @@ mod tests {
                 let echoed: String = (session.grid().lines().iter())
                     .map(|line| line.trim_end())
                     .collect();
-                ["status=DONE", "status=E"]
-                    .iter()
+                ends.iter()
                     .any(|end| echoed.contains(end))
                     .then_some(echoed)
             },
         )
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_program_sets_and_reads_the_primary_selection_apart_from_the_clipboard() {
+        // Sets the primary selection to `new`, then the clipboard to `done`.
+        let set = r#"sh -c 'printf "ready\033]52;p;bmV3\007\033]52;c;ZG9uZQ==\007"; cat'"#;
+        let (mut runtime, clipboard) = printed(set, "ready");
+        wait_for_copy(&mut runtime, &clipboard, "done");
+        assert_eq!(clipboard.primary_text().as_deref(), Some("new"));
+
+        let read = r#"sh -c 'printf "ready\033]52;p;?\007"; cat'"#;
+        let (mut runtime, clipboard) = printed(read, "ready");
+        clipboard.set_text("clipboard");
+        clipboard.set_primary_text("hi");
+        let echoed = allowed_read(&mut runtime, &["]52;p;"]);
+        assert!(echoed.contains("]52;p;aGk="), "{echoed}");
     }
 
     #[test]
@@ -2814,6 +2847,7 @@ mod tests {
         let mut runtime = pending_clipboard(|session| Confirm::ClipboardWrite {
             session,
             text: "hi".to_owned(),
+            primary: false,
         });
         assert!(runtime.find("clipboard-write-confirm").is_some());
         press(&mut runtime, Key::Enter, Mods::default());

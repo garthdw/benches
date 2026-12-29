@@ -23,7 +23,7 @@ Click in the command that you are typing to move the shell's cursor there. This 
 
 Right-click selects the word or link under the pointer, and opens a menu with Copy, Paste and Select All.
 
-Programs can read and set the clipboard's text with OSC 52, or with Kitty's clipboard protocol, OSC 5522. By default, Benches lets them set it, and asks before they read it. The [`clipboard-read` and `clipboard-write`](configuration.md#terminal) settings change this.
+Programs can read and set the clipboard's text with OSC 52, or with Kitty's clipboard protocol, OSC 5522. By default, Benches lets them set it, and asks before they read it. The [`clipboard-read` and `clipboard-write`](configuration.md#terminal) settings change this. On Linux, programs can use the primary selection in the same way.
 
 Over OSC 5522, a program can also read other types, such as images and HTML, and list the types that the clipboard holds. Listing them needs no permission, unless `clipboard-read` is `deny`. A read of more than 32 MiB fails.
 

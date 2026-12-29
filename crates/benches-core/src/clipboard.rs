@@ -96,6 +96,14 @@ impl ClipboardRequest {
         })
     }
 
+    /// Whether the program wants the selection rather than the clipboard.
+    pub fn primary(&self) -> bool {
+        match self {
+            Self::Osc52 { location, .. } => *location != ClipboardLocation::Standard,
+            Self::Kitty { primary, .. } => *primary,
+        }
+    }
+
     pub fn wanted(&self) -> Wanted {
         match self {
             Self::Osc52 { .. } => Wanted {
