@@ -197,7 +197,6 @@ dependencies = [
  "bytemuck",
  "crossbeam-channel",
  "libc",
- "libghostty-vt",
  "nix",
  "rune",
  "rune-kit",
