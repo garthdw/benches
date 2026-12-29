@@ -19,13 +19,13 @@ crossbeam-channel.workspace = true
 libc.workspace = true
 memchr.workspace = true
 nix.workspace = true
-regex-lite = "0.1"
+regex-lite.workspace = true
 serde.workspace = true
 schemars.workspace = true
 serde_json.workspace = true
 tempfile.workspace = true
 toml.workspace = true
-toml_edit = "0.25.22"
+toml_edit.workspace = true
 
 [features]
 # Test helpers shared with the app's tests.

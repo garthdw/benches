@@ -12,35 +12,9 @@ benches-core.workspace = true
 benches-font.workspace = true
 benches-platform.workspace = true
 benches-plugin.workspace = true
-# Rune's defaults without `hunspell` and `spellcheck`, as nothing spell-checks, without media
-# playback, which would link AVFoundation, and without image formats and web features Benches
-# doesn't show. `devtools` keeps the headless flags (`--snap`, `--scene`) in debug builds; release
-# builds need `tooling` for them. `metal-wgsl-compiler` compiles `cell.wgsl` on the native Metal
-# backend, `png` draws colour emoji strikes in Rune's text and encodes snaps, and `text-edit`
-# registers the hook that the command centre's and find bar's text inputs need. Without
-# `virtual-list`, a plugin panel's rows silently don't show.
-rune = { git = "https://github.com/anomalyco/rune", rev = "1a3acd4d2c2e2e4b2ab97f20b75999867f263aea", default-features = false, features = [
-  "aat",
-  "accessibility",
-  "autohint",
-  "dbus",
-  "devtools",
-  "embedded-fonts",
-  "layer-effects",
-  "metal-backend",
-  "metal-wgsl-compiler",
-  "native-file-dialog",
-  "partial-damage",
-  "png",
-  "retained-paint",
-  "svg",
-  "text-edit",
-  "tt-hinting",
-  "virtual-list",
-  "x11",
-] }
+rune.workspace = true
 libghostty-vt.workspace = true
-bytemuck = { version = "1", features = ["derive"] }
+bytemuck.workspace = true
 crossbeam-channel.workspace = true
 libc.workspace = true
 nix.workspace = true
@@ -48,7 +22,7 @@ anyhow.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 toml.workspace = true
-rune-kit = { git = "https://github.com/anomalyco/rune", rev = "1a3acd4d2c2e2e4b2ab97f20b75999867f263aea", version = "0.0.1", default-features = false }
+rune-kit.workspace = true
 
 [features]
 # Rune's headless flags (`--snap`, `--scene`) in a release build.
@@ -86,12 +60,41 @@ libghostty-vt = { git = "https://github.com/garthdw/libghostty-rs", rev = "f51b2
   "vendored",
 ] }
 anyhow = "1.0.105"
+async-channel = "2"
+async-io = "2"
 base64 = "0.23.1"
+block2 = "0.6"
+bytemuck = { version = "1", features = ["derive"] }
 crossbeam-channel = "0.5"
+futures-util = "0.3"
 libc = "0.2"
 memchr = "2.8.4"
 nix = { version = "0.32", features = ["term", "fs", "signal", "poll", "hostname", "user"] }
+objc2 = "0.6"
 objc2-core-foundation = "0.3"
+objc2-core-graphics = "0.3"
+objc2-core-text = "0.3"
+objc2-foundation = { version = "0.3", default-features = false, features = [
+  "std",
+  "NSBundle",
+  "NSDictionary",
+  "NSError",
+  "NSString",
+  "NSUserDefaults",
+  "NSValue",
+] }
+objc2-user-notifications = { version = "0.3", default-features = false, features = [
+  "std",
+  "block2",
+  "UNNotification",
+  "UNNotificationContent",
+  "UNNotificationRequest",
+  "UNNotificationResponse",
+  "UNNotificationSound",
+  "UNNotificationTrigger",
+  "UNUserNotificationCenter",
+] }
+regex-lite = "0.1"
 # The swash font backend.
 fontique = { version = "0.14", default-features = false, features = [
   "std",
@@ -107,6 +110,36 @@ schemars = "1.2.3"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = { version = "1.0.157", features = ["raw_value"] }
 toml = "1.2.3"
+toml_edit = "0.25.22"
+zbus = { version = "5.19", default-features = false, features = ["async-io"] }
+# Rune's defaults without `hunspell` and `spellcheck`, as nothing spell-checks, without media
+# playback, which would link AVFoundation, and without image formats and web features Benches
+# doesn't show. `devtools` keeps the headless flags (`--snap`, `--scene`) in debug builds; release
+# builds need `tooling` for them. `metal-wgsl-compiler` compiles `cell.wgsl` on the native Metal
+# backend, `png` draws colour emoji strikes in Rune's text and encodes snaps, and `text-edit`
+# registers the hook that the command centre's and find bar's text inputs need. Without
+# `virtual-list`, a plugin panel's rows silently don't show.
+rune = { git = "https://github.com/anomalyco/rune", rev = "1a3acd4d2c2e2e4b2ab97f20b75999867f263aea", default-features = false, features = [
+  "aat",
+  "accessibility",
+  "autohint",
+  "dbus",
+  "devtools",
+  "embedded-fonts",
+  "layer-effects",
+  "metal-backend",
+  "metal-wgsl-compiler",
+  "native-file-dialog",
+  "partial-damage",
+  "png",
+  "retained-paint",
+  "svg",
+  "text-edit",
+  "tt-hinting",
+  "virtual-list",
+  "x11",
+] }
+rune-kit = { git = "https://github.com/anomalyco/rune", rev = "1a3acd4d2c2e2e4b2ab97f20b75999867f263aea", version = "0.0.1", default-features = false }
 # Rune's SVG renderer, at `rune`'s revision, for the glyphs that programs register.
 rune-svg = { git = "https://github.com/anomalyco/rune", rev = "1a3acd4d2c2e2e4b2ab97f20b75999867f263aea", features = [
   "svg",
