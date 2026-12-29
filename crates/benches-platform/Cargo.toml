@@ -9,7 +9,6 @@ publish.workspace = true
 path = "src/platform.rs"
 
 [dependencies]
-benches-command.workspace = true
 libc.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]

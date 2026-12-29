@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError, mpsc};
 use std::time::Duration;
 
 use anyhow::{Context, Result, anyhow, bail, ensure};
-use benches_platform::command::{kill_group, read_from_start, wait_for_exit};
+use benches_command::{kill_group, read_from_start, wait_for_exit};
 use benches_plugin::{
     CancelRequest, Manifest, Method, Mode, PanelPatch, PanelView, PrefixContribution, Request,
     Response, strip_escapes,

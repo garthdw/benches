@@ -10,8 +10,8 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use anyhow::Result;
+use benches_command::kill_group;
 use benches_platform::Link;
-use benches_platform::command::kill_group;
 use crossbeam_channel::{Receiver, Sender, never, select};
 use libghostty_vt::mode::Mode;
 use libghostty_vt::report::ColorScheme;

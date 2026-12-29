@@ -6,8 +6,8 @@ use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
-pub use benches_platform::command::Cancel;
-use benches_platform::command::output;
+pub use benches_command::Cancel;
+use benches_command::output;
 
 /// The running shell's directory, as it `reported` it, else the process's, which follows the
 /// shell's `cd`.
