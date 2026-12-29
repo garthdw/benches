@@ -11,7 +11,7 @@ use benches_core::plugins::{self, PanelFeed, Plugin};
 use benches_core::process::Cancel;
 use benches_plugin::{
     Answer, Context, Effect, Enter, Method, PanelButton, PanelRow, PanelSection, PanelView,
-    Request, Response, Tone,
+    ProjectInfo, Request, Response, Tone,
 };
 use rune::{
     Color, Cx, El, GrowthSpec, Key, KeyEvent, Mods, ScrollSpec, Tx, Waker, col, el, row, text, tok,
@@ -20,11 +20,10 @@ use serde_json::Value;
 
 use crate::app::State;
 use crate::palette::show_error;
-use crate::plugins::{context, project_info, run_effects};
+use crate::plugins::{context, run_effects};
 use crate::ui::{danger, pill, reactive, success, warning};
 use crate::view::{TAB_MAX_WIDTH, TAB_STRIP_HEIGHT, resize_grip, scrolling_tabs, sidebar_metrics};
 use crate::work::{spawn_waking, try_answer};
-use crate::workspace::Project;
 use benches_core::session::Retarget;
 
 pub(crate) const DOCK_WIDTH: f32 = 320.0;
@@ -352,16 +351,23 @@ pub(crate) fn toggle_panel(state: &mut State, toggle: &PanelToggle, tx: &mut Tx)
     match dock.position(toggle) {
         Some(index) if index == dock.shown => close_shown(state),
         Some(index) => show(state, index, tx),
-        None => match open(state, toggle, project) {
-            Ok(panel) => {
-                let index = dock.panels.len();
-                if let Some(project) = state.workspace.project_mut() {
-                    project.dock.panels.push(panel);
+        None => {
+            let info = ProjectInfo {
+                name: project.name.clone(),
+                root: project.root.clone(),
+            };
+            let cwd = project.active_tab().and_then(|tab| tab.session.cwd());
+            match open(state, toggle, info, cwd) {
+                Ok(panel) => {
+                    let index = state.workspace.project().map_or(0, |p| p.dock.panels.len());
+                    if let Some(project) = state.workspace.project_mut() {
+                        project.dock.panels.push(panel);
+                    }
+                    show(state, index, tx);
                 }
-                show(state, index, tx);
+                Err(error) => show_error(state, &error),
             }
-            Err(error) => show_error(state, &error),
-        },
+        }
     }
 }
 
@@ -389,7 +395,12 @@ fn reopen(state: &mut State, project: usize, index: usize) {
     let Some(old) = owner.dock.panels.get(index) else {
         return;
     };
-    let opened = open(state, &old.toggle, owner).log_err("reopen a plugin's panel");
+    let info = ProjectInfo {
+        name: owner.name.clone(),
+        root: owner.root.clone(),
+    };
+    let cwd = owner.active_tab().and_then(|tab| tab.session.cwd());
+    let opened = open(state, &old.toggle, info, cwd).log_err("reopen a plugin's panel");
     let dock = &mut state.workspace.projects[project].dock;
     match opened {
         Some(mut opened) => {
@@ -404,7 +415,12 @@ fn reopen(state: &mut State, project: usize, index: usize) {
 
 /// Asks the plugin, off the UI thread, to open a panel for `project`, waking the window
 /// with each view it pushes.
-fn open(state: &State, toggle: &PanelToggle, project: &Project) -> Result<OpenPanel> {
+fn open(
+    state: &State,
+    toggle: &PanelToggle,
+    info: ProjectInfo,
+    cwd: Option<PathBuf>,
+) -> Result<OpenPanel> {
     let plugins = state.fleet.plugins();
     let declared = plugins.iter().enumerate().find_map(|(index, plugin)| {
         let mut panels = panels_of(plugin);
@@ -417,12 +433,13 @@ fn open(state: &State, toggle: &PanelToggle, project: &Project) -> Result<OpenPa
             toggle.title
         );
     };
+    let root = info.root.clone();
     let id = plugins::next_request_id();
     let request = Request {
         method: Method::Open,
         context: Context {
-            project: Some(project_info(project)),
-            cwd: (project.active_tab()).and_then(|tab| tab.session.cwd()),
+            project: Some(info),
+            cwd,
             ..context(state)
         },
         ..Request::new(id, toggle.contribution.clone())
@@ -435,7 +452,7 @@ fn open(state: &State, toggle: &PanelToggle, project: &Project) -> Result<OpenPa
     });
     Ok(OpenPanel {
         toggle,
-        root: project.root.clone(),
+        root,
         retarget,
         id,
         plugins,

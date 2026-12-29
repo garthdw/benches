@@ -11,13 +11,11 @@ use rune::{
 };
 
 use crate::app::{
-    State, merge_project, move_active_tab, open_project, open_tab, open_tray, run_command,
-    tray_action,
+    State, field_shortcut, merge_project, move_active_tab, open_project, open_tab, open_tray,
+    run_command, tray_action,
 };
 use crate::jump;
-use crate::keymap::{
-    COMMANDS, Command, chord_hint, field_shortcut, is_plugin_command, plugin_command_hint,
-};
+use crate::keymap::{COMMANDS, Command, chord_hint, is_plugin_command, plugin_command_hint};
 use crate::panel::{PanelToggle, toggle_panel};
 use crate::plugins::{self, Here, PluginCall, ProjectFiles, QueryRows};
 use crate::row_icons::{command_icon, icon_of};

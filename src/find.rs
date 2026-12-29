@@ -3,8 +3,7 @@ use std::time::Duration;
 use rune::tok;
 use rune::{El, Key, KeyEvent, TextEdit, Tx, row, text, text_input};
 
-use crate::app::State;
-use crate::keymap::field_shortcut;
+use crate::app::{State, field_shortcut};
 use crate::ui::pill;
 use benches_core::session::Session;
 

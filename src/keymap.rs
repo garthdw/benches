@@ -4,8 +4,6 @@ use anyhow::{Result, bail, ensure};
 use rune::{Chord, ChordKey, ChordMod, Key, KeyEvent, KeyPlatform, Mods, Tx};
 
 use crate::app::{State, run_command};
-use crate::palette::run_plugin_command;
-use crate::plugins;
 use crate::reorder::List;
 use crate::workspace::Workspace;
 use benches_core::config::Config;
@@ -539,7 +537,11 @@ pub(crate) struct ShortcutHint {
 
 /// The shortcuts one more key would press while exactly `mods` are held, of the commands
 /// offered here. Familiar commands are left out unless `[keys]` gives them their shortcut.
-pub(crate) fn shortcut_hints(state: &State, mods: Mods) -> Vec<ShortcutHint> {
+pub(crate) fn shortcut_hints(
+    state: &State,
+    mods: Mods,
+    plugin_labels: impl IntoIterator<Item = (String, String)>,
+) -> Vec<ShortcutHint> {
     let config = &state.config;
     if !config.shortcut_popup || (!mods.ctrl && !mods.cmd && !mods.alt && !mods.logo) {
         return Vec::new();
@@ -560,21 +562,23 @@ pub(crate) fn shortcut_hints(state: &State, mods: Mods) -> Vec<ShortcutHint> {
         })
         .filter_map(|spec| hint(spec.command.chord(config)?, spec.label.to_owned()));
     let mut hints: Vec<_> = commands.collect();
-    if config.keys.keys().any(|id| is_plugin_command(id)) {
-        let offered = plugins::command_actions(&state.fleet.plugins(), state.here());
-        hints.extend(offered.into_iter().filter_map(|(id, action)| {
-            let chord = Chord::parse(config.keys.get(&id)?).ok()?;
-            hint(chord, action.label(&config.working_directory))
-        }));
-    }
+    hints.extend(plugin_labels.into_iter().filter_map(|(id, label)| {
+        let chord = Chord::parse(config.keys.get(&id)?).ok()?;
+        hint(chord, label)
+    }));
     hints
 }
 
+pub(crate) enum Matched {
+    Handled,
+    Plugin(String),
+}
+
 /// Workspace shortcuts. These keys never reach the terminal.
-pub fn shortcut(state: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
+pub(crate) fn shortcut(state: &mut State, event: &KeyEvent, tx: &mut Tx) -> Option<Matched> {
     let mods = event.mods;
     if !matches!(event.key, Key::Command(_)) && !mods.ctrl && !mods.cmd && !mods.alt && !mods.logo {
-        return false;
+        return None;
     }
     let pressed = |binding: &str| pressed(binding, event, tx);
     let digit =
@@ -592,19 +596,11 @@ pub fn shortcut(state: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
             state.workspace.select_tab((digit - 1).min(last));
         }
     } else {
-        let bound = (state.config.keys.iter())
+        return (state.config.keys.iter())
             .find(|(id, chord)| is_plugin_command(id) && pressed(chord))
-            .map(|(id, _)| id.clone());
-        return bound.is_some_and(|id| run_plugin_command(state, &id, tx));
+            .map(|(id, _)| Matched::Plugin(id.clone()));
     }
-    true
-}
-
-/// `shortcut` for the text a focused field's editor would type, from the field's key handler,
-/// which runs first. Off macOS an Alt chord, such as the Alt+digit tab chords, isn't a command
-/// chord, so it arrives as text. Other keys are left to the field before `on_key`.
-pub fn field_shortcut(state: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
-    matches!(event.key, Key::Text(_)) && shortcut(state, event, tx)
+    Some(Matched::Handled)
 }
 
 pub fn pressed(binding: &str, event: &KeyEvent, tx: &Tx) -> bool {
@@ -694,7 +690,7 @@ mod tests {
         state.config = with_keys(&[("toggle_sidebar", "mod+alt+y")]);
         let mut press = |chord: &str| {
             let event = crate::test_support::chord_event(chord);
-            shortcut(&mut state, &event, &mut Tx::default())
+            shortcut(&mut state, &event, &mut Tx::default()).is_some()
         };
         assert!(!press(&default.to_string()));
         assert!(press("mod+alt+y"));
@@ -720,7 +716,7 @@ mod tests {
         ]
         .into();
         let labels = |chord| -> Vec<String> {
-            shortcut_hints(&state, crate::test_support::chord_event(chord).mods)
+            shortcut_hints(&state, crate::test_support::chord_event(chord).mods, [])
                 .into_iter()
                 .map(|hint| hint.label)
                 .collect()
@@ -731,11 +727,11 @@ mod tests {
         assert!(!default.contains(&"Toggle git".to_owned()));
         assert!(!default.contains(&"Toggle drawer".to_owned()));
         assert!(!default.contains(&"Zoom out".to_owned()), "familiar");
-        assert!(shortcut_hints(&state, Mods::default()).is_empty());
+        assert!(shortcut_hints(&state, Mods::default(), []).is_empty());
 
         state.config.shortcut_popup = false;
         let held = crate::test_support::chord_event(COPY.here()).mods;
-        assert!(shortcut_hints(&state, held).is_empty());
+        assert!(shortcut_hints(&state, held, []).is_empty());
     }
 
     #[test]

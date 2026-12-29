@@ -15,11 +15,12 @@ use crate::drag::{Arriving, Dragging, Place};
 use crate::find::{Find, open_find, poll_find};
 use crate::input::caret_rect;
 use crate::keymap::{
-    COPY, Command, PASTE, ShortcutHint, digit_list, pressed, shortcut, shortcut_hints,
+    COPY, Command, Matched, PASTE, ShortcutHint, digit_list, is_plugin_command, pressed, shortcut,
+    shortcut_hints,
 };
 use crate::palette::{
     Palette, open_palette, poll_busy, poll_folders, poll_history, poll_loading, poll_page,
-    poll_page_query, poll_prefix, poll_selection,
+    poll_page_query, poll_prefix, poll_selection, run_plugin_command,
 };
 use crate::panel::{self, DOCK_WIDTH, clamp_dock, poll_panels};
 use crate::plugins::poll_plugins;
@@ -1165,7 +1166,15 @@ pub(crate) fn modifiers_changed(state: &mut State, mods: Mods) -> bool {
     let digits = digit_list(mods);
     let command_changed = std::mem::replace(&mut state.command_held, mods.cmd) != mods.cmd;
     let digits_changed = std::mem::replace(&mut state.digits_shown, digits) != digits;
-    let hints = shortcut_hints(state, mods);
+    let plugin_labels = if state.config.keys.keys().any(|id| is_plugin_command(id)) {
+        crate::plugins::command_actions(&state.fleet.plugins(), state.here())
+            .into_iter()
+            .map(|(id, action)| (id, action.label(&state.config.working_directory)))
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let hints = shortcut_hints(state, mods, plugin_labels);
     let hints_changed = state.shortcut_hints != hints;
     state.shortcut_hints = hints;
     command_changed || digits_changed || hints_changed
@@ -1204,6 +1213,21 @@ fn open_terminal_menu(tx: &mut Tx, session: u64, at: (f32, f32), selected: bool)
     });
 }
 
+fn run_shortcut(state: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
+    match shortcut(state, event, tx) {
+        Some(Matched::Handled) => true,
+        Some(Matched::Plugin(id)) => run_plugin_command(state, &id, tx),
+        None => false,
+    }
+}
+
+/// `run_shortcut` for the text a focused field's editor would type, from the field's key handler,
+/// which runs first. Off macOS an Alt chord, such as the Alt+digit tab chords, isn't a command
+/// chord, so it arrives as text. Other keys are left to the field before `on_key`.
+pub(crate) fn field_shortcut(state: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
+    matches!(event.key, Key::Text(_)) && run_shortcut(state, event, tx)
+}
+
 pub(crate) fn on_key(state: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     if let Key::Modifier { modifier, pressed } = event.key {
         match modifier {
@@ -1219,7 +1243,7 @@ pub(crate) fn on_key(state: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
         resolve_confirm(state, state.confirms.len() - 1, event.key == Key::Enter, tx);
         return true;
     }
-    if shortcut(state, event, tx) {
+    if run_shortcut(state, event, tx) {
         return true;
     }
     if event.key == Key::Enter
@@ -3013,7 +3037,7 @@ mod tests {
                 key: event.key.clone(),
                 mods: Mods::default(),
             };
-            assert!(!shortcut(&mut state, &plain, &mut tx));
+            assert!(shortcut(&mut state, &plain, &mut tx).is_none());
         }
         assert_eq!(Command::SelectLastOutput.chord(&state.config), None);
     }
