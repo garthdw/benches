@@ -1053,8 +1053,7 @@ fn open_file(state: &mut Settings) {
     std::thread::spawn(move || {
         let path = paths.config();
         if !path.exists() {
-            config::command(&["init".to_owned()], &paths, &mut std::io::sink())
-                .log_err("write config.toml");
+            config::init(&paths).log_err("write config.toml");
         }
         benches_platform::open(&Link::Document(path.clone()))
             .or_else(|_| benches_platform::open(&Link::File(path)))

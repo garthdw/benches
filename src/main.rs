@@ -1,4 +1,5 @@
 mod app;
+mod cli;
 mod drag;
 mod find;
 mod input;
@@ -169,9 +170,9 @@ fn main() {
         Some((name, args)) if name == "config" => Some(
             config::Paths::from_env()
                 .context("HOME is not set")
-                .and_then(|paths| config::command(args, &paths, &mut std::io::stdout())),
+                .and_then(|paths| cli::config_command(args, &paths, &mut std::io::stdout())),
         ),
-        Some((name, args)) if name == "plugin" => Some(plugins::cli_command(
+        Some((name, args)) if name == "plugin" => Some(cli::plugin_command(
             args,
             config::Paths::from_env().as_ref(),
             &mut std::io::stdout(),
