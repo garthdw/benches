@@ -1031,7 +1031,10 @@ mod tests {
         session.set_visibility(Visibility::Hidden);
         type_line(&session, "printf '\\033]2;held-title\\007'; sleep 5");
         thread::sleep(Duration::from_secs(1));
-        assert_eq!(next_title(&session), None);
+        // The shell's prompt may have set a title of its own before the session was hidden.
+        while let Some(title) = next_title(&session) {
+            assert_ne!(title, "held-title");
+        }
         session.set_visibility(Visibility::Listed);
         wait_until(
             Duration::from_secs(5),
