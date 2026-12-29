@@ -2690,16 +2690,18 @@ mod tests {
         assert_eq!(titles, ["shell", "lazygit"]);
     }
 
+    fn middle_click(runtime: &mut Runtime<State>, key: &str) {
+        let (x, y) = runtime.find(key).unwrap();
+        runtime.button_down(x, y, PointerButton::Middle);
+        runtime.button_up(x, y, PointerButton::Middle);
+        runtime.frame(1.0 / 60.0);
+    }
+
     #[test]
     fn a_tab_closes_from_its_button_a_middle_click_or_its_menu() {
         let closes: [fn(&mut Runtime<State>); 3] = [
             |runtime| click(runtime, "tab-close-1"),
-            |runtime| {
-                let (x, y) = runtime.find("tab-1").unwrap();
-                runtime.button_down(x, y, PointerButton::Middle);
-                runtime.button_up(x, y, PointerButton::Middle);
-                runtime.frame(1.0 / 60.0);
-            },
+            |runtime| middle_click(runtime, "tab-1"),
             |runtime| {
                 let (x, y) = runtime.find("tab-1").unwrap();
                 runtime.secondary_down(x, y);
@@ -2783,6 +2785,28 @@ mod tests {
         let workspace = &runtime.state.workspace;
         assert_eq!(workspace.projects.len(), 1);
         assert_eq!(workspace.active, 0);
+    }
+
+    #[test]
+    fn a_middle_click_closes_a_project_in_the_sidebar_or_the_rail_and_asks_when_it_runs() {
+        for rail in [false, true] {
+            let mut runtime = workspace_runtime();
+            if rail {
+                press_command(&mut runtime, Command::ToggleSidebar);
+                settle(&mut runtime);
+            }
+            runtime.state.workspace.projects[1].tabs[0].command = Some("claude".to_owned());
+            middle_click(&mut runtime, "project-1");
+            assert!(runtime.find("close-confirm").is_some());
+            assert_eq!(runtime.state.workspace.active, 0);
+            press(&mut runtime, Key::Escape, Mods::default());
+            assert_eq!(runtime.state.workspace.projects.len(), 2);
+            runtime.state.workspace.projects[1].tabs[0].command = None;
+            middle_click(&mut runtime, "project-1");
+            let workspace = &runtime.state.workspace;
+            assert_eq!(workspace.projects.len(), 1);
+            assert_eq!(workspace.projects[0].name, "benches");
+        }
     }
 
     #[test]

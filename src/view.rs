@@ -746,6 +746,7 @@ fn sidebar(
                     }
                 })
                 .on_press(move |state: &mut State| state.workspace.select_project(index))
+                .on_middle_press(move |state: &mut State| request_close_project(state, index))
                 .on_secondary_press(move |state: &mut State, _, tx: &mut Tx| {
                     let to_main = state
                         .is_torn_off()
@@ -799,10 +800,14 @@ fn sidebar(
         .clip_rounded(0.0)
         .fill(theme.card.alpha(state.config.background_opacity))
         .child(
-            el().key("sidebar-titlebar")
+            row()
+                .key("sidebar-titlebar")
                 .absolute(0.0, 0.0)
                 .size(sidebar_width, TAB_STRIP_HEIGHT)
-                .window_drag(),
+                .px(8.0)
+                .items_center()
+                .window_drag()
+                .children(toggle_in_sidebar(sidebar_width).then(|| sidebar_toggle(state, theme))),
         )
         .child(
             reveal_shown(list, Some(List::Projects.key(state.workspace.active))).children(projects),
@@ -814,6 +819,40 @@ fn sidebar(
             })
             .pin(None, Some(0.0), Some(0.0), Some(0.0))
         }))
+}
+
+/// Whether the sidebar holds its own toggle. On macOS the traffic lights take that corner, and a
+/// sidebar that is gone leaves the toggle to the tab strip.
+fn toggle_in_sidebar(sidebar_width: f32) -> bool {
+    cfg!(target_os = "linux") && sidebar_width > 0.0
+}
+
+fn sidebar_toggle(state: &State, theme: &tok::Theme) -> El {
+    let toggle_action = if state.sidebar_hidden {
+        "Show sidebar"
+    } else {
+        "Hide sidebar"
+    };
+    reactive(theme, el())
+        .key("sidebar-toggle")
+        .role("button")
+        .label(toggle_action)
+        .help(toggle_action)
+        .help_keys(Command::ToggleSidebar.hint(&state.config))
+        .padding(6.0)
+        .radius(6.0)
+        .child(
+            icon(
+                if state.sidebar_hidden {
+                    &SIDEBAR_ICON
+                } else {
+                    &SIDEBAR_SHOWN_ICON
+                },
+                16.0,
+            )
+            .color(theme.text_secondary),
+        )
+        .on_press(|state: &mut State| state.sidebar_hidden = !state.sidebar_hidden)
 }
 
 /// The corners of what the sidebar lists.
@@ -979,31 +1018,6 @@ fn tab_strip(
             })
             .collect()
     });
-    let toggle_action = if state.sidebar_hidden {
-        "Show sidebar"
-    } else {
-        "Hide sidebar"
-    };
-    let sidebar_toggle = reactive(theme, el())
-        .key("sidebar-toggle")
-        .role("button")
-        .label(toggle_action)
-        .help(toggle_action)
-        .help_keys(Command::ToggleSidebar.hint(&state.config))
-        .padding(6.0)
-        .radius(6.0)
-        .child(
-            icon(
-                if state.sidebar_hidden {
-                    &SIDEBAR_ICON
-                } else {
-                    &SIDEBAR_SHOWN_ICON
-                },
-                16.0,
-            )
-            .color(theme.text_secondary),
-        )
-        .on_press(|state: &mut State| state.sidebar_hidden = !state.sidebar_hidden);
     let shown = (state.workspace.project()).map(|project| List::Tabs.key(project.active_tab));
     let hidden_attention = (state.workspace.project()).map_or_else(Vec::new, |project| {
         hidden_attention(project, cx, accent, areas)
@@ -1029,7 +1043,7 @@ fn tab_strip(
         .pl((cx.titlebar_inset() + 8.0 - sidebar_width).max(8.0))
         .pr(8.0)
         .items_center()
-        .child(sidebar_toggle)
+        .children((!toggle_in_sidebar(sidebar_width)).then(|| sidebar_toggle(state, theme)))
         .child(tabs)
         .children(new_tab)
         .children(state.secure_input.enabled.then(|| {
@@ -1832,7 +1846,8 @@ mod tests {
     use super::*;
     use crate::scenes::add_scene_tray;
     use crate::test_support::{
-        crowded_runtime, press_command, runtime_with, settle, workspace_runtime, workspace_state,
+        click, crowded_runtime, press_command, runtime_with, settle, workspace_runtime,
+        workspace_state,
     };
     use benches_core::grid::Rgb;
     use rune::{ElementInfo, Runtime};
@@ -1905,6 +1920,22 @@ mod tests {
         press_command(&mut runtime, toggle);
         settle(&mut runtime);
         assert_help(&runtime, "sidebar-toggle", "Show sidebar", toggle);
+    }
+
+    #[test]
+    fn on_linux_the_toggle_sits_in_the_sidebar_and_stays_put_as_it_collapses() {
+        let mut runtime = workspace_runtime();
+        let expanded = drawn(&runtime, "sidebar-toggle");
+        let in_sidebar = expanded[0] + expanded[2] <= SIDEBAR_WIDTH;
+        assert_eq!(in_sidebar, cfg!(target_os = "linux"));
+        click(&mut runtime, "sidebar-toggle");
+        settle(&mut runtime);
+        if in_sidebar {
+            assert_eq!(drawn(&runtime, "sidebar-toggle"), expanded);
+            assert!(expanded[0] + expanded[2] <= RAIL_WIDTH);
+        }
+        click(&mut runtime, "sidebar-toggle");
+        assert!(!runtime.state.sidebar_hidden);
     }
 
     fn assert_names_projects(runtime: &Runtime<State>) {
