@@ -22,7 +22,7 @@ use rune_kit::{
 use crate::app::default_config;
 use crate::keymap::{COMMANDS, Command, KeyError, check_keys, plugin_command_hint};
 use crate::plugins::{command_id, plugin_dirs};
-use crate::view::{chrome_theme, danger, pill};
+use crate::ui::{chrome_theme, danger, pill};
 use crate::windows::{Fleet, WindowId, load_config, match_color_scheme};
 use benches_core::LogErr;
 use benches_core::config::{self, Change, Config, Origin, Paths, ThemeNames, Written};
@@ -1649,7 +1649,7 @@ fn shortcut_row(state: &Settings, look: &Look, id: &str, label: &str) -> El {
     };
     let record = {
         let id = id.to_owned();
-        crate::view::reactive(theme, row())
+        crate::ui::reactive(theme, row())
             .key(format!("shortcut-{id}"))
             .role("button")
             .label(format!("Shortcut for {label}"))

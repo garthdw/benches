@@ -5,7 +5,7 @@ use rune::{El, Key, KeyEvent, TextEdit, Tx, row, text, text_input};
 
 use crate::app::State;
 use crate::keymap::field_shortcut;
-use crate::view::pill;
+use crate::ui::pill;
 use benches_core::session::Session;
 
 const FIND_WIDTH: f32 = 180.0;

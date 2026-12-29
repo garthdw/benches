@@ -19,12 +19,11 @@ use rune::{
 use serde_json::Value;
 
 use crate::app::State;
-use crate::palette::{show_error, spawn_waking, try_answer};
+use crate::palette::show_error;
 use crate::plugins::{context, project_info, run_effects};
-use crate::view::{
-    TAB_MAX_WIDTH, TAB_STRIP_HEIGHT, danger, pill, reactive, resize_grip, scrolling_tabs,
-    sidebar_metrics, success, warning,
-};
+use crate::ui::{danger, pill, reactive, success, warning};
+use crate::view::{TAB_MAX_WIDTH, TAB_STRIP_HEIGHT, resize_grip, scrolling_tabs, sidebar_metrics};
+use crate::work::{spawn_waking, try_answer};
 use crate::workspace::Project;
 use benches_core::session::Retarget;
 

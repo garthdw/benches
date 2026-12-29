@@ -18,7 +18,7 @@ use crate::keymap::check_keys;
 use crate::plugins::{find_plugins, load_plugins};
 use crate::render::TerminalCompositor;
 use crate::settings::{Page, settings_app};
-use crate::view::dark_chrome;
+use crate::ui::dark_chrome;
 use crate::workspace::{Project, SavedWorkspace, Slot};
 use benches_core::LogErr;
 use benches_core::config::{Config, Paths};

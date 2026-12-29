@@ -2,15 +2,12 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::Duration;
 
-use benches_core::grid::Rgb;
 use benches_core::terminal_input::mouse;
-use rune::color::srgb_decode;
 use rune::tok;
 use rune::{
-    Anim, AnimRate, Beat, Color, Cursor, Cx, Drag, El, Icon, ImePurpose, IntoTextStr, LoopSpec,
-    Phase, PointerButton, PointerEvent, PopupItem, PopupMenu, PressActivation, ScrollSpec,
-    Sequence, Span, SystemMaterial, Transition, Tx, WheelEvent, WindowBackdrop, col, effect, el,
-    icon, row, text,
+    Anim, AnimRate, Beat, Color, Cursor, Cx, Drag, El, Icon, ImePurpose, LoopSpec, Phase,
+    PointerButton, PointerEvent, PopupItem, PopupMenu, PressActivation, ScrollSpec, Sequence,
+    SystemMaterial, Transition, Tx, WheelEvent, WindowBackdrop, col, effect, el, icon, row, text,
 };
 
 use crate::app::{
@@ -26,6 +23,10 @@ use crate::panel;
 use crate::render;
 use crate::reorder::List;
 use crate::split::{Axis, DIVIDER, Layout};
+use crate::ui::{
+    PILL_PADDING, PILL_RADIUS, button, chrome_theme, danger, keycap, keycap_in, pane_key, pill,
+    reactive, success, warning,
+};
 use crate::windows::{
     ReloadToast, move_tab_to_new_window, move_to_main_window, move_to_new_window,
 };
@@ -68,7 +69,6 @@ const CONFIRM_MAX_NAMES: usize = 6;
 /// The collapsed sidebar: narrower than the traffic lights, which sit above its tabs.
 pub(crate) const RAIL_WIDTH: f32 = 44.0;
 const RAIL_TAB: f32 = 32.0;
-const PILL_RADIUS: f32 = 6.0;
 static SIDEBAR_ICON: Icon = Icon {
     name: "sidebar",
     view: 24.0,
@@ -92,54 +92,6 @@ static ASTERISK_ICON: Icon = Icon {
     view: 24.0,
     body: r#"<path d="M12 3v18M3 12h18M5.6 5.6l12.8 12.8M18.4 5.6L5.6 18.4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>"#,
 };
-
-fn background_color(background: Rgb) -> Color {
-    let [r, g, b] = [background.r, background.g, background.b]
-        .map(|channel| srgb_decode(f32::from(channel) / 255.0));
-    Color { r, g, b, a: 1.0 }
-}
-
-/// Whether the chrome around a terminal `background` is dark.
-pub(crate) fn dark_chrome(background: Rgb) -> bool {
-    background_color(background).to_oklab()[0] < 0.6
-}
-
-/// Rune's colours with the surfaces in the terminal background's hue, so the window reads as one.
-pub(crate) fn chrome_theme(background: Rgb) -> tok::Theme {
-    let bg = background_color(background);
-    let [lightness, green_red, blue_yellow, _] = bg.to_oklab();
-    let dark = dark_chrome(background);
-    let base = tok::theme(dark);
-    let surface = |lightness| Color::from_oklab([lightness, green_red, blue_yellow, 1.0]);
-    let (card, indicator) = if dark {
-        // The floor keeps surfaces visible on black, where a step in lightness barely shows.
-        ((lightness + 0.045).max(0.2), lightness + 0.2)
-    } else {
-        (lightness - 0.03, lightness - 0.08)
-    };
-    tok::Theme {
-        bg,
-        card: surface(card),
-        indicator: surface(indicator),
-        card_border: base.card_border.alpha(0.1),
-        ..base
-    }
-}
-
-/// Marks failures, and controls that end a program.
-pub(crate) fn danger() -> Color {
-    rune::color::oklch(0.66, 0.2, 25.0)
-}
-
-/// Marks what runs.
-pub(crate) fn success() -> Color {
-    rune::color::oklch(0.74, 0.17, 150.0)
-}
-
-/// Marks what is paused.
-pub(crate) fn warning() -> Color {
-    rune::color::oklch(0.8, 0.15, 85.0)
-}
 
 fn dot(color: Color) -> El {
     el().size(DOT, DOT).radius(DOT / 2.0).fill(color)
@@ -364,59 +316,6 @@ fn tray_menu() -> PopupMenu {
         .item(PopupItem::new("remove", "Remove"))
 }
 
-fn button(theme: &tok::Theme, key: String, label: &str, active: bool) -> El {
-    row()
-        .key(key)
-        .role("button")
-        .label(label)
-        .items_center()
-        .gap(6.0)
-        .fill(if active {
-            theme.control_off
-        } else {
-            Color::TRANSPARENT
-        })
-}
-
-/// Lightens a control under the pointer. Overlays, so an active control keeps its fill.
-pub(crate) fn reactive(theme: &tok::Theme, control: El) -> El {
-    control.hover(theme.control_track).press(theme.control_off)
-}
-
-pub(crate) fn pill(
-    theme: &tok::Theme,
-    key: String,
-    label: &str,
-    active: bool,
-    markers: impl IntoIterator<Item = El>,
-) -> El {
-    let medium = active.then(|| Span::new(0, label.len()).weight(500.0));
-    let spans = medium.into_iter().collect();
-    reactive(theme, pill_spans(theme, key, label, active, markers, spans))
-}
-
-/// A pill whose label is styled by `spans`.
-pub(crate) fn pill_spans(
-    theme: &tok::Theme,
-    key: String,
-    label: &str,
-    active: bool,
-    markers: impl IntoIterator<Item = El>,
-    spans: Vec<Span>,
-) -> El {
-    button(theme, key, label, active)
-        .px(PILL_PADDING)
-        .py(4.0)
-        .radius(PILL_RADIUS)
-        .children(markers)
-        .child(
-            text(label.to_owned())
-                .color(theme.text)
-                .spans(spans)
-                .truncate(),
-        )
-}
-
 /// A tooltip naming `command`, with its shortcut.
 fn command_help(state: &State, button: El, command: Command) -> El {
     button
@@ -514,7 +413,6 @@ fn shortcut_popup(state: &State, cx: &Cx<State>, theme: &tok::Theme) -> Option<E
 }
 
 const SCROLL_FADE: f32 = 16.0;
-const PILL_PADDING: f32 = 10.0;
 
 /// Keeps `shown` on screen in a scrolling list, also when the list is resized.
 fn reveal_shown(list: El, shown: Option<String>) -> El {
@@ -1144,18 +1042,6 @@ fn tab_strip(
         .children(drag::drop_highlight(state, cx, Place::Strip))
 }
 
-pub(crate) fn keycap(theme: &tok::Theme, hint: impl IntoTextStr) -> El {
-    keycap_in(theme, tok::type_::LABEL, hint)
-}
-
-fn keycap_in(theme: &tok::Theme, font: tok::TextStyle, hint: impl IntoTextStr) -> El {
-    el().px(5.0)
-        .py(0.5)
-        .radius(4.0)
-        .fill(theme.control_track)
-        .child(text(hint).font(font).color(theme.text_secondary))
-}
-
 /// Asks the newest of the pending confirms, which Enter and Escape answer.
 fn confirm_card(state: &State, theme: &tok::Theme) -> Option<El> {
     let index = state.confirms.len().checked_sub(1)?;
@@ -1606,10 +1492,6 @@ fn overlay_layer(state: &State, cx: &Cx<State>, theme: &tok::Theme, overlays: Ve
     [layer, panel]
 }
 
-pub(crate) fn pane_key(session: u64) -> String {
-    format!("pane-{session}")
-}
-
 /// Builds a split's panes and the dividers between them, counting both as it goes.
 struct SplitView<'a> {
     state: &'a State,
@@ -1952,6 +1834,7 @@ mod tests {
     use crate::test_support::{
         crowded_runtime, press_command, runtime_with, settle, workspace_runtime, workspace_state,
     };
+    use benches_core::grid::Rgb;
     use rune::{ElementInfo, Runtime};
 
     fn gray(value: u8) -> tok::Theme {

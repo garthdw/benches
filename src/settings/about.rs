@@ -11,7 +11,7 @@ use rune::{El, Image, ImageCache, col, el, icon, row, spacer, text};
 use serde::Deserialize;
 
 use super::{Look, Settings, caption, card, title};
-use crate::view::{danger, pill, reactive};
+use crate::ui::{danger, pill, reactive};
 
 const ICON_SIZE: f32 = 64.0;
 const LINKS: [(&str, &str); 3] = [

@@ -17,8 +17,10 @@ mod settings;
 mod split;
 #[cfg(test)]
 mod test_support;
+mod ui;
 mod view;
 mod windows;
+mod work;
 mod workspace;
 
 use std::io::Write;

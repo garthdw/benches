@@ -10,7 +10,7 @@ use rune::{Cursor, Cx, DragPayload, El, PayloadDragOutcome, PayloadHover, Pointe
 use crate::app::State;
 use crate::reorder::{List, Reorder, Span};
 use crate::split::Edge;
-use crate::view::{pane_key, pill};
+use crate::ui::{pane_key, pill};
 use crate::windows::{
     Destination, move_tab_to_new_window, move_to_new_window, send_project, send_tab, tab_strays,
     torn_off,
