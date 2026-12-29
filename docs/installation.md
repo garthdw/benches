@@ -46,6 +46,8 @@ You need:
 - Zig 0.17.x on your `PATH`, to build libghostty-vt.
 - [`cargo-about`](https://github.com/EmbarkStudios/cargo-about), to list the licenses of the software in Benches: `cargo install cargo-about --features cli`.
 
+With Rust installed, `scripts/setup` installs `cargo-about`, and Zig if you have Homebrew.
+
 To run Benches from the checkout:
 
 ```sh
@@ -62,10 +64,16 @@ scripts/install
 
 Besides Rust and Zig, the build needs a C toolchain and [`cargo-about`](https://github.com/EmbarkStudios/cargo-about), to list the licenses of the software in Benches: `cargo install cargo-about --features cli`. Benches needs libxkbcommon, which it loads when it starts, and a Vulkan driver. Mesa's drivers include lavapipe, which draws without a GPU. On X11 it also needs `libxkbcommon-x11-0`.
 
-1. Install the packages. On Debian or Ubuntu:
+1. Install Rust with [rustup](https://rustup.rs), then the rest:
 
    ```sh
-   sudo apt install build-essential libxkbcommon0 libxkbcommon-x11-0 mesa-vulkan-drivers
+   scripts/setup
+   ```
+
+   On Debian, Ubuntu and Arch, it installs the missing system packages with `sudo`, then `cargo-about`. It installs Zig only on Arch. Elsewhere, install Zig 0.17.x yourself, as well as your distribution's equivalents of these packages:
+
+   ```sh
+   sudo apt install build-essential libxkbcommon0 libxkbcommon-x11-0 mesa-vulkan-drivers ncurses-bin python3
    ```
 
 2. Build and install Benches, its bundled plugins and Ghostty's terminfo entry into `~/.local`:

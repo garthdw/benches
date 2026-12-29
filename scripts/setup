@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+# Installs what building and installing Benches needs and this machine lacks: system packages (with
+# sudo) on Debian, Ubuntu and Arch, Zig through pacman or Homebrew, and cargo-about. Safe to rerun.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+fail() {
+  echo "scripts/setup: $1" >&2
+  exit 1
+}
+
+command -v cargo >/dev/null || fail "install Rust with rustup first: https://rustup.rs"
+zig=${ZIG:-zig}
+
+if [[ $(uname -s) == Darwin ]]; then
+  if ! command -v "$zig" >/dev/null && command -v brew >/dev/null; then
+    brew install zig
+  fi
+elif command -v pacman >/dev/null; then
+  packages=(base-devel libxkbcommon libxkbcommon-x11 ncurses python vulkan-driver)
+  command -v "$zig" >/dev/null || packages+=(zig)
+  # Lists the packages that nothing installed provides, and exits with 127 if there are any.
+  missing=$(pacman -T "${packages[@]}") || [[ $? == 127 ]]
+  if [[ -n $missing ]]; then
+    mapfile -t missing <<<"$missing"
+    sudo pacman -S --needed "${missing[@]}"
+  fi
+elif command -v apt-get >/dev/null; then
+  missing=()
+  for package in build-essential libxkbcommon0 libxkbcommon-x11-0 mesa-vulkan-drivers ncurses-bin python3; do
+    status=$(dpkg-query -W -f '${db:Status-Status}' "$package" 2>/dev/null) || status=
+    [[ $status == installed ]] || missing+=("$package")
+  done
+  if ((${#missing[@]})); then
+    sudo apt-get update
+    sudo apt-get install "${missing[@]}"
+  fi
+else
+  echo "scripts/setup: no pacman or apt-get, so install the system packages yourself: see docs/installation.md" >&2
+fi
+
+command -v cargo-about >/dev/null || cargo install --locked cargo-about --features cli
+
+version=$("$zig" version 2>/dev/null) || fail "install Zig 0.17.x, and put it on your PATH or set ZIG to it: https://ziglang.org/download"
+[[ $version == 0.17.* ]] || fail "Benches needs Zig 0.17.x, but $zig is $version: https://ziglang.org/download"
+echo "Ready to build: just install"

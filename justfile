@@ -4,6 +4,10 @@ set positional-arguments
 default:
     @just --list --unsorted
 
+# Install what the build needs: system packages, Zig and cargo-about
+setup:
+    scripts/setup
+
 # Run what CI runs on the code
 check:
     cargo fmt --check
@@ -57,11 +61,13 @@ bundle:
     scripts/bundle
 
 # macOS: build Benches.app into ~/Applications, relaunching a running copy, and link ~/.local/bin/benches
+[macos]
 install:
     scripts/install
 
 # Linux: build and install into a prefix (default ~/.local), with the plugins and terminfo
-install-linux *prefix:
+[linux]
+install *prefix:
     scripts/install-linux "$@"
 
 # macOS: regenerate assets/benches.icns from scripts/icon.swift
