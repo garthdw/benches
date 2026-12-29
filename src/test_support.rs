@@ -8,9 +8,10 @@ use benches_core::plugins::{self, Plugin};
 pub(crate) use benches_core::test_support::{wait_for_pid, wait_for_pid_exit, wait_until};
 use rune::{Chord, ChordKey, ChordMod, Env, Key, KeyEvent, KeyPlatform, Mods, Runtime, Waker};
 
-use crate::app::{State, on_key, poll};
+use crate::app::{on_key, poll};
 use crate::keymap::Command;
 use crate::scenes::{show_crowded_scene, show_workspace_scene};
+use crate::state::State;
 use crate::view::view;
 use crate::windows::{Fleet, WindowId};
 use crate::workspace::{Project, Workspace};

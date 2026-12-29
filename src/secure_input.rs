@@ -2,8 +2,6 @@
 
 use benches_platform::{SECURE_INPUT_SUPPORTED, set_secure_input};
 
-use crate::app::State;
-
 /// The enable and disable calls are reference-counted for the whole process, so each window
 /// keeps them balanced by only calling on a change and disabling on drop.
 #[derive(Default)]
@@ -34,30 +32,16 @@ impl Drop for SecureInput {
     }
 }
 
-impl State {
-    /// Secure input is on for the user's choice or a password prompt, only while this window has focus.
-    fn secure_input_wanted(&self) -> bool {
-        let password_prompt = self.config.auto_secure_input
-            && self
-                .session()
-                .is_some_and(|session| session.grid().password_input);
-        self.workspace.window_focused && (self.secure_input.manual || password_prompt)
-    }
-
-    pub(crate) fn sync_secure_input(&mut self) -> bool {
-        let wanted = self.secure_input_wanted();
-        self.secure_input.set(wanted)
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use benches_core::grid::Grid;
     use rune::Tx;
 
     use super::*;
-    use crate::app::{open_tab, run_command};
+    use crate::actions::open_tab;
+    use crate::app::run_command;
     use crate::keymap::Command;
+    use crate::state::State;
 
     fn secure_input_state() -> State {
         let mut state = State::default();

@@ -10,10 +10,11 @@ use rune::{
     SystemMaterial, Transition, Tx, WheelEvent, WindowBackdrop, col, effect, el, icon, row, text,
 };
 
-use crate::app::{
-    Confirm, State, answer_full_disk_access, open_project, request_close_project,
-    request_close_tab, resolve_confirm, run_command, tray_action,
+use crate::actions::{
+    answer_full_disk_access, open_project, request_close_project, request_close_tab,
+    resolve_confirm, tray_action,
 };
+use crate::app::run_command;
 use crate::drag::{self, DropAreas, Item, Place, draggable};
 use crate::find;
 use crate::input::{self, focus_on_press, pointer_phase, send_pointer};
@@ -23,6 +24,7 @@ use crate::panel;
 use crate::render;
 use crate::reorder::List;
 use crate::split::{Axis, DIVIDER, Layout};
+use crate::state::{Confirm, State};
 use crate::ui::{
     PILL_PADDING, PILL_RADIUS, button, chrome_theme, danger, keycap, keycap_in, pane_key, pill,
     reactive, success, warning,

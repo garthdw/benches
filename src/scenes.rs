@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use benches_core::clipboard::ClipboardLocation;
 use rune::TextEdit;
 
-use crate::app::{Confirm, State};
+use crate::state::{Confirm, State};
 use anyhow::Context;
 
 use crate::palette::{Action, Page, PageRow, RowAction};

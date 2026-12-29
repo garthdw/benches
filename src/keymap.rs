@@ -3,8 +3,9 @@ use std::fmt;
 use anyhow::{Result, bail, ensure};
 use rune::{Chord, ChordKey, ChordMod, Key, KeyEvent, KeyPlatform, Mods, Tx};
 
-use crate::app::{State, run_command};
+use crate::app::run_command;
 use crate::reorder::List;
+use crate::state::State;
 use crate::workspace::Workspace;
 use benches_core::config::Config;
 
@@ -679,7 +680,7 @@ mod tests {
             keys: keys
                 .map(|(id, chord)| ((*id).to_owned(), (*chord).to_owned()))
                 .collect(),
-            ..crate::app::default_config()
+            ..crate::state::default_config()
         }
     }
 
