@@ -228,7 +228,7 @@ pub(crate) fn save_layout(state: &State) -> anyhow::Result<()> {
         return Ok(());
     };
     let json = serde_json::to_string_pretty(&layout)?;
-    config::replace_file(&paths.state(), &json)
+    config::replace_private_file(&paths.state(), &json)
 }
 
 pub(crate) fn tray_action(state: &mut State, index: usize, picked: Option<&str>) {

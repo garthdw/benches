@@ -695,6 +695,7 @@ mod tests {
         Cursor, Env, KeyFallback, KeyModifierState, KeyPlatform, PhysicalInput, PhysicalKeyCode,
         PointerButton, Runtime, WheelEvent, WindowPlacement,
     };
+    use std::os::unix::fs::PermissionsExt;
     use std::path::{Path, PathBuf};
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::time::Duration;
@@ -3211,6 +3212,21 @@ mod tests {
             .map(|project| project.root.clone())
             .collect();
         assert_eq!(roots, [PathBuf::from("/"), PathBuf::from("/usr")]);
+    }
+
+    #[test]
+    fn a_saved_layout_is_readable_only_by_its_owner() {
+        let directory = tempfile::tempdir().unwrap();
+        let paths = config::Paths::under(directory.path());
+        std::fs::create_dir_all(paths.state().parent().unwrap()).unwrap();
+        std::fs::write(paths.state(), "{}").unwrap();
+        let mode = |mode| std::fs::Permissions::from_mode(mode);
+        std::fs::set_permissions(paths.state(), mode(0o644)).unwrap();
+        let mut state = workspace_state();
+        state.paths = Some(paths.clone());
+        save_layout(&state).unwrap();
+        let saved = paths.state().metadata().unwrap().permissions();
+        assert_eq!(saved.mode() & 0o777, 0o600);
     }
 
     #[test]
