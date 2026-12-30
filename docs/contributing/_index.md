@@ -40,4 +40,4 @@ These pages go into detail:
 
 ## Releases
 
-Publishing a GitHub release for a `vX.Y.Z` tag runs the `release` workflow. It bundles an Apple silicon build versioned from the tag and signs it with the Apple Development certificate in the `release` environment's secrets. It attaches the app to the release as a zip. It then commits the cask for that zip to the `garthdw/homebrew-tap` repository, with the `HOMEBREW_TAP_GITHUB_TOKEN` secret. Bump the workspace version in a pull request before you tag.
+Publishing a GitHub release for a `vX.Y.Z` tag runs the `release` workflow. One job bundles an Apple silicon build versioned from the tag, without access to any secrets. Once you approve the `release` environment, a second job signs the app with the hardened runtime and the Apple Development certificate in that environment's secrets. It attaches the app to the release as a zip. It then commits the cask for that zip to the `garthdw/homebrew-tap` repository, with the `HOMEBREW_TAP_GITHUB_TOKEN` secret. Bump the workspace version in a pull request before you tag.
