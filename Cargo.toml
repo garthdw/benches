@@ -111,7 +111,7 @@ serde = { version = "1.0.230", features = ["derive"] }
 serde_json = { version = "1.0.157", features = ["raw_value"] }
 toml = "1.2.3"
 toml_edit = "0.25.22"
-zbus = { version = "5.19", default-features = false, features = ["async-io"] }
+zbus = { version = "6.11", default-features = false, features = ["default-rt", "proxy"] }
 # Rune's defaults without `hunspell` and `spellcheck`, as nothing spell-checks, without media
 # playback, which would link AVFoundation, and without image formats and web features Benches
 # doesn't show. `devtools` keeps the headless flags (`--snap`, `--scene`) in debug builds; release

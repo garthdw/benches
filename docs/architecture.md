@@ -140,7 +140,7 @@ Its files:
 
 - `platform.rs` declares each service and forwards to `os`, which `#[cfg(target_os)]` binds to `macos.rs` or `linux.rs`. Both share `open_pty`, except for opening the replica. The crate's `Cargo.toml` lists each OS's dependencies under its target.
 - `benches-command` (`command.rs`) runs commands and ends their process groups; `benches-core` uses it directly, and plugins share it through `benches-plugin`.
-- On Linux, each D-Bus user (notifications, revealing a file) blocks on its own thread, using zbus over async-io.
+- On Linux, each D-Bus user (notifications, revealing a file) blocks on its own thread, using zbus on its own runtime, without tokio.
 - `dirs.rs` holds the folders for config, state, logs, Ghostty's themes, and the installed terminfo and bundled plugins, branching with `cfg!`. Those last two are `PREFIX/share/benches/{terminfo,plugins}` beside `PREFIX/bin` on Linux, and `Contents/Resources` in the app bundle.
 
 Other platform differences stay where they're used, behind `cfg!(target_os = "macos")` or `#[cfg]`; `rg target_os` finds them. The exception is `keymap.rs`'s `Keys`, which pairs each chord for macOS and Linux through Rune's `KeyPlatform`. Rune's native menu, which holds the **Settings…** and **Reload Config** items, exists only on macOS.
