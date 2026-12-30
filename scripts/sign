@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+# macOS: signs an assembled Benches.app in place, replacing any signature it has.
+#   scripts/sign APP
+# Set MAC_APP_SIGN to a codesigning identity; without it the app is signed ad hoc.
+set -euo pipefail
+
+app=${1:?usage: scripts/sign APP}
+# The hardened runtime keeps other programs from loading code into Benches, which would give them
+# its privacy grants, such as Full Disk Access.
+sign() {
+  codesign --force --options runtime --sign "${MAC_APP_SIGN:--}" "$@"
+}
+
+# Nested code is signed before the bundle that seals it.
+for plugin in "$app"/Contents/MacOS/benches-*; do
+  sign "$plugin"
+done
+# Under the hardened runtime, macOS lets programs in a tab ask for these only if Benches may.
+sign --entitlements "$(dirname "$0")/../assets/benches.entitlements" "$app"
