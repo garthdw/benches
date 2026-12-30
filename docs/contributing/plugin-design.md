@@ -108,7 +108,7 @@ Rejected. A C ABI (`extern "C"`, `#[repr(C)]`, or `abi_stable`/`stabby`) does su
 - **No speed gain.** Palette plugins mostly shell out, so in-process calls save microseconds and still need a worker thread.
 - **Crash blast radius.** A segfault, UB or a panic across FFI aborts the app and every terminal session in every window. A crashed process is an error line.
 - **Breaks the fd rule.** Every fd the app opens must be close-on-exec from the start, or shells that other threads spawn inherit it. Nothing can hold in-process plugin code to that.
-- **macOS signing.** Notarisation needs the hardened runtime, whose library validation refuses dylibs that another team signed, unless the app has `disable-library-validation`. macOS also quarantines downloaded dylibs. `scripts/bundle` doesn't enable the hardened runtime.
+- **macOS signing.** Notarisation needs the hardened runtime, whose library validation refuses dylibs that another team signed, unless the app has `disable-library-validation`. macOS also quarantines downloaded dylibs. `scripts/sign` enables the hardened runtime without that entitlement.
 - **Distribution and lifecycle.** Builds per OS, architecture and glibc; unsafe glue; and `dlclose` is unsafe in practice, so Reload Config couldn't reload plugins.
 
 If a hot-path hook (per frame, per keystroke, output filters) is ever needed, WASM is the in-process option: a stable ABI, contained faults and no ambient fds. Contributions and effects don't depend on the transport, so it could come without changing the command centre.

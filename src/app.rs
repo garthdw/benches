@@ -695,6 +695,7 @@ mod tests {
         Cursor, Env, KeyFallback, KeyModifierState, KeyPlatform, PhysicalInput, PhysicalKeyCode,
         PointerButton, Runtime, WheelEvent, WindowPlacement,
     };
+    use std::os::unix::fs::PermissionsExt;
     use std::path::{Path, PathBuf};
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::time::Duration;
@@ -3214,6 +3215,21 @@ mod tests {
     }
 
     #[test]
+    fn a_saved_layout_is_readable_only_by_its_owner() {
+        let directory = tempfile::tempdir().unwrap();
+        let paths = config::Paths::under(directory.path());
+        std::fs::create_dir_all(paths.state().parent().unwrap()).unwrap();
+        std::fs::write(paths.state(), "{}").unwrap();
+        let mode = |mode| std::fs::Permissions::from_mode(mode);
+        std::fs::set_permissions(paths.state(), mode(0o644)).unwrap();
+        let mut state = workspace_state();
+        state.paths = Some(paths.clone());
+        save_layout(&state).unwrap();
+        let saved = paths.state().metadata().unwrap().permissions();
+        assert_eq!(saved.mode() & 0o777, 0o600);
+    }
+
+    #[test]
     fn a_torn_off_window_closes_when_its_last_project_goes() {
         let fleet = Fleet::default();
         let mut second = second_window(&fleet, 1);
@@ -3232,6 +3248,33 @@ mod tests {
         second.shell_request = None;
         second.frame(2.0 / 60.0);
         assert_eq!(second.shell_request, None);
+    }
+
+    #[test]
+    fn moving_a_project_types_no_folder_name_that_could_run_a_command() {
+        let parent = tempfile::tempdir().unwrap();
+        let parent = parent.path().canonicalize().unwrap();
+        let folder = parent.join("a\u{3}touch ran\r");
+        std::fs::create_dir(&folder).unwrap();
+        let mut runtime = runtime_with(State::default());
+        let state = &mut runtime.state;
+        state
+            .workspace
+            .add_project(Project::new(parent.clone(), Vec::new()));
+        open_tab(state, "shell", None, None);
+        frame_until(&mut runtime, "the shell's prompt", |runtime| {
+            let session = runtime.state.session().unwrap();
+            session.grid().lines().iter().any(|line| line.contains('$'))
+        });
+        move_project(&mut runtime.state, &folder);
+        assert_eq!(runtime.state.active_root(), Some(folder));
+        let shell = runtime.state.session().unwrap();
+        shell.key(crate::input::raw_text("touch typed\r".to_owned()));
+        let (ran, typed) = (parent.join("ran"), parent.join("typed"));
+        frame_until(&mut runtime, "the shell to run a command", |_| {
+            ran.exists() || typed.exists()
+        });
+        assert!(!ran.exists());
     }
 
     #[test]

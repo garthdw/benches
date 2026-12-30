@@ -13,8 +13,7 @@ use futures_util::StreamExt;
 use futures_util::future::{self, Either};
 use futures_util::stream::Fuse;
 use zbus::proxy::{OwnerChangedStream, SignalStream};
-use zbus::zvariant::Value;
-use zbus::{Connection, Proxy, connection};
+use zbus::{Connection, Proxy, Variant, connection};
 
 use crate::dirs::{self, Env};
 use crate::notify::Notification;
@@ -86,7 +85,7 @@ async fn timeout<T>(call: impl Future<Output = zbus::Result<T>>) -> io::Result<T
 }
 
 fn show_in_file_manager(path: &Path) -> io::Result<()> {
-    async_io::block_on(timeout(async {
+    zbus::block_on(timeout(async {
         let connection = Connection::session().await?;
         let manager = Proxy::new(
             &connection,
@@ -222,13 +221,13 @@ pub fn start_notifications(on_click: impl Fn(Option<u64>) + Send + 'static) {
 
 /// Starts the notification thread on the bus that `bus` connects to, returning where to post.
 fn spawn_notifications(
-    bus: impl Fn() -> zbus::Result<connection::Builder<'static>> + Send + 'static,
+    bus: impl Fn() -> connection::Builder<'static> + Send + 'static,
     on_click: impl Fn(Option<u64>) + Send + 'static,
 ) -> io::Result<Sender<(u64, Notification)>> {
     let (posts, queued) = async_channel::unbounded();
     std::thread::Builder::new()
         .name("benches-notifications".into())
-        .spawn(move || async_io::block_on(serve_notifications(bus, queued, on_click)))?;
+        .spawn(move || zbus::block_on(serve_notifications(bus, queued, on_click)))?;
     Ok(posts)
 }
 
@@ -243,7 +242,7 @@ pub fn post_notification(session: u64, notification: &Notification) {
 /// clicks on them. Notifications belonging to other apps are ignored. It connects when a post
 /// arrives and it has no connection, so it outlives restarts of the bus and the server.
 async fn serve_notifications(
-    bus: impl Fn() -> zbus::Result<connection::Builder<'static>>,
+    bus: impl Fn() -> connection::Builder<'static>,
     queued: Receiver<(u64, Notification)>,
     on_click: impl Fn(Option<u64>),
 ) {
@@ -284,11 +283,9 @@ struct Server {
 }
 
 impl Server {
-    async fn connect(
-        bus: impl Fn() -> zbus::Result<connection::Builder<'static>>,
-    ) -> io::Result<Self> {
+    async fn connect(bus: impl Fn() -> connection::Builder<'static>) -> io::Result<Self> {
         timeout(async {
-            let connection = bus()?.build().await?;
+            let connection = bus().build().await?;
             let proxy = Proxy::new(
                 &connection,
                 "org.freedesktop.Notifications",
@@ -310,7 +307,7 @@ impl Server {
                 clicks,
                 closes,
                 owners,
-                hints: Hints::from([("sound-name", Value::from("message-new-instant"))]),
+                hints: Hints::from([("sound-name", Variant::from("message-new-instant"))]),
                 shown: HashMap::new(),
             })
         })
@@ -405,7 +402,7 @@ impl Default for Backoff {
     }
 }
 
-type Hints<'a> = HashMap<&'a str, Value<'a>>;
+type Hints<'a> = HashMap<&'a str, Variant<'a>>;
 
 /// `Notify`'s arguments: the app's name, the id it replaces, an icon, the summary and body, the
 /// actions, the hints and an expiry, where -1 leaves it to the server.
@@ -536,7 +533,7 @@ mod tests {
 
     #[test]
     fn notify_is_called_with_the_spec_s_signature() {
-        use zbus::zvariant::Type;
+        use zbus::Type;
         fn signature<T: Type>(_: &T) -> String {
             T::SIGNATURE.to_string()
         }
@@ -579,9 +576,7 @@ mod tests {
     }
 
     /// A bus at `socket`, as `spawn_notifications` takes it.
-    fn bus_at(
-        socket: &Path,
-    ) -> impl Fn() -> zbus::Result<connection::Builder<'static>> + Send + 'static {
+    fn bus_at(socket: &Path) -> impl Fn() -> connection::Builder<'static> + Send + 'static {
         let address = format!("unix:path={}", socket.display());
         move || connection::Builder::address(address.as_str())
     }
@@ -591,7 +586,7 @@ mod tests {
         let dir = tempfile::tempdir().expect("a temporary folder");
         let socket = dir.path().join("bus");
         let _listener = std::os::unix::net::UnixListener::bind(&socket).expect("binds");
-        let connected = async_io::block_on(Server::connect(bus_at(&socket)));
+        let connected = zbus::block_on(Server::connect(bus_at(&socket)));
         assert_eq!(
             connected.err().map(|error| error.kind()),
             Some(io::ErrorKind::TimedOut)
@@ -607,8 +602,8 @@ mod tests {
         use std::sync::mpsc;
 
         use tempfile::TempDir;
+        use zbus::OwnedVariant;
         use zbus::object_server::SignalEmitter;
-        use zbus::zvariant::OwnedValue;
 
         use super::*;
 
@@ -670,16 +665,16 @@ mod tests {
             /// Serves a `Stub` that reports what each notification replaces and its body on
             /// `notified`.
             fn serve(&self, notified: mpsc::Sender<(u32, String)>) -> zbus::Connection {
-                async_io::block_on(async {
-                    bus_at(&self.socket())()?
-                        .name("org.freedesktop.Notifications")?
+                zbus::block_on(async {
+                    bus_at(&self.socket())()
+                        .name("org.freedesktop.Notifications")
                         .serve_at(
                             "/org/freedesktop/Notifications",
                             Stub {
                                 notified,
                                 last_id: AtomicU32::new(0),
                             },
-                        )?
+                        )
                         .build()
                         .await
                 })
@@ -727,7 +722,7 @@ mod tests {
                 _summary: String,
                 body: String,
                 _actions: Vec<String>,
-                _hints: HashMap<String, OwnedValue>,
+                _hints: HashMap<String, OwnedVariant>,
                 _timeout: i32,
             ) -> u32 {
                 if body.ends_with("hang") {

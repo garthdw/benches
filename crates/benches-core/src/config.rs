@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+use std::fs::Permissions;
 use std::io::Write;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -928,9 +929,21 @@ impl Resolver<'_> {
     }
 }
 
-/// Writes a temporary file and renames it into place, so a crash never leaves half a file. A
-/// symlink stays one, as its target is replaced.
+/// Replaces a file, keeping its permissions.
 pub fn replace_file(path: &Path, text: &str) -> Result<()> {
+    let permissions = path.metadata().ok().map(|metadata| metadata.permissions());
+    replace_with(path, text, permissions)
+}
+
+/// Replaces a file with one that only its owner can read, whatever its permissions were.
+pub fn replace_private_file(path: &Path, text: &str) -> Result<()> {
+    replace_with(path, text, None)
+}
+
+/// Writes a temporary file and renames it into place, so a crash never leaves half a file. A
+/// symlink stays one, as its target is replaced. Without `permissions`, the file keeps those of a
+/// temporary file, which only its owner can read.
+fn replace_with(path: &Path, text: &str, permissions: Option<Permissions>) -> Result<()> {
     let path = path.canonicalize().unwrap_or_else(|_| path.to_owned());
     let directory = path
         .parent()
@@ -944,8 +957,8 @@ pub fn replace_file(path: &Path, text: &str) -> Result<()> {
         .as_file_mut()
         .write_all(text.as_bytes())
         .with_context(|| format!("write {}", temporary.path().display()))?;
-    if let Ok(metadata) = path.metadata() {
-        std::fs::set_permissions(temporary.path(), metadata.permissions())
+    if let Some(permissions) = permissions {
+        std::fs::set_permissions(temporary.path(), permissions)
             .with_context(|| format!("set the permissions of {}", temporary.path().display()))?;
     }
     temporary

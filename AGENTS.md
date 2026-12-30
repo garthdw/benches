@@ -25,6 +25,7 @@ scripts/nerd-font-table PATH/nerd_font_tables.zig   # regenerate crates/benches-
 scripts/setup                               # install what the build needs and the machine lacks: system packages (pacman, apt), Zig (pacman, Homebrew), cargo-about
 scripts/setup-docs                          # install what scripts/docs needs and the machine lacks, through Homebrew: Hugo, Vale, Go, Node
 scripts/bundle                              # macOS: release build into a signed target/release/Benches.app, without installing
+scripts/sign APP                            # macOS: sign an assembled Benches.app with the hardened runtime; scripts/bundle and release.yml run it
 scripts/install                             # macOS: scripts/bundle, then into ~/Applications/Benches.app, relaunching a running copy; links ~/.local/bin/benches if absent
 scripts/icon                                # macOS: regenerate assets/benches.icns and benches.png from scripts/icon.swift
 scripts/licenses target/Resources/licenses.json   # the About page's third-party licenses, here for debug builds; the bundle and install scripts run it

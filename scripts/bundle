@@ -14,12 +14,10 @@ rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp target/release/benches "$app/Contents/MacOS/Benches"
 # A plugin's executable goes beside the app's, where code belongs in a bundle, and its manifest in
-# Resources, where Benches looks for bundled plugins. Nested code is signed before the bundle
-# that seals it.
+# Resources, where Benches looks for bundled plugins.
 for dir in plugins/*/; do
   plugin=$(basename "$dir")
   cp "target/release/benches-$plugin" "$app/Contents/MacOS/"
-  codesign --force --sign "${MAC_APP_SIGN:--}" "$app/Contents/MacOS/benches-$plugin"
   mkdir -p "$app/Contents/Resources/plugins/$plugin"
   cp "plugins/$plugin/plugin.toml" "$app/Contents/Resources/plugins/$plugin/"
 done
@@ -60,5 +58,5 @@ cat >"$app/Contents/Info.plist" <<EOF
 </plist>
 EOF
 plutil -lint "$app/Contents/Info.plist" >/dev/null
-codesign --force --sign "${MAC_APP_SIGN:--}" "$app"
+scripts/sign "$app"
 echo "$app"

@@ -21,9 +21,14 @@ objc2-user-notifications.workspace = true
 [dev-dependencies]
 tempfile.workspace = true
 
-# zbus over async-io, without tokio. Each D-Bus user blocks on its futures on its own thread.
+# zbus on its own runtime, without tokio, and async-io for timeouts. Each D-Bus user blocks on its
+# futures on its own thread.
 [target.'cfg(target_os = "linux")'.dependencies]
 zbus.workspace = true
 async-io.workspace = true
 async-channel.workspace = true
 futures-util.workspace = true
+
+# The tests serve a stub notification server.
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+zbus = { workspace = true, features = ["service"] }
