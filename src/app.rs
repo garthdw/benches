@@ -3235,6 +3235,33 @@ mod tests {
     }
 
     #[test]
+    fn moving_a_project_types_no_folder_name_that_could_run_a_command() {
+        let parent = tempfile::tempdir().unwrap();
+        let parent = parent.path().canonicalize().unwrap();
+        let folder = parent.join("a\u{3}touch ran\r");
+        std::fs::create_dir(&folder).unwrap();
+        let mut runtime = runtime_with(State::default());
+        let state = &mut runtime.state;
+        state
+            .workspace
+            .add_project(Project::new(parent.clone(), Vec::new()));
+        open_tab(state, "shell", None, None);
+        frame_until(&mut runtime, "the shell's prompt", |runtime| {
+            let session = runtime.state.session().unwrap();
+            session.grid().lines().iter().any(|line| line.contains('$'))
+        });
+        move_project(&mut runtime.state, &folder);
+        assert_eq!(runtime.state.active_root(), Some(folder));
+        let shell = runtime.state.session().unwrap();
+        shell.key(crate::input::raw_text("touch typed\r".to_owned()));
+        let (ran, typed) = (parent.join("ran"), parent.join("typed"));
+        frame_until(&mut runtime, "the shell to run a command", |_| {
+            ran.exists() || typed.exists()
+        });
+        assert!(!ran.exists());
+    }
+
+    #[test]
     fn moving_a_project_takes_the_waiting_shell_along_but_leaves_a_program_alone() {
         let parent = tempfile::tempdir().unwrap();
         let parent = parent.path().canonicalize().unwrap();

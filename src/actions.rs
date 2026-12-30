@@ -103,11 +103,14 @@ pub(crate) fn move_active_tab(state: &mut State, root: &Path) {
     state.workspace.move_active_tab_to_root(root.to_owned());
 }
 
-/// Has the shell in `tab` `cd` to `root` if it waits at its prompt.
+/// Has the shell in `tab` `cd` to `root` if it waits at its prompt. It stays put when the path holds
+/// a control character, which acts as a key press whatever the quotes around it: Ctrl+C would end
+/// the line, and the rest of the name would run as a command.
 fn move_waiting_shell(state: &State, tab: &Tab, root: &Path) {
     if tab.status == Status::Running
         && !tab.runs_program()
         && let Some(root) = root.to_str()
+        && !root.contains(char::is_control)
     {
         // Ctrl+U clears what was typed, and the leading space keeps the line out of the history
         // of shells that skip such lines.
