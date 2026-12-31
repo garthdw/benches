@@ -5,7 +5,7 @@ description: Rune input behaviour as used by Benches - key routing, physical key
 
 # Rune input
 
-Verified against Rune rev `b6259a0` (checkout `~/.cargo/git/checkouts/rune-c9b805e9ed8a3730/b6259a0`). There is no winit: windows and their input come from Rune's own `rune-window` crate on every platform (AppKit, Wayland, X11, and Win32 through `rune-win32`; `rune` and `rune-host` alias it as `winit`, so their sources still say `winit::`). The macOS key events, IME, Option as Alt, swipes, scroll phases and `Tx::press_activation`'s first-mouse check below live there; `rune-host` turns its events into Rune input, `rune-runtime` routes them, and `rune-el` holds the `El`/`Tx` API. If the pin has moved, check anything you rely on.
+Verified against Rune rev `8c90428` (checkout `~/.cargo/git/checkouts/rune-c9b805e9ed8a3730/8c90428`). There is no winit: windows and their input come from Rune's own `rune-window` crate on every platform (AppKit, Wayland, X11, and Win32 through `rune-win32`; `rune` and `rune-host` alias it as `winit`, so their sources still say `winit::`). The macOS key events, IME, Option as Alt, swipes, scroll phases and `Tx::press_activation`'s first-mouse check below live there; `rune-host` turns its events into Rune input, `rune-runtime` routes them, and `rune-el` holds the `El`/`Tx` API. If the pin has moved, check anything you rely on.
 
 The input method (`.ime_cursor()`, `App::on_ime`, Option as Alt, direct commits) and text fields only work with Rune's `text-edit` cargo feature, off under `default-features = false`: without it the host never turns the input method on and drops its events. Benches enables it.
 

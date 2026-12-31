@@ -67,9 +67,9 @@ pub(crate) struct State {
     pub(crate) window: WindowId,
     pub(crate) workspace: Workspace,
     pub(crate) started: bool,
-    /// Session id and scrollbar presence last built for the tab or its split's panes, the drawer
-    /// and the overlay.
-    pub(crate) drawn: Vec<(u64, bool)>,
+    /// Session id, and whether there is a scrollbar and a password prompt, last built for the tab
+    /// or its split's panes, the drawer and the overlay.
+    pub(crate) drawn: Vec<(u64, bool, bool)>,
     /// The selected items last scrolled to, as `view::shown_items` lists them.
     pub(crate) revealed: Vec<(String, Option<u64>)>,
     /// Sessions showing an attention dot, as the actors raise it without an event.
@@ -243,12 +243,14 @@ impl State {
         self.font_zoom = size - self.config.font.size;
     }
 
+    /// Whether a program in the terminal with the keys is reading a password.
+    pub(crate) fn password_prompt(&self) -> bool {
+        (self.session()).is_some_and(|session| session.grid().password_input)
+    }
+
     /// Secure input is on for the user's choice or a password prompt, only while this window has focus.
     pub(crate) fn secure_input_wanted(&self) -> bool {
-        let password_prompt = self.config.auto_secure_input
-            && self
-                .session()
-                .is_some_and(|session| session.grid().password_input);
+        let password_prompt = self.config.auto_secure_input && self.password_prompt();
         self.workspace.window_focused && (self.secure_input.manual || password_prompt)
     }
 

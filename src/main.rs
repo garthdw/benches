@@ -130,6 +130,10 @@ fn log_to_file_without_terminal() -> anyhow::Result<()> {
     Ok(())
 }
 
+/// How long the UI thread may be blocked before the log says where. Long enough that slow frames
+/// stay out of it, and short enough to catch a freeze that people notice.
+const STALL_THRESHOLD: std::time::Duration = std::time::Duration::from_millis(500);
+
 /// Logs the crashes of earlier runs, such as one in libghostty or a GPU driver, which end the app
 /// before it can log anything itself.
 fn log_crashes(dir: &Path) {
@@ -228,6 +232,9 @@ fn main() {
             windows::start_config(state, launch);
         },
     );
+    app = app
+        .stall_watchdog(STALL_THRESHOLD)
+        .on_stall(|report| eprint!("benches: UI {}", report.details()));
     if let Some(dir) = crash_dir {
         app = app.capture_crashes(dir);
     }

@@ -5,8 +5,8 @@ description: Rune app structure as used by Benches - AppSpec, App hooks, the vie
 
 # Rune app structure
 
-Verified against Rune rev `b6259a0` (the pin in `Cargo.toml`). If the pin has moved, check anything you rely on.
-Source, when this isn't enough: `~/.cargo/git/checkouts/rune-c9b805e9ed8a3730/b6259a0/crates/`. `rune` there is a facade that re-exports the split crates; use the file map at the end. Many builders are macro-generated, so `rg 'fn on_focus'` can miss one: search `docs/api-index.md` at the checkout's root, which lists every public `El`, `Cx`, `Tx`, `App` and `AppSpec` method with its source file and line (and marks `[cfg(feature = ...)]` stubs).
+Verified against Rune rev `8c90428` (the pin in `Cargo.toml`). If the pin has moved, check anything you rely on.
+Source, when this isn't enough: `~/.cargo/git/checkouts/rune-c9b805e9ed8a3730/8c90428/crates/`. `rune` there is a facade that re-exports the split crates; use the file map at the end. Many builders are macro-generated, so `rg 'fn on_focus'` can miss one: search `docs/api-index.md` at the checkout's root, which lists every public `El`, `Cx`, `Tx`, `App` and `AppSpec` method with its source file and line (and marks `[cfg(feature = ...)]` stubs).
 
 ## Feature set
 
