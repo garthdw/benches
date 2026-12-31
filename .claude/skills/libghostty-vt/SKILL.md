@@ -5,8 +5,8 @@ description: libghostty-vt Rust bindings as used by Benches - threading, render 
 
 # libghostty-vt
 
-Verified against rev `bcf7a1f` of the `ghostty-main` branch of our fork, `garthdw/libghostty-rs` (the pin in `Cargo.toml`; upstream's `d02969b`, building Ghostty's commit `de9e6449`, which is libghostty-vt 1.1.0 and later fixes, and adding `Terminal::mouse_shift_capture`). The API is marked unstable upstream, so if the pin has moved, check anything you rely on.
-Source: `~/.cargo/git/checkouts/libghostty-rs-19dcc1d6cbc2a0ef/bcf7a1f/crates/libghostty-vt/src`.
+Verified against rev `024557d` of the `ghostty-main` branch of our fork, `garthdw/libghostty-rs` (the pin in `Cargo.toml`; upstream's `d02969b`, building Ghostty's commit `4ec11bda`, which is libghostty-vt 1.1.0 and later fixes, and adding `Terminal::mouse_shift_capture`, inlined per-cell getters and build fixes). The API is marked unstable upstream, so if the pin has moved, check anything you rely on.
+Source: `~/.cargo/git/checkouts/libghostty-rs-19dcc1d6cbc2a0ef/024557d/crates/libghostty-vt/src`.
 
 ## Values
 
