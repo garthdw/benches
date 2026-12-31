@@ -1804,6 +1804,7 @@ pub(crate) fn view(state: &State, cx: &mut Cx<State>) -> El {
         .key("window")
         .w_full()
         .h_full()
+        .calibrate_baseline(true)
         .fill(if opacity < 1.0 {
             Color::TRANSPARENT
         } else {

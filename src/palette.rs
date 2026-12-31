@@ -1362,6 +1362,8 @@ pub(crate) fn view(state: &State, theme: &tok::Theme, accent: Color) -> Option<E
                                     .color(theme.text_secondary);
                                 text(line)
                                     .key("palette-ghost")
+                                    // Rune never calibrates the input it continues.
+                                    .calibrate_baseline(false)
                                     .font(tok::type_::BODY)
                                     .color(Color::TRANSPARENT)
                                     .spans([span])
@@ -2375,6 +2377,29 @@ mod tests {
         let project = &runtime.state.workspace.projects[0];
         assert!(project.tray.is_empty());
         assert_eq!(project.tabs.len(), 3);
+    }
+
+    #[test]
+    fn accepting_a_suggestion_leaves_its_glyphs_where_they_were() {
+        let last_glyphs = |runtime: &Runtime<State>| {
+            let [x, y, width, height] = runtime.presented("palette-input").unwrap().0;
+            let mut glyphs: Vec<_> = (runtime.instances.iter())
+                .filter(|instance| instance.kind() == Some(rune::render::Kind::Glyph))
+                .map(|instance| [instance.rect[0], instance.rect[1]])
+                .filter(|[left, top]| {
+                    (x..x + width).contains(&(left / 2.0)) && (y..y + height).contains(&(top / 2.0))
+                })
+                .collect();
+            glyphs.sort_by(|a, b| a[0].total_cmp(&b[0]));
+            glyphs.split_off(glyphs.len() - "ush".len())
+        };
+        let mut runtime = history_runtime();
+        press(&mut runtime, Key::Text("!git p".into()), Mods::default());
+        let suggested = last_glyphs(&runtime);
+        press(&mut runtime, Key::Tab, Mods::default());
+        assert!(runtime.find("palette-ghost").is_none());
+        runtime.frame(1.0);
+        assert_eq!(last_glyphs(&runtime), suggested);
     }
 
     #[test]

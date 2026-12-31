@@ -1163,7 +1163,7 @@ fn view(state: &Settings, cx: &mut Cx<Settings>) -> El {
                 .gap(20.0)
                 .children(page),
         );
-    rune_kit::root(body, layer)
+    rune_kit::root(body, layer).calibrate_baseline(true)
 }
 
 fn sidebar(state: &Settings, look: &Look) -> El {

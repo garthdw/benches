@@ -152,7 +152,13 @@ pub(crate) fn view(state: &State, theme: &tok::Theme) -> Option<El> {
                     .on_edit(|state: &mut State| &mut state.find.edit)
                     .on_input_key(find_key),
             )
-            .child(text(count).key("find-count").color(theme.text_secondary))
+            .child(
+                text(count)
+                    .key("find-count")
+                    // Rune never calibrates the input beside it.
+                    .calibrate_baseline(false)
+                    .color(theme.text_secondary),
+            )
             .child(
                 row()
                     .child(
