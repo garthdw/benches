@@ -104,6 +104,6 @@ Desktop environments usually provide the rest:
 | The log of a launch without a terminal | `~/Library/Logs/benches.log` | `~/.local/state/benches/benches.log` |
 | The report of a crash, until the next launch moves it to the log | `~/.config/benches/crashes` | `~/.local/state/benches/crashes` |
 
-`XDG_CONFIG_HOME` replaces `~/.config` on both systems, and on Linux `XDG_STATE_HOME` replaces `~/.local/state`.
+`XDG_CONFIG_HOME` replaces `~/.config` on both systems, and on Linux `XDG_STATE_HOME` replaces `~/.local/state`. If Benches stops responding for a moment, the log says what it was doing.
 
 Themes are also found where Ghostty installs them: in `Ghostty.app` on macOS, and in a folder such as `/usr/share/ghostty/themes` on Linux.
