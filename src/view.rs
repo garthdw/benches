@@ -1281,6 +1281,7 @@ fn focus_overlays(state: &State, theme: &tok::Theme) -> Vec<El> {
                 .ime_cursor()
                 // Lets Wayland virtual keyboards drop accent popups that would block key repeat.
                 .ime_purpose(ImePurpose::Terminal)
+                .private_input(state.password_prompt())
                 .ime_option_as_alt_mode(match state.config.option_as_alt {
                     OptionAsAlt::Both(alt) => alt.into(),
                     OptionAsAlt::One(Side::Left) => rune::OptionAsAlt::Left,

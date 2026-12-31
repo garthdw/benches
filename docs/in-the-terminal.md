@@ -88,6 +88,8 @@ defaults write dev.dewet.benches ApplePressAndHoldEnabled -bool true
 
 On macOS, Benches turns on secure keyboard entry while a program reads a password, so other apps can't read your keystrokes. The [`auto-secure-input`](configuration.md#terminal) setting turns this off. To turn secure keyboard entry on or off by hand, choose **Toggle secure keyboard entry** in the command centre.
 
+On Wayland, Benches asks your input method not to remember what you type while a program reads a password.
+
 ## Git overlay
 
 Press `⌘G` to open `lazygit` in the project's folder, over the terminal. Press `⌘G` again to hide it, with lazygit still running. The [`git-command`](configuration.md#files-and-git) setting runs another program, or hides the overlay. The terminal shows through the overlay, blurred; [`overlay-opacity`](configuration.md#appearance) sets how much.

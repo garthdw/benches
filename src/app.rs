@@ -301,8 +301,9 @@ pub(crate) fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
         changed |= state.metrics.replace(metrics) != Some(metrics);
     }
     let drawn = |session: Option<&Session>| {
-        session.map_or((0, false), |session| {
-            (session.id(), session.grid().scrollbar.is_some())
+        session.map_or((0, false, false), |session| {
+            let grid = session.grid();
+            (session.id(), grid.scrollbar.is_some(), grid.password_input)
         })
     };
     let panes = state.shown_split().map_or_else(Vec::new, Layout::panes);
@@ -710,6 +711,19 @@ mod tests {
         }
     }
 
+    /// `output` in cells of 5 by 10 points, for tests of where the caret is.
+    fn measured_output(bytes: &[u8], generation: u64) -> Grid {
+        Grid {
+            metrics: Metrics {
+                cell_width: 10,
+                cell_height: 20,
+                scale: 2.0,
+                ..Metrics::default()
+            },
+            ..output(bytes, generation)
+        }
+    }
+
     #[test]
     fn the_window_follows_the_system_appearance() {
         let mut state = workspace_state();
@@ -764,18 +778,9 @@ mod tests {
 
     #[test]
     fn typing_and_a_moving_cursor_keep_the_view() {
-        let metrics = Metrics {
-            cell_width: 10,
-            cell_height: 20,
-            scale: 2.0,
-            ..Metrics::default()
-        };
-        let prompt = Grid {
-            metrics,
-            ..output(b"$ ", 1)
-        };
         let mut state = State::default();
-        show_tab(&mut state, Tab::new("shell", Session::fixture(prompt)));
+        let session = Session::fixture(measured_output(b"$ ", 1));
+        show_tab(&mut state, Tab::new("shell", session));
         let mut runtime = runtime_with(state);
         runtime.check_live_only(false);
         runtime.frame(1.0 / 60.0);
@@ -783,37 +788,44 @@ mod tests {
         press(&mut runtime, Key::Text("l".into()), Mods::default());
         assert_eq!(runtime.stats.commits, commits);
         let session = runtime.state.workspace.active_session().unwrap();
-        session.publish_fixture(Grid {
-            metrics,
-            ..output(b"$ l", 2)
-        });
+        session.publish_fixture(measured_output(b"$ l", 2));
         runtime.frame(3.0 / 60.0);
         assert_eq!(runtime.stats.commits, commits);
         assert_eq!(runtime.find("caret").unwrap(), (caret.0 + 5.0, caret.1));
     }
 
     #[test]
-    fn the_input_method_area_follows_a_hidden_cursor() {
-        let metrics = Metrics {
-            cell_width: 10,
-            cell_height: 20,
-            scale: 2.0,
-            ..Metrics::default()
-        };
-        let prompt = Grid {
-            metrics,
-            ..output(b"$ ", 1)
+    fn the_input_method_is_asked_not_to_learn_passwords() {
+        let prompt = |password_input, generation| Grid {
+            password_input,
+            ..measured_output(b"$ ", generation)
         };
         let mut state = State::default();
-        show_tab(&mut state, Tab::new("shell", Session::fixture(prompt)));
+        let session = Session::fixture(prompt(false, 1));
+        show_tab(&mut state, Tab::new("shell", session));
+        let mut runtime = runtime_with(state);
+        // Otherwise secure input rebuilds the view on macOS, though not on Linux.
+        runtime.state.config.auto_secure_input = false;
+        runtime.frame(1.0 / 60.0);
+        assert!(!runtime.core().ime_private());
+        for (generation, password_input) in [(2, true), (3, false)] {
+            let session = runtime.state.workspace.active_session().unwrap();
+            session.publish_fixture(prompt(password_input, generation));
+            runtime.frame(generation as f64 / 60.0);
+            assert_eq!(runtime.core().ime_private(), password_input);
+        }
+    }
+
+    #[test]
+    fn the_input_method_area_follows_a_hidden_cursor() {
+        let mut state = State::default();
+        let session = Session::fixture(measured_output(b"$ ", 1));
+        show_tab(&mut state, Tab::new("shell", session));
         let mut runtime = runtime_with(state);
         runtime.frame(1.0 / 60.0);
         let [x, y, width, height] = runtime.ime_area().unwrap();
         let session = runtime.state.workspace.active_session().unwrap();
-        session.publish_fixture(Grid {
-            metrics,
-            ..output(b"\x1b[?25l$ ls\r\n$ ", 2)
-        });
+        session.publish_fixture(measured_output(b"\x1b[?25l$ ls\r\n$ ", 2));
         runtime.frame(3.0 / 60.0);
         assert_eq!(runtime.ime_area(), Some([x, y + height, width, height]));
     }
