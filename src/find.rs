@@ -3,7 +3,7 @@ use std::time::Duration;
 use rune::tok;
 use rune::{El, Key, KeyEvent, Tx, row, text, text_input};
 
-use crate::app::field_shortcut;
+use crate::commands::field_shortcut;
 use crate::state::State;
 use crate::ui::pill;
 use benches_core::session::Session;
@@ -16,35 +16,6 @@ impl State {
             .sessions()
             .find(|session| session.id() == self.find.session)
     }
-}
-
-pub(crate) fn open_find(state: &mut State, tx: &mut Tx) {
-    let Some(session) = state.session().map(Session::id) else {
-        return;
-    };
-    if !state.find.open {
-        prefill_from_other_apps(state, tx);
-    }
-    state.find.session = session;
-    state.find.open = true;
-    tx.focus("find-input", false);
-}
-
-/// Mac apps share the text last searched for. It arrives a frame or more later, so it gives way to
-/// typing, and is selected for typing to replace.
-fn prefill_from_other_apps(state: &State, tx: &mut Tx) {
-    let before = state.find.edit.text.clone();
-    tx.read_find(move |state: &mut State, shared, _| {
-        let Some(shared) = shared.filter(|shared| !shared.contains(['\n', '\r'])) else {
-            return;
-        };
-        let edit = &mut state.find.edit;
-        if state.find.open && edit.text == before {
-            edit.anchor = 0;
-            edit.focus = shared.len();
-            edit.text = shared;
-        }
-    });
 }
 
 fn close_find(state: &mut State) {

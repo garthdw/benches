@@ -80,9 +80,9 @@ The host is in `benches-core`, so it stays free of Rune; only the glue for the c
 | `src/contributions.rs` | Finding plugins, and the rows, commands and row actions that their manifests offer |
 | `src/action.rs` | `Action::Plugin`, and matching rows with what is typed |
 | `src/palette_state.rs` | `Page` and `Busy`; ranking bands |
-| `src/plugins.rs` and `src/palette.rs` | Calling plugins and running their effects; the command centre's view |
+| `src/plugins.rs`, `src/commands.rs` and `src/palette.rs` | Calling plugins; running their effects; the command centre's view |
 | `src/work.rs` | The debounced `Lookup` that folders and dynamic prefixes share |
-| `src/dock.rs` and `src/panel.rs` | The dock of each project's panels: opening and closing them, their rows, keys and selection |
+| `src/dock.rs`, `src/docking.rs` and `src/panel.rs` | The dock of each project's panels: opening and closing them, their rows, keys and selection |
 | `plugins/worktrunk/` (`benches-worktrunk`) and `plugins/places/` (`benches-places`) | The bundled plugins |
 
 **Ranking**: prefix rows first, such as `wt` and `wts`; plugin commands fuzzy-ranked with `COMMANDS`; row actions as ⌘↵ hints.

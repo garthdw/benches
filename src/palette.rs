@@ -10,14 +10,10 @@ use rune::{
 };
 
 use crate::action::{Action, PageRow, PluginCall, Query, VisibleRow};
-use crate::actions::{
-    merge_project, move_active_tab, open_project, open_tab, open_tray, tray_action,
-};
-use crate::app::{field_shortcut, run_command};
+use crate::commands::{field_shortcut, run_action};
 use crate::contributions;
 use crate::keymap::{chord_hint, is_plugin_command, plugin_command_hint};
 use crate::palette_state::{Outcome, Page, Palette, Rows, palette_actions};
-use crate::panel::toggle_panel;
 use crate::plugins;
 use crate::state::State;
 use crate::ui::{danger, keycap, pill_spans};
@@ -253,18 +249,6 @@ fn close_and_run(state: &mut State, action: &Action, tx: &mut Tx) {
     run_action(state, action, tx);
 }
 
-/// Runs the plugin command that `[keys]` names `id`, or answers that it isn't offered here.
-pub(crate) fn run_plugin_command(state: &mut State, id: &str, tx: &mut Tx) -> bool {
-    state.palette.files.forget();
-    let plugins = state.fleet.plugins.plugins();
-    let offered = contributions::command_actions(&plugins, state.here());
-    let Some((_, action)) = offered.into_iter().find(|(offered, _)| offered == id) else {
-        return false;
-    };
-    run_action(state, &action, tx);
-    true
-}
-
 /// The plugin commands offered here that `[keys]` gives a shortcut, each with it.
 fn plugin_hints(state: &State, plugins: &[Plugin]) -> Vec<(Action, String)> {
     if !state.config.keys.keys().any(|id| is_plugin_command(id)) {
@@ -273,30 +257,6 @@ fn plugin_hints(state: &State, plugins: &[Plugin]) -> Vec<(Action, String)> {
     (contributions::command_actions(plugins, state.here()).into_iter())
         .filter_map(|(id, action)| Some((action, plugin_command_hint(&state.config, &id)?)))
         .collect()
-}
-
-pub(crate) fn run_action(state: &mut State, action: &Action, tx: &mut Tx) {
-    match action {
-        Action::Command(command) => run_command(state, *command, tx),
-        Action::Jump(root) => open_project(state, root.clone()),
-        Action::MoveTab(root) => move_active_tab(state, root),
-        Action::MoveProject(root) => merge_project(state, root),
-        Action::SwitchProject(project, _) => state.workspace.select_project(*project),
-        Action::SwitchTab(project, tab, _) => {
-            state.workspace.select_project(*project);
-            state.workspace.select_tab(*tab);
-        }
-        Action::RestartTray(index, _) => tray_action(state, *index, Some("restart")),
-        Action::StopTray(index, _) => tray_action(state, *index, Some("stop")),
-        Action::Run(command) => open_tab(state, &history::flattened(command), Some(command), None),
-        Action::Tray(command) => open_tray(state, command, None),
-        Action::Plugin(call) => plugins::invoke(state, call, tx),
-        Action::Panel(toggle) => toggle_panel(state, toggle, tx),
-        Action::Effects { effects, .. } | Action::Prefix { effects, .. } => {
-            plugins::run_effects(state, effects, tx)
-        }
-        Action::PrefixRow(row, _) => run_action(state, &row.action, tx),
-    }
 }
 
 pub(crate) fn poll_page(state: &mut State, tx: &mut Tx) -> bool {

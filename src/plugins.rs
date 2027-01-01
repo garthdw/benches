@@ -5,22 +5,18 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 use std::time::Duration;
 
-use anyhow::{Context as _, Result, anyhow, bail, ensure};
+use anyhow::{Context as _, Result, anyhow, bail};
 use benches_core::LogErr;
 use benches_core::plugins::{self, Plugin};
 use benches_core::process::Cancel;
-use benches_platform::Link;
 use benches_plugin::{
-    Answer, Context, Effect, Enter, Filter, Method, ProjectInfo, Request, Response, Row, Subject,
+    Answer, Context, Enter, Filter, Method, ProjectInfo, Request, Response, Row, Subject,
 };
 use rune::Tx;
 
 use crate::action::{Action, PageRow, PluginCall, QueryRows, RowAction};
-use crate::actions::{move_project, open_palette_with, open_project, open_tab, open_tray};
-use crate::app::run_command;
 use crate::contributions::plugin_dirs;
 use crate::jump;
-use crate::keymap::Command;
 use crate::palette_state::{Outcome, Page};
 use crate::state::State;
 use crate::work::{CancelOnDrop, spawn_waking};
@@ -353,63 +349,6 @@ fn page_row(row: Row, call: &PluginCall) -> PageRow {
     }
 }
 
-/// Runs `effects` in order, stopping at the first that fails to show why in the command centre.
-pub(crate) fn run_effects(state: &mut State, effects: &[Effect], tx: &mut Tx) {
-    for effect in effects {
-        if let Err(error) = run_effect(state, effect, tx) {
-            state.palette.show_error(&error);
-            return;
-        }
-    }
-}
-
-fn run_effect(state: &mut State, effect: &Effect, tx: &mut Tx) -> Result<()> {
-    match effect {
-        Effect::OpenProject { path } => open_project(state, path.clone()),
-        Effect::OpenTab {
-            title,
-            command,
-            cwd,
-        } => {
-            ensure!(
-                state.workspace.project().is_some(),
-                "No project to open a tab in"
-            );
-            open_tab(state, title, command.as_deref(), cwd.as_deref());
-        }
-        Effect::OpenTray { command, cwd } => {
-            ensure!(
-                state.workspace.project().is_some(),
-                "No project to run a command in"
-            );
-            open_tray(state, command, cwd.as_deref());
-        }
-        Effect::SwitchProject { root } => {
-            let index = state
-                .workspace
-                .project_index(root)
-                .with_context(|| format!("No open project at {}", root.display()))?;
-            state.workspace.select_project(index);
-        }
-        Effect::MoveProject { path } => move_project(state, path),
-        Effect::RunCommand { id } => {
-            let torn_off = state.is_torn_off();
-            let spec = Command::from_id(id)
-                .filter(|spec| (spec.enabled)(&state.workspace, &state.config, torn_off))
-                .with_context(|| format!("No command “{id}” here"))?;
-            run_command(state, spec.command, tx);
-        }
-        Effect::Fill { text } => open_palette_with(state, text, tx),
-        Effect::OpenUrl { url } => {
-            let link = Link::Url(url.clone());
-            std::thread::spawn(move || benches_platform::open(&link).log_err("open url"));
-        }
-        Effect::Error { message } => bail!("{message}"),
-        Effect::Close => state.palette.close(),
-    }
-    Ok(())
-}
-
 #[cfg(test)]
 pub(crate) mod tests {
     use std::path::Path;
@@ -418,11 +357,13 @@ pub(crate) mod tests {
     use rune::{Key, Mods, Runtime};
 
     use super::*;
+    use crate::commands::run_effects;
     use crate::contributions::*;
+    use crate::keymap::Command;
     use crate::palette_state::palette_actions;
     use crate::test_support::*;
     use crate::workspace::Workspace;
-    use benches_plugin::RowIcon;
+    use benches_plugin::{Effect, RowIcon};
 
     /// Its timeout outlasts the tests' own waits, as a busy CI runner can stall for over the default.
     pub(crate) const MANIFEST: &str = r#"
