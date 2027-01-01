@@ -33,6 +33,8 @@ flowchart LR
 
 Across crates, `benches` depends on `benches-core`, which depends on `benches-command`, `benches-font`, `benches-platform` and `benches-plugin`. `benches-plugin` also depends on `benches-command`, keeping plugins free of desktop OS dependencies. The font, platform and command crates depend on neither core nor each other, and the font crate stays free of libghostty.
 
+Within `benches`, modules don't import each other in a circle, directly or through others, and `.github/check-import-cycles` fails when they do. Two ways to break a cycle: move what both modules need into a module below them, or have the upper one register a hook, as the windows do on `Fleet`. Test code, `main` and `scenes` may import anything.
+
 ## From the shell to the screen
 
 Data flows one way, from the PTY to the screen, and each `Session` owns its own threads:

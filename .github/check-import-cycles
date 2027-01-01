@@ -1,0 +1,105 @@
+#!/usr/bin/env python3
+"""Fails when modules in `src/` import each other in a circle, directly or through others.
+
+A submodule counts as part of its parent. Test code may import anything, as may `main`, which
+declares the modules, and `scenes`, which sets up states for snapshots.
+"""
+import re
+import sys
+from pathlib import Path
+
+SOURCE = Path(__file__).resolve().parent.parent / "src"
+EXCLUDED = {"main", "scenes", "test_support"}
+COMMENT_OR_LITERAL = re.compile(
+    r"""//[^\n]*|/\*.*?\*/|r(#*)".*?"\1|"(?:\\.|[^"\\])*"|'(?:\\.[^']*|[^'\\])'""", re.S
+)
+TEST_ATTRIBUTE = re.compile(r"#\[cfg\((?:test|all\(test\b[^\]]*)\)\]")
+USE_ITEM = re.compile(r"\s*(?:#\[[^\]]*\]\s*)*(?:pub\S*\s+)?use\b")
+
+
+def blank(text):
+    """Spaces in place of `text`, so that what follows keeps its line number."""
+    return re.sub(r"[^\n]", " ", text)
+
+
+def closing_brace(text, opening):
+    depth = 0
+    for index in range(opening, len(text)):
+        depth += {"{": 1, "}": -1}.get(text[index], 0)
+        if depth == 0:
+            return index
+    sys.exit("check-import-cycles: unbalanced braces")
+
+
+def without_tests(text):
+    while attribute := TEST_ATTRIBUTE.search(text):
+        end = re.compile("[{;]").search(text, attribute.end()).start()
+        if text[end] == "{":
+            end = closing_brace(text, end)
+            if USE_ITEM.match(text, attribute.end()):
+                end = text.index(";", end)
+        text = text[: attribute.start()] + blank(text[attribute.start() : end + 1]) + text[end + 1 :]
+    return text
+
+
+def imported_names(text):
+    """Each name that follows `crate::` or `super::`, in braces or not, with its line."""
+    for path in re.finditer(r"\b(?:crate|super)::(?:(\w+)|\{)", text):
+        if path[1]:
+            yield path[1], text.count("\n", 0, path.start()) + 1
+            continue
+        names = text[path.end() : closing_brace(text, path.end() - 1)]
+        depth = 0
+        for token in re.finditer(r"[{},]|\w+(?:::\w+)*", names):
+            if token[0] == "{":
+                depth += 1
+            elif token[0] == "}":
+                depth -= 1
+            elif token[0] != "," and depth == 0:
+                line = text.count("\n", 0, path.end() + token.start()) + 1
+                yield token[0].split("::")[0], line
+
+
+def shortest_cycle(imports, start):
+    paths = [[start]]
+    seen = set()
+    for path in paths:
+        for module in imports[path[-1]]:
+            if module == start:
+                return path
+            if module not in seen:
+                seen.add(module)
+                paths.append([*path, module])
+    return None
+
+
+def main():
+    files = {}
+    for path in sorted(SOURCE.rglob("*.rs")):
+        module = path.relative_to(SOURCE).with_suffix("").parts[0]
+        if module not in EXCLUDED:
+            files.setdefault(module, []).append(path)
+    if not files:
+        sys.exit(f"check-import-cycles: no modules in {SOURCE}")
+
+    imports = {module: {} for module in files}
+    for module, paths in files.items():
+        for path in paths:
+            code = COMMENT_OR_LITERAL.sub(lambda match: blank(match[0]), path.read_text())
+            for name, line in imported_names(without_tests(code)):
+                if name in files and name != module:
+                    place = f"{path.relative_to(SOURCE.parent)}:{line}"
+                    imports[module].setdefault(name, place)
+
+    cycles = {}
+    for module in files:
+        if cycle := shortest_cycle(imports, module):
+            cycles.setdefault(frozenset(cycle), cycle)
+    for cycle in sorted(cycles.values(), key=len):
+        print("::error::Import cycle:", " -> ".join([*cycle, cycle[0]]))
+        for module, imported in zip(cycle, [*cycle[1:], cycle[0]]):
+            print(f"  {imports[module][imported]} imports {imported}")
+    sys.exit(bool(cycles))
+
+
+main()
