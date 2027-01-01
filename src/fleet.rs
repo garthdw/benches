@@ -13,7 +13,6 @@ use benches_core::plugins::{self, Plugin};
 use rune::{Waker, WindowHandle};
 
 use crate::plugins::find_plugins;
-use crate::settings::Page;
 use crate::workspace::{Project, SavedWorkspace};
 
 pub(crate) type WindowId = u32;
@@ -342,7 +341,7 @@ impl PluginStore {
 
 type Configured = Rc<dyn Fn(&Config)>;
 
-/// Config reload sync and the settings window handle / pending page.
+/// Config reload sync, the settings window handle and requests for its About page.
 #[derive(Clone)]
 pub(crate) struct ConfigBus {
     inner: Rc<RefCell<ConfigInner>>,
@@ -356,8 +355,8 @@ struct ConfigInner {
     inbox: HashMap<WindowId, Config>,
     /// The settings window, once opened.
     settings: Option<WindowHandle>,
-    /// The page the settings window turns to on its next poll.
-    settings_page: Option<Page>,
+    /// Whether the settings window turns to its About page on its next poll.
+    about_asked: bool,
     /// Counts configs shared between windows, so the settings window knows when to read again.
     generation: u64,
 }
@@ -425,14 +424,15 @@ impl ConfigBus {
         self.inner.borrow_mut().settings = Some(handle);
     }
 
-    /// Has the settings window turn to `page`, once it opens if it isn't open.
-    pub(crate) fn ask_for_settings_page(&self, page: Page) {
-        self.inner.borrow_mut().settings_page = Some(page);
+    /// Has the settings window turn to its About page, once it opens if it isn't open.
+    pub(crate) fn ask_for_about(&self) {
+        self.inner.borrow_mut().about_asked = true;
         self.wakers.wake_all_but(None);
     }
 
-    pub(crate) fn take_settings_page(&self) -> Option<Page> {
-        self.inner.borrow_mut().settings_page.take()
+    /// Whether the About page was asked for since the last call.
+    pub(crate) fn take_about_request(&self) -> bool {
+        std::mem::take(&mut self.inner.borrow_mut().about_asked)
     }
 }
 

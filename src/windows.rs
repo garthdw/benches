@@ -9,7 +9,7 @@ use crate::fleet::{Destination, MAIN_WINDOW, WindowId};
 use crate::keymap::check_keys;
 use crate::plugins::load_plugins;
 use crate::render::TerminalCompositor;
-use crate::settings::{Page, settings_app};
+use crate::settings::settings_app;
 use crate::state::{Confirm, State, WINDOW_SIZE, default_config};
 use crate::ui::match_color_scheme;
 use crate::workspace::{Project, Slot};
@@ -143,7 +143,7 @@ pub(crate) fn open_settings(state: &State) {
 }
 
 pub(crate) fn open_about(state: &State) {
-    state.fleet.config.ask_for_settings_page(Page::About);
+    state.fleet.config.ask_for_about();
     open_settings(state);
 }
 
