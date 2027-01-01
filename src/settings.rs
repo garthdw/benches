@@ -19,9 +19,9 @@ use rune_kit::{
     PaletteSeed, Select, SelectAppearance, SelectOption, Switch, TextInput,
 };
 
+use crate::contributions::{command_id, plugin_dirs};
 use crate::fleet::{Fleet, WindowId};
 use crate::keymap::{COMMANDS, Command, KeyError, check_keys, plugin_command_hint};
-use crate::plugins::{command_id, plugin_dirs};
 use crate::state::{default_config, load_config};
 use crate::ui::{chrome_theme, danger, match_color_scheme, pill};
 use benches_core::LogErr;

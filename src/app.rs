@@ -10,8 +10,8 @@ use rune::{
 
 use crate::actions::{
     asks_to_read, close_editor, dismiss_confirms, launch_active, load_layout, open_clicked,
-    open_tab, pick_folder, push_confirm, read_clipboard_for, request_close, resolve_confirm,
-    respawn, scroll, toggle_git, toggle_last_drawer, write_clipboard_for,
+    open_palette, open_tab, pick_folder, push_confirm, read_clipboard_for, request_close,
+    resolve_confirm, respawn, scroll, toggle_git, toggle_last_drawer, write_clipboard_for,
 };
 use crate::find::{open_find, poll_find};
 use crate::fleet::{Fleet, WindowId};
@@ -20,8 +20,8 @@ use crate::keymap::{
     COPY, Command, Matched, PASTE, digit_list, is_plugin_command, pressed, shortcut, shortcut_hints,
 };
 use crate::palette::{
-    open_palette, poll_busy, poll_folders, poll_history, poll_loading, poll_page, poll_page_query,
-    poll_prefix, poll_selection, run_plugin_command,
+    poll_busy, poll_folders, poll_history, poll_loading, poll_page, poll_page_query, poll_prefix,
+    poll_selection, run_plugin_command,
 };
 use crate::panel::{self, poll_panels};
 use crate::plugins::poll_plugins;
@@ -362,7 +362,7 @@ pub(crate) fn modifiers_changed(state: &mut State, mods: Mods) -> bool {
     let command_changed = std::mem::replace(&mut state.command_held, mods.cmd) != mods.cmd;
     let digits_changed = std::mem::replace(&mut state.digits_shown, digits) != digits;
     let plugin_labels = if state.config.keys.keys().any(|id| is_plugin_command(id)) {
-        crate::plugins::command_actions(&state.fleet.plugins.plugins(), state.here())
+        crate::contributions::command_actions(&state.fleet.plugins.plugins(), state.here())
             .into_iter()
             .map(|(id, action)| (id, action.label(&state.config.working_directory)))
             .collect()

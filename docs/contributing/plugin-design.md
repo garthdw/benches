@@ -77,8 +77,12 @@ The host is in `benches-core`, so it stays free of Rune; only the glue for the c
 | `crates/benches-plugin` (`plugin.rs` root) | Protocol and manifest types, serde only, and `strip_escapes` and `abbreviate_home`; shared by the host and Rust plugins |
 | `benches-core::process` | `run`, `login_args` and `Cancel`, with errors naming the command |
 | `benches-core::plugins` | Discovery, manifest validation, `requires` probing, oneshot and persistent runners |
-| `src/palette.rs` and `src/plugins.rs` | `Action::Plugin`; `Page` and `Busy`; the debounced `Lookup` that folders and dynamic prefixes share; ranking bands |
-| `src/panel.rs` | The dock of each project's panels: opening and closing them, their rows, keys and selection |
+| `src/contributions.rs` | Finding plugins, and the rows, commands and row actions that their manifests offer |
+| `src/action.rs` | `Action::Plugin`, and matching rows with what is typed |
+| `src/palette_state.rs` | `Page` and `Busy`; ranking bands |
+| `src/plugins.rs` and `src/palette.rs` | Calling plugins and running their effects; the command centre's view |
+| `src/work.rs` | The debounced `Lookup` that folders and dynamic prefixes share |
+| `src/dock.rs` and `src/panel.rs` | The dock of each project's panels: opening and closing them, their rows, keys and selection |
 | `plugins/worktrunk/` (`benches-worktrunk`) and `plugins/places/` (`benches-places`) | The bundled plugins |
 
 **Ranking**: prefix rows first, such as `wt` and `wts`; plugin commands fuzzy-ranked with `COMMANDS`; row actions as ⌘↵ hints.

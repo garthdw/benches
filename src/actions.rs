@@ -7,16 +7,18 @@ use anyhow::Context;
 use benches_core::LogErr;
 use benches_core::clipboard::{ClipboardAnswer, ClipboardReadError, ClipboardRequest};
 use benches_core::config;
+use benches_core::history;
 use benches_core::link::{Opener, opener};
 use benches_core::process::{quote, run_until_exit};
 use benches_core::protocol::Scroll;
 use benches_core::session::Session;
 use benches_core::terminal_input::open_link;
 use benches_platform::Link;
-use rune::{ClipboardOffer, ClipboardReadOptions, FileDialogOptions, Tx};
+use rune::{ClipboardOffer, ClipboardReadOptions, FileDialogOptions, TextEdit, Tx};
 
 use crate::dock::{DOCK_WIDTH, clamp_dock};
 use crate::state::{Confirm, SIDEBAR_WIDTH, State, clamp_sidebar};
+use crate::work::spawn_waking;
 use crate::workspace::{Project, SavedWorkspace, Slot, Status, Tab, Workspace};
 
 /// Opens a tab in the active project, running in `cwd`, else the project's folder.
@@ -128,11 +130,7 @@ pub(crate) fn open_tray(state: &mut State, command: &str, cwd: Option<&Path>) {
         .map(Path::to_owned)
         .or_else(|| state.session().and_then(Session::cwd))
         .unwrap_or(root);
-    let tab = state.spawn_tab(
-        &benches_core::history::flattened(command),
-        Some(command),
-        &cwd,
-    );
+    let tab = state.spawn_tab(&history::flattened(command), Some(command), &cwd);
     state.workspace.add_tray(tab);
 }
 
@@ -541,5 +539,29 @@ pub(crate) fn pick_folder(tx: &mut Tx, directory: Option<PathBuf>, replace_activ
 pub(crate) fn scroll(state: &State, scroll: Scroll) {
     if let Some(session) = state.session() {
         session.scroll(scroll);
+    }
+}
+
+pub(crate) fn open_palette(state: &mut State, tx: &mut Tx) {
+    state.palette.prefix.clear();
+    open_palette_with(state, "", tx);
+}
+
+pub(crate) fn open_palette_with(state: &mut State, text: &str, tx: &mut Tx) {
+    state.palette.edit = TextEdit::new(text);
+    state.palette.open = true;
+    state.palette.selected = 0;
+    state.palette.page = None;
+    state.palette.error = None;
+    state.palette.files.forget();
+    tx.focus("palette-input", false);
+    if state.paths.is_some() {
+        let shell = state.config.shell.clone();
+        let known = state.palette.history_stamp.clone();
+        state.palette.history_pending = Some(spawn_waking(state.waker.clone(), move || {
+            history::load(&shell, &known)
+                .log_err("shell history")
+                .flatten()
+        }));
     }
 }

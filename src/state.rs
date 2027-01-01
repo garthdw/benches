@@ -13,10 +13,11 @@ use benches_core::session::{Retarget, Session};
 use benches_platform::Link;
 use rune::{ColorScheme, KeyPlatform, Live, TextEdit, Waker, WindowPlacement};
 
+use crate::contributions::Here;
 use crate::dock::DOCK_WIDTH;
 use crate::fleet::{Fleet, MAIN_WINDOW, WindowId};
 use crate::keymap::{ShortcutHint, check_keys};
-use crate::palette::Palette;
+use crate::palette_state::Palette;
 use crate::render::TerminalSource;
 use crate::reorder::{List, Reorder};
 use crate::secure_input::SecureInput;
@@ -369,6 +370,14 @@ impl State {
             (false, _) => (rail, self.sidebar_width, 8.0),
             (true, true) => (rail, RAIL_WIDTH, 6.0),
             (true, false) => (rail, 0.0, 0.0),
+        }
+    }
+
+    pub(crate) fn here(&self) -> Here<'_> {
+        Here {
+            workspace: &self.workspace,
+            torn_off: self.is_torn_off(),
+            files: &self.palette.files,
         }
     }
 

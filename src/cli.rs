@@ -9,7 +9,7 @@ use benches_core::plugins;
 use benches_core::process::Cancel;
 use benches_plugin::{Context, Manifest, Method, ProjectInfo, Request, Subject};
 
-use crate::plugins::{fill_in, find_plugins, plugin_dirs};
+use crate::contributions::{fill_in, find_plugins, plugin_dirs};
 use crate::state::load_config;
 use crate::workspace::Project;
 
