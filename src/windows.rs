@@ -3,13 +3,11 @@ use std::path::Path;
 use rune::{CloseResponse, QuitReason, QuitResponse, Tx, WakeKey, WindowSpec};
 
 use crate::actions::{dismiss_confirms, push_confirm, save_layout};
-use crate::app::window_app;
-use crate::fleet::{Destination, MAIN_WINDOW, WindowId};
+use crate::fleet::{Destination, MAIN_WINDOW, NewWindow, WindowId};
 use crate::keymap::check_keys;
 use crate::plugins::load_plugins;
-use crate::render::TerminalCompositor;
 use crate::settings::settings_app;
-use crate::state::{Arriving, Confirm, ReloadToast, State, WINDOW_SIZE, default_config};
+use crate::state::{Arriving, Confirm, ReloadToast, State, default_config};
 use crate::ui::match_color_scheme;
 use crate::workspace::{Project, Slot};
 use benches_core::LogErr;
@@ -110,22 +108,12 @@ pub(crate) fn move_tab_to_new_window(
 fn open_in_new_window(state: &State, project: Project, position: Option<(i32, i32)>) {
     let window = state.fleet.windows.reserve_window();
     state.fleet.windows.send(window, project);
-    let (config, paths) = (state.config.clone(), state.paths.clone());
-    let app = window_app(
-        &state.fleet,
+    state.fleet.open_window(NewWindow {
         window,
-        WINDOW_SIZE,
-        &state.config,
-        TerminalCompositor::default(),
-        move |state| {
-            state.config = config;
-            state.paths = paths;
-            state.started = true;
-        },
-    );
-    let mut spec = WindowSpec::from_app(format!("benches-{window}"), app);
-    spec.options.position = position;
-    rune::open_window(spec);
+        config: state.config.clone(),
+        paths: state.paths.clone(),
+        position,
+    });
 }
 
 /// Opens the settings window, or brings it forward if it's open.
@@ -453,6 +441,19 @@ mod tests {
         move_to_new_window(&mut state, 0, None);
         assert_eq!(state.workspace.projects.len(), 1);
         assert!(state.fleet.windows.take(1).is_empty());
+    }
+
+    #[test]
+    fn a_moved_projects_window_opens_where_it_was_dropped() {
+        let mut state = workspace_state();
+        let opened = Rc::new(RefCell::new(Vec::new()));
+        state.fleet.windows.on_open_window({
+            let opened = opened.clone();
+            move |_, new| opened.borrow_mut().push((new.window, new.position))
+        });
+        move_to_new_window(&mut state, 1, Some((40, 50)));
+        assert_eq!(*opened.borrow(), [(1, Some((40, 50)))]);
+        assert_eq!(state.fleet.windows.take(1).len(), 1);
     }
 
     #[test]
