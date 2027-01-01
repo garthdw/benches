@@ -15,7 +15,7 @@ use benches_core::terminal_input::open_link;
 use benches_platform::Link;
 use rune::{ClipboardOffer, ClipboardReadOptions, FileDialogOptions, Tx};
 
-use crate::panel::{DOCK_WIDTH, clamp_dock};
+use crate::dock::{DOCK_WIDTH, clamp_dock};
 use crate::state::{Confirm, SIDEBAR_WIDTH, State, clamp_sidebar};
 use crate::workspace::{Project, SavedWorkspace, Slot, Status, Tab, Workspace};
 

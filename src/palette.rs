@@ -14,9 +14,10 @@ use crate::actions::{
     merge_project, move_active_tab, open_project, open_tab, open_tray, tray_action,
 };
 use crate::app::{field_shortcut, run_command};
+use crate::dock::PanelToggle;
 use crate::jump;
 use crate::keymap::{COMMANDS, Command, chord_hint, is_plugin_command, plugin_command_hint};
-use crate::panel::{PanelToggle, toggle_panel};
+use crate::panel::toggle_panel;
 use crate::plugins::{self, Here, PluginCall, ProjectFiles, QueryRows};
 use crate::row_icons::{command_icon, icon_of};
 use crate::state::State;

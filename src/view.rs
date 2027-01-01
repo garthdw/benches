@@ -29,8 +29,9 @@ use crate::state::{
     clamp_sidebar,
 };
 use crate::ui::{
-    PILL_PADDING, PILL_RADIUS, button, chrome_theme, danger, keycap, keycap_in, pane_key, pill,
-    reactive, success, tab_pill, warning,
+    DIGIT_OVERHANG, PILL_PADDING, PILL_RADIUS, TAB_MAX_WIDTH, TAB_STRIP_HEIGHT, button,
+    chrome_theme, danger, keycap, keycap_in, pane_key, pill, reactive, resize_grip, reveal_shown,
+    scrolling_tabs, success, tab_pill, warning,
 };
 use crate::windows::{move_tab_to_new_window, move_to_main_window, move_to_new_window};
 use crate::workspace::{Project, Slot, Status, Tab, Workspace};
@@ -54,11 +55,6 @@ const OVERLAY_INSET: f32 = 40.0;
 const OVERLAY_PADDING: f32 = 6.0;
 const OVERLAY_BLUR: f32 = 16.0;
 const DOT: f32 = 7.0;
-/// How wide the strip along an edge is that resizes what it borders.
-const RESIZE_GRIP: f32 = 6.0;
-/// The sidebar's top padding too, so the traffic lights clear the first project.
-pub(crate) const TAB_STRIP_HEIGHT: f32 = 36.0;
-pub(crate) const TAB_MAX_WIDTH: f32 = 220.0;
 const CONFIRM_MAX_WIDTH: f32 = 360.0;
 const CONFIRM_MAX_NAMES: usize = 6;
 const RAIL_TAB: f32 = 32.0;
@@ -343,8 +339,6 @@ fn attention_dot(accent: Color, attention: Attention) -> Option<El> {
 
 /// How long the modifiers are held before the digits show, so that ⌘C doesn't flash them.
 const DIGIT_DELAY: f32 = 0.25;
-/// How far a digit's badge sticks out of its item: the gap between tabs, so the next can't cover it.
-const DIGIT_OVERHANG: f32 = 4.0;
 
 /// The digit that picks item `index` of `list`, as a badge over the item's corner.
 fn digit_hint(state: &State, theme: &tok::Theme, list: List, index: usize) -> Option<El> {
@@ -421,35 +415,6 @@ fn shortcut_popup(state: &State, cx: &Cx<State>, theme: &tok::Theme) -> Option<E
             .shadow(8.0, 24.0, theme.shadow)
             .children(columns),
     )
-}
-
-const SCROLL_FADE: f32 = 16.0;
-
-/// Keeps `shown` on screen in a scrolling list, also when the list is resized.
-fn reveal_shown(list: El, shown: Option<String>) -> El {
-    list.scroll_edge_fade(SCROLL_FADE)
-        .scroll_margin(SCROLL_FADE)
-        .on_layout_tx(move |_: &mut State, _, tx: &mut Tx| {
-            if let Some(shown) = &shown {
-                tx.scroll_into_view(shown.clone());
-            }
-            tx.live_only();
-        })
-}
-
-/// Tabs in a row, which scrolls when they don't fit, with `shown` kept on screen.
-pub(crate) fn scrolling_tabs(key: &str, shown: Option<String>, tabs: Vec<El>) -> El {
-    let list = row()
-        .key(key.to_owned())
-        .h_full()
-        .shrink()
-        .gap(4.0)
-        // Room for the last tab's digit, which would be clipped.
-        .pr(DIGIT_OVERHANG)
-        .items_center()
-        .scroll_x()
-        .scroll_x_wheel(true);
-    reveal_shown(list, shown).children(tabs)
 }
 
 /// Dots at the edges of the tab strip, towards tabs whose own attention dot is scrolled out of view.
@@ -816,13 +781,18 @@ fn sidebar(
                 .children(toggle_in_sidebar(sidebar_width).then(|| sidebar_toggle(state, theme))),
         )
         .child(
-            reveal_shown(list, Some(List::Projects.key(state.workspace.active))).children(projects),
+            reveal_shown::<State>(list, Some(List::Projects.key(state.workspace.active)))
+                .children(projects),
         )
         .children(new_project.map(|zone| el().w_full().px(sidebar_padding).child(zone)))
         .children((!state.sidebar_hidden).then(|| {
-            resize_grip("sidebar-resize", state.sidebar_width, |state, width, dx| {
-                state.sidebar_width = clamp_sidebar(width + dx);
-            })
+            resize_grip(
+                "sidebar-resize",
+                state.sidebar_width,
+                |state: &mut State, width, dx| {
+                    state.sidebar_width = clamp_sidebar(width + dx);
+                },
+            )
             .pin(None, Some(0.0), Some(0.0), Some(0.0))
         }))
 }
@@ -896,21 +866,6 @@ fn new_project_zone(
         .border(1.0, border)
         .border_dash(4.0, 3.0)
         .children(highlight.map(|highlight| highlight.radius(radius)))
-}
-
-/// A strip along an edge that resizes what it borders, now `width` wide: `resize` takes the
-/// width a drag began at and how far right it has gone.
-pub(crate) fn resize_grip(key: &str, width: f32, resize: fn(&mut State, f32, f32)) -> El {
-    el().key(key.to_owned())
-        .w(RESIZE_GRIP)
-        .cursor(Cursor::ResizeColumn)
-        .on_drag(move |state: &mut State, drag: &mut Drag, tx: &mut Tx| {
-            if drag.phase == Phase::Down {
-                drag.data = width;
-            }
-            resize(state, drag.data, drag.dx);
-            tx.instant();
-        })
 }
 
 fn tab_menu(state: &State, index: usize) -> Option<PopupMenu> {
@@ -1027,7 +982,7 @@ fn tab_strip(
     let tabs = row()
         .h_full()
         .shrink()
-        .child(scrolling_tabs("tabs", shown, tabs))
+        .child(scrolling_tabs::<State>("tabs", shown, tabs))
         .children(hidden_attention);
     let new_tab = state.workspace.project().map(|_| {
         let new_tab = pill(theme, "new-tab".to_owned(), "+", false, None);
@@ -1368,7 +1323,7 @@ fn tray_bar(
             .px(8.0)
             .items_center()
             .fill(theme.card.alpha(opacity))
-            .child(scrolling_tabs("tray", shown, chips.collect()))
+            .child(scrolling_tabs::<State>("tray", shown, chips.collect()))
             .child(
                 command_help(
                     state,

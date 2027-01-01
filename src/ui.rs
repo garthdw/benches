@@ -2,10 +2,21 @@
 
 use benches_core::grid::Rgb;
 use rune::color::srgb_decode;
-use rune::{Color, ColorScheme, El, IntoTextStr, Span, Tx, el, row, text, tok};
+use rune::{
+    Color, ColorScheme, Cursor, Drag, El, IntoTextStr, Phase, Span, Tx, el, row, text, tok,
+};
 
 pub(crate) const PILL_RADIUS: f32 = 6.0;
 pub(crate) const PILL_PADDING: f32 = 10.0;
+
+/// How wide the strip along an edge is that resizes what it borders.
+const RESIZE_GRIP: f32 = 6.0;
+/// The sidebar's top padding too, so the traffic lights clear the first project.
+pub(crate) const TAB_STRIP_HEIGHT: f32 = 36.0;
+pub(crate) const TAB_MAX_WIDTH: f32 = 220.0;
+/// How far a digit's badge sticks out of its item: the gap between tabs, so the next can't cover it.
+pub(crate) const DIGIT_OVERHANG: f32 = 4.0;
+const SCROLL_FADE: f32 = 16.0;
 
 fn background_color(background: Rgb) -> Color {
     let [r, g, b] = [background.r, background.g, background.b]
@@ -170,4 +181,46 @@ pub(crate) fn keycap_in(theme: &tok::Theme, font: tok::TextStyle, hint: impl Int
 
 pub(crate) fn pane_key(session: u64) -> String {
     format!("pane-{session}")
+}
+
+/// Keeps `shown` on screen in a scrolling list, also when the list is resized.
+pub(crate) fn reveal_shown<S: 'static>(list: El, shown: Option<String>) -> El {
+    list.scroll_edge_fade(SCROLL_FADE)
+        .scroll_margin(SCROLL_FADE)
+        .on_layout_tx(move |_: &mut S, _, tx: &mut Tx| {
+            if let Some(shown) = &shown {
+                tx.scroll_into_view(shown.clone());
+            }
+            tx.live_only();
+        })
+}
+
+/// Tabs in a row, which scrolls when they don't fit, with `shown` kept on screen.
+pub(crate) fn scrolling_tabs<S: 'static>(key: &str, shown: Option<String>, tabs: Vec<El>) -> El {
+    let list = row()
+        .key(key.to_owned())
+        .h_full()
+        .shrink()
+        .gap(4.0)
+        // Room for the last tab's digit, which would be clipped.
+        .pr(DIGIT_OVERHANG)
+        .items_center()
+        .scroll_x()
+        .scroll_x_wheel(true);
+    reveal_shown::<S>(list, shown).children(tabs)
+}
+
+/// A strip along an edge that resizes what it borders, now `width` wide: `resize` takes the
+/// width a drag began at and how far right it has gone.
+pub(crate) fn resize_grip<S: 'static>(key: &str, width: f32, resize: fn(&mut S, f32, f32)) -> El {
+    el().key(key.to_owned())
+        .w(RESIZE_GRIP)
+        .cursor(Cursor::ResizeColumn)
+        .on_drag(move |state: &mut S, drag: &mut Drag, tx: &mut Tx| {
+            if drag.phase == Phase::Down {
+                drag.data = width;
+            }
+            resize(state, drag.data, drag.dx);
+            tx.instant();
+        })
 }

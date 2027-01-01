@@ -5,7 +5,7 @@ use std::time::Instant;
 
 use serde::{Deserialize, Serialize};
 
-use crate::panel::Dock;
+use crate::dock::Dock;
 use crate::split::{Edge, Layout};
 use benches_core::config::Side;
 use benches_core::grid::Grid;
