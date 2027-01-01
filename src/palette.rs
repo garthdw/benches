@@ -40,148 +40,143 @@ const INPUT_PADDING_Y: f32 = 6.0;
 const INPUT_WIDTH: f32 = PALETTE_WIDTH - 2.0 * PALETTE_PADDING;
 const INPUT_TEXT_WIDTH: f32 = INPUT_WIDTH - 2.0 * INPUT_PADDING_X;
 
-impl Palette {
-    fn loading_offset(&self) -> Option<f32> {
-        let since = self.loading_since?;
-        let elapsed = (self.loading_now - since).max(0.0);
-        let phase = 0.5 - 0.5 * (elapsed * std::f64::consts::TAU / LOADING_PERIOD_SECS).cos();
-        Some((phase as f32) * (INPUT_WIDTH - LOADING_BAR_WIDTH))
+fn loading_offset(palette: &Palette) -> Option<f32> {
+    let since = palette.loading_since?;
+    let elapsed = (palette.loading_now - since).max(0.0);
+    let phase = 0.5 - 0.5 * (elapsed * std::f64::consts::TAU / LOADING_PERIOD_SECS).cos();
+    Some((phase as f32) * (INPUT_WIDTH - LOADING_BAR_WIDTH))
+}
+
+pub(crate) fn visible_rows(state: &State) -> Vec<VisibleRow<'_>> {
+    state.palette.page.as_ref().map_or_else(Vec::new, |page| {
+        page.visible(state.palette.edit.text.trim())
+    })
+}
+
+/// The folders found for what is typed.
+pub(crate) fn found_folders(state: &State) -> Vec<&Path> {
+    let folders = &state.palette.folders;
+    let query = Query::of(&state.palette.edit.text).folder();
+    (folders.found.iter().flatten())
+        .filter(|_| query.is_some() && folders.query.as_deref() == query)
+        .map(PathBuf::as_path)
+        .collect()
+}
+
+/// `command` makes rows do what ⌘↵ would: run rows run in the tray, and rows that move the
+/// tab move the project.
+pub(crate) fn palette_rows(state: &State, command: bool) -> Rows {
+    let Rows { actions, ghost } = match Query::of(&state.palette.edit.text) {
+        Query::Shell(typed) => shell_rows(state, typed),
+        Query::Open(_) => Rows {
+            actions: (found_folders(state).into_iter())
+                .map(|folder| Action::Jump(folder.to_owned()))
+                .collect(),
+            ghost: None,
+        },
+        Query::Move(_) => Rows {
+            actions: move_rows(state),
+            ghost: None,
+        },
+        Query::Search(query) => Rows {
+            actions: palette_actions(
+                query,
+                (state.palette.prefix.query.as_ref()).zip(state.palette.prefix.found.as_ref()),
+                &found_folders(state),
+                state.here(),
+                &state.config,
+                &state.fleet.plugins.plugins(),
+            ),
+            ghost: None,
+        },
+    };
+    let actions = actions
+        .into_iter()
+        .map(|action| match action {
+            Action::Run(line) if command => Action::Tray(line),
+            Action::MoveTab(root) if command => Action::MoveProject(root),
+            action => action,
+        })
+        .collect();
+    Rows { actions, ghost }
+}
+
+/// The found folders that the tab can move to, or the project where it's the only one.
+fn move_rows(state: &State) -> Vec<Action> {
+    let Some(project) = state.workspace.project() else {
+        return Vec::new();
+    };
+    (found_folders(state).into_iter())
+        .filter(|folder| *folder != project.root)
+        .map(|folder| match project.tabs.len() {
+            0 | 1 => Action::MoveProject(folder.to_owned()),
+            _ => Action::MoveTab(folder.to_owned()),
+        })
+        .collect()
+}
+
+/// Why a `j ` or `m ` query has no rows, once that is known.
+fn folder_note(state: &State) -> Option<&'static str> {
+    let query = Query::of(&state.palette.edit.text);
+    let (Query::Open(folder) | Query::Move(folder)) = query else {
+        return None;
+    };
+    let moves = matches!(query, Query::Move(_));
+    let folders = &state.palette.folders;
+    if moves && state.workspace.project().is_none() {
+        Some("No project is open to move")
+    } else if folder.is_empty() {
+        Some(if moves {
+            "Type the name of a folder to move to"
+        } else {
+            "Type the name of a folder to open"
+        })
+    } else if folders.query.as_deref() == Some(folder)
+        && folders.found.is_some()
+        && folders.pending.is_none()
+        && palette_rows(state, false).actions.is_empty()
+    {
+        Some(if moves {
+            "No other folder found"
+        } else {
+            "No folder found"
+        })
+    } else {
+        None
     }
 }
 
-impl State {
-    pub(crate) fn visible_rows(&self) -> Vec<VisibleRow<'_>> {
-        self.palette
-            .page
-            .as_ref()
-            .map_or_else(Vec::new, |page| page.visible(self.palette.edit.text.trim()))
-    }
-
-    /// The folders found for what is typed.
-    pub(crate) fn found_folders(&self) -> Vec<&Path> {
-        let folders = &self.palette.folders;
-        let query = Query::of(&self.palette.edit.text).folder();
-        (folders.found.iter().flatten())
-            .filter(|_| query.is_some() && folders.query.as_deref() == query)
-            .map(PathBuf::as_path)
-            .collect()
-    }
-
-    /// `command` makes rows do what ⌘↵ would: run rows run in the tray, and rows that move the
-    /// tab move the project.
-    pub(crate) fn palette_rows(&self, command: bool) -> Rows {
-        let Rows { actions, ghost } = match Query::of(&self.palette.edit.text) {
-            Query::Shell(typed) => self.shell_rows(typed),
-            Query::Open(_) => Rows {
-                actions: (self.found_folders().into_iter())
-                    .map(|folder| Action::Jump(folder.to_owned()))
-                    .collect(),
-                ghost: None,
-            },
-            Query::Move(_) => Rows {
-                actions: self.move_rows(),
-                ghost: None,
-            },
-            Query::Search(query) => Rows {
-                actions: palette_actions(
-                    query,
-                    (self.palette.prefix.query.as_ref()).zip(self.palette.prefix.found.as_ref()),
-                    &self.found_folders(),
-                    self.here(),
-                    &self.config,
-                    &self.fleet.plugins.plugins(),
-                ),
-                ghost: None,
-            },
-        };
-        let actions = actions
-            .into_iter()
-            .map(|action| match action {
-                Action::Run(line) if command => Action::Tray(line),
-                Action::MoveTab(root) if command => Action::MoveProject(root),
-                action => action,
-            })
-            .collect();
-        Rows { actions, ghost }
-    }
-
-    /// The found folders that the tab can move to, or the project where it's the only one.
-    fn move_rows(&self) -> Vec<Action> {
-        let Some(project) = self.workspace.project() else {
-            return Vec::new();
-        };
-        (self.found_folders().into_iter())
-            .filter(|folder| *folder != project.root)
-            .map(|folder| match project.tabs.len() {
-                0 | 1 => Action::MoveProject(folder.to_owned()),
-                _ => Action::MoveTab(folder.to_owned()),
-            })
-            .collect()
-    }
-
-    /// Why a `j ` or `m ` query has no rows, once that is known.
-    fn folder_note(&self) -> Option<&'static str> {
-        let query = Query::of(&self.palette.edit.text);
-        let (Query::Open(folder) | Query::Move(folder)) = query else {
-            return None;
-        };
-        let moves = matches!(query, Query::Move(_));
-        let folders = &self.palette.folders;
-        if moves && self.workspace.project().is_none() {
-            Some("No project is open to move")
-        } else if folder.is_empty() {
-            Some(if moves {
-                "Type the name of a folder to move to"
-            } else {
-                "Type the name of a folder to open"
-            })
-        } else if folders.query.as_deref() == Some(folder)
-            && folders.found.is_some()
-            && folders.pending.is_none()
-            && self.palette_rows(false).actions.is_empty()
-        {
-            Some(if moves {
-                "No other folder found"
-            } else {
-                "No folder found"
-            })
-        } else {
-            None
-        }
-    }
-
-    /// The typed `!` command, then the history entries containing it, as run rows.
-    fn shell_rows(&self, typed: &str) -> Rows {
-        let command = typed.trim_end();
-        let history = &self.palette.history;
-        let prefixed = history.iter().filter(|entry| entry.starts_with(typed));
-        let contained = history
-            .iter()
-            .filter(|entry| !entry.starts_with(typed) && entry.contains(typed));
-        let mut suggested = prefixed
-            .chain(contained)
-            .map(String::as_str)
-            .filter(|entry| *entry != command)
-            .peekable();
-        let edit = &self.palette.edit;
-        // The suggestion follows neither a composition nor the input scrolling sideways.
-        let ghost = suggested
-            .peek()
-            .filter(|_| !typed.is_empty() && !edit.is_composing())
-            .and_then(|entry| history::single_line(entry))
-            .and_then(|line| Some(format!("{}{}", edit.text, line.strip_prefix(typed)?)))
-            .filter(|line| {
-                line.len() > edit.text.len()
-                    && rune::text::advance(line, tok::type_::BODY) <= INPUT_TEXT_WIDTH
-            });
-        let actions = (!command.is_empty())
-            .then_some(command)
-            .into_iter()
-            .chain(suggested.take(HISTORY_ROWS))
-            .map(|command| Action::Run(command.to_owned()))
-            .collect();
-        Rows { actions, ghost }
-    }
+/// The typed `!` command, then the history entries containing it, as run rows.
+fn shell_rows(state: &State, typed: &str) -> Rows {
+    let command = typed.trim_end();
+    let history = &state.palette.history;
+    let prefixed = history.iter().filter(|entry| entry.starts_with(typed));
+    let contained = history
+        .iter()
+        .filter(|entry| !entry.starts_with(typed) && entry.contains(typed));
+    let mut suggested = prefixed
+        .chain(contained)
+        .map(String::as_str)
+        .filter(|entry| *entry != command)
+        .peekable();
+    let edit = &state.palette.edit;
+    // The suggestion follows neither a composition nor the input scrolling sideways.
+    let ghost = suggested
+        .peek()
+        .filter(|_| !typed.is_empty() && !edit.is_composing())
+        .and_then(|entry| history::single_line(entry))
+        .and_then(|line| Some(format!("{}{}", edit.text, line.strip_prefix(typed)?)))
+        .filter(|line| {
+            line.len() > edit.text.len()
+                && rune::text::advance(line, tok::type_::BODY) <= INPUT_TEXT_WIDTH
+        });
+    let actions = (!command.is_empty())
+        .then_some(command)
+        .into_iter()
+        .chain(suggested.take(HISTORY_ROWS))
+        .map(|command| Action::Run(command.to_owned()))
+        .collect();
+    Rows { actions, ghost }
 }
 
 pub(crate) fn poll_history(state: &mut State) -> bool {
@@ -233,7 +228,7 @@ fn take_outcome(state: &mut State, result: anyhow::Result<Outcome>, tx: &mut Tx)
 }
 
 fn run_palette(state: &mut State, index: usize, tray: bool, tx: &mut Tx) {
-    let actions = state.palette_rows(tray).actions;
+    let actions = palette_rows(state, tray).actions;
     let Some(action) = actions.get(index.min(actions.len().saturating_sub(1))) else {
         return;
     };
@@ -346,7 +341,7 @@ pub(crate) fn poll_prefix(state: &mut State, now: f64, tx: &mut Tx) -> bool {
 
 /// Whether the key was one of the list's; typing edits the palette's input, which filters it.
 fn page_key(state: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
-    let last = state.visible_rows().len().saturating_sub(1);
+    let last = visible_rows(state).len().saturating_sub(1);
     match event.key {
         Key::Escape => state.palette.close(),
         Key::Up => state.palette.selected = state.palette.selected.min(last).saturating_sub(1),
@@ -360,7 +355,7 @@ fn page_key(state: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
 }
 
 fn open_page_row(state: &mut State, index: usize, alternative: bool, tx: &mut Tx) {
-    let rows = state.visible_rows();
+    let rows = visible_rows(state);
     let Some(row) = rows.get(index).map(|visible| visible.row) else {
         return;
     };
@@ -390,7 +385,7 @@ fn palette_key(state: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     if state.palette.page.is_some() {
         return page_key(state, event, tx);
     }
-    let rows = state.palette_rows(event.mods.cmd);
+    let rows = palette_rows(state, event.mods.cmd);
     let last = rows.actions.len().saturating_sub(1);
     match (&event.key, Query::of(&state.palette.edit.text)) {
         (Key::Escape, _) => state.palette.close(),
@@ -547,13 +542,13 @@ pub(crate) fn view(state: &State, theme: &tok::Theme, accent: Color) -> Option<E
         pill_spans(theme, key, label, false, marker, spans).child(spacer())
     };
     state.palette.open.then(|| {
-        let rows = state.palette_rows(state.command_held);
+        let rows = palette_rows(state, state.command_held);
         let plugins = state.fleet.plugins.plugins();
         let (return_key, command_return) = (chord_hint("enter"), chord_hint("mod+enter"));
         let elements: Vec<El> = if let Some(busy) = &state.palette.busy {
             vec![row_label("palette-0".to_owned(), &busy.label, None, Vec::new()).w_full()]
         } else if let Some(page) = &state.palette.page {
-            let visible = state.visible_rows();
+            let visible = visible_rows(state);
             let selected = state.palette.selected.min(visible.len().saturating_sub(1));
             let placeholder = page.pending.is_some().then(|| {
                 row_label("palette-0".to_owned(), &page.loading, None, Vec::new()).w_full()
@@ -695,7 +690,7 @@ pub(crate) fn view(state: &State, theme: &tok::Theme, accent: Color) -> Option<E
                                     .py(INPUT_PADDING_Y)
                                     .inert()
                             }))
-                            .children(state.palette.loading_offset().map(|left| {
+                            .children(loading_offset(&state.palette).map(|left| {
                                 el().key("palette-loading")
                                     .pin(Some(0.0), None, Some(0.0), Some(0.0))
                                     .h(LOADING_BAR_HEIGHT)
@@ -716,7 +711,7 @@ pub(crate) fn view(state: &State, theme: &tok::Theme, accent: Color) -> Option<E
                             .px(10.0)
                             .py(4.0)
                     }))
-                    .children(state.folder_note().map(|note| {
+                    .children(folder_note(state).map(|note| {
                         text(note)
                             .key("palette-note")
                             .color(theme.text_secondary)
@@ -1084,7 +1079,7 @@ mod tests {
     #[test]
     fn j_opens_the_folder_found_and_offers_nothing_else() {
         let mut runtime = folder_runtime("j other", "/dev/other");
-        let rows = runtime.state.palette_rows(false).actions;
+        let rows = palette_rows(&runtime.state, false).actions;
         assert_eq!(rows, [Action::Jump(PathBuf::from("/dev/other"))]);
         press(&mut runtime, Key::Enter, Mods::default());
         let project = runtime.state.workspace.project().unwrap();
@@ -1092,7 +1087,7 @@ mod tests {
 
         let mut runtime = palette_runtime();
         press(&mut runtime, Key::Text("j site".into()), Mods::default());
-        assert!(runtime.state.palette_rows(false).actions.is_empty());
+        assert!(palette_rows(&runtime.state, false).actions.is_empty());
         press(&mut runtime, Key::Enter, Mods::default());
         assert!(runtime.state.palette.open);
     }
@@ -1100,7 +1095,7 @@ mod tests {
     #[test]
     fn m_moves_the_tab_to_the_folder_found() {
         let mut runtime = folder_runtime("m other", "/dev/other");
-        let rows = runtime.state.palette_rows(false).actions;
+        let rows = palette_rows(&runtime.state, false).actions;
         assert_eq!(rows, [Action::MoveTab(PathBuf::from("/dev/other"))]);
         let session = runtime.state.session().unwrap().id();
         press(&mut runtime, Key::Enter, Mods::default());
@@ -1148,7 +1143,7 @@ mod tests {
         for mods in [Mods::default(), command()] {
             let mut runtime = folder_runtime("m other", "/dev/other");
             runtime.state.workspace.projects[0].tabs.truncate(1);
-            let rows = runtime.state.palette_rows(false).actions;
+            let rows = palette_rows(&runtime.state, false).actions;
             assert_eq!(rows, [Action::MoveProject(PathBuf::from("/dev/other"))]);
             press(&mut runtime, Key::Enter, mods);
             let workspace = &runtime.state.workspace;
@@ -1163,13 +1158,13 @@ mod tests {
         press(&mut runtime, Key::Text("m ".into()), Mods::default());
         assert!(runtime.find("palette-note").is_some());
         press(&mut runtime, Key::Text("site".into()), Mods::default());
-        assert!(runtime.state.palette_rows(false).actions.is_empty());
+        assert!(palette_rows(&runtime.state, false).actions.is_empty());
         press(&mut runtime, Key::Enter, Mods::default());
         assert!(runtime.state.palette.open);
         assert_eq!(runtime.state.workspace.projects[0].tabs.len(), 3);
         // The project's own folder is nowhere to move to.
         let runtime = folder_runtime("m benches", "/dev/benches");
-        assert!(runtime.state.palette_rows(false).actions.is_empty());
+        assert!(palette_rows(&runtime.state, false).actions.is_empty());
     }
 
     #[test]
@@ -1336,9 +1331,7 @@ mod tests {
 
     /// The names the visible folder rows show.
     fn names(runtime: &Runtime<State>) -> Vec<String> {
-        runtime
-            .state
-            .visible_rows()
+        visible_rows(&runtime.state)
             .iter()
             .map(|visible| visible.row.label.split_once("  ").unwrap().0.to_owned())
             .collect()
@@ -1374,7 +1367,7 @@ mod tests {
         runtime.invalidate();
         runtime.frame(0.0);
         assert_eq!(
-            runtime.state.palette_rows(false).actions[0],
+            palette_rows(&runtime.state, false).actions[0],
             Action::Jump(PathBuf::from("/dev/site"))
         );
         assert!(runtime.find("palette-alternative").is_none());
@@ -1456,7 +1449,7 @@ mod tests {
     }
 
     fn page_labels(runtime: &Runtime<State>) -> Vec<String> {
-        let visible = runtime.state.visible_rows();
+        let visible = visible_rows(&runtime.state);
         visible
             .iter()
             .map(|shown| shown.row.label.clone())
@@ -1480,7 +1473,7 @@ mod tests {
         let mut runtime = palette_runtime();
         runtime.state.palette.page = Some(Page::loaded(vec![page_row("redesign", &[])]));
         press(&mut runtime, Key::Text("rdsn".into()), Mods::default());
-        assert_eq!(runtime.state.visible_rows()[0].positions, [0, 2, 4, 7]);
+        assert_eq!(visible_rows(&runtime.state)[0].positions, [0, 2, 4, 7]);
     }
 
     #[test]
@@ -1574,7 +1567,7 @@ mod tests {
         press(&mut runtime, Key::Text("sit".into()), Mods::default());
         runtime.state.palette.folders.query = Some("si".to_owned());
         runtime.state.palette.folders.found = Some(vec![PathBuf::from("/dev/site")]);
-        assert!(runtime.state.found_folders().is_empty());
+        assert!(found_folders(&runtime.state).is_empty());
     }
 
     #[test]
@@ -1671,7 +1664,7 @@ mod tests {
     }
 
     fn rows(runtime: &Runtime<State>) -> Vec<Action> {
-        runtime.state.palette_rows(false).actions
+        palette_rows(&runtime.state, false).actions
     }
 
     #[test]
@@ -1826,14 +1819,12 @@ mod tests {
         let mut runtime = history_runtime();
         press(&mut runtime, Key::Text("!ls".into()), Mods::default());
         assert_eq!(
-            runtime.state.palette_rows(true).actions,
+            palette_rows(&runtime.state, true).actions,
             [Action::Tray("ls".to_owned())]
         );
         runtime.state.palette.edit = TextEdit::new("ls");
         let runs = |tray| -> Vec<Action> {
-            runtime
-                .state
-                .palette_rows(tray)
+            palette_rows(&runtime.state, tray)
                 .actions
                 .into_iter()
                 .filter(|action| matches!(action, Action::Run(_) | Action::Tray(_)))
@@ -2032,7 +2023,7 @@ mod tests {
         let mut tx = Tx::default();
         assert!(!state.palette.is_loading());
         assert!(!poll_loading(state, 1.0, &mut tx));
-        assert_eq!(state.palette.loading_offset(), None);
+        assert_eq!(loading_offset(&state.palette), None);
 
         let (_sender, receiver) = mpsc::channel();
         runtime.state.palette.prefix.pending = Some(receiver);
@@ -2044,18 +2035,18 @@ mod tests {
         assert!(bar_start < track_x, "bar starts on the left");
 
         runtime.frame(LOADING_PERIOD_SECS / 2.0);
-        let half = runtime.state.palette.loading_offset().unwrap();
+        let half = loading_offset(&runtime.state.palette).unwrap();
         assert!((half - (INPUT_WIDTH - LOADING_BAR_WIDTH)).abs() < 0.01);
         let (bar_mid, _) = runtime.find("palette-loading-bar").unwrap();
         assert!(bar_mid > track_x, "bar phases across to the right");
 
         runtime.frame(LOADING_PERIOD_SECS / 2.0);
-        let full = runtime.state.palette.loading_offset().unwrap();
+        let full = loading_offset(&runtime.state.palette).unwrap();
         assert!(full.abs() < 0.01);
 
         runtime.state.palette.prefix.pending = None;
         runtime.frame(0.1);
-        assert_eq!(runtime.state.palette.loading_offset(), None);
+        assert_eq!(loading_offset(&runtime.state.palette), None);
         assert!(runtime.find("palette-loading").is_none());
         assert!(!poll_loading(&mut runtime.state, 3.1, &mut tx));
     }

@@ -575,7 +575,6 @@ pub fn pressed(binding: &str, event: &KeyEvent, tx: &Tx) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::commands::run_shortcut;
     use crate::state::State;
 
     const PLATFORMS: [KeyPlatform; 2] = [KeyPlatform::Mac, KeyPlatform::Linux];
@@ -648,20 +647,6 @@ mod tests {
                 .collect(),
             ..crate::state::default_config()
         }
-    }
-
-    #[test]
-    fn a_configured_chord_replaces_a_commands_default() {
-        let mut state = crate::test_support::workspace_state();
-        let default = Command::ToggleSidebar.chord(&state.config).unwrap();
-        state.config = with_keys(&[("toggle_sidebar", "mod+alt+y")]);
-        let mut press = |chord: &str| {
-            let event = crate::test_support::chord_event(chord);
-            run_shortcut(&mut state, &event, &mut Tx::default())
-        };
-        assert!(!press(&default.to_string()));
-        assert!(press("mod+alt+y"));
-        assert!(state.sidebar_hidden);
     }
 
     #[test]

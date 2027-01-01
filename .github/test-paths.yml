@@ -33,6 +33,7 @@ macos:
   - crates/benches-core/src/terminal_input.rs
   - src/actions.rs
   - src/app.rs
+  - src/commands.rs
   - src/input.rs
   - src/keymap.rs
   - src/secure_input.rs

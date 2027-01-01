@@ -360,6 +360,7 @@ pub(crate) mod tests {
     use crate::commands::run_effects;
     use crate::contributions::*;
     use crate::keymap::Command;
+    use crate::palette::{found_folders, palette_rows, visible_rows};
     use crate::palette_state::palette_actions;
     use crate::test_support::*;
     use crate::workspace::Workspace;
@@ -721,7 +722,7 @@ esac"#;
     }
 
     fn shown_labels(runtime: &Runtime<State>) -> Vec<String> {
-        let actions = runtime.state.palette_rows(false).actions;
+        let actions = palette_rows(&runtime.state, false).actions;
         actions.iter().map(label).collect()
     }
 
@@ -783,7 +784,7 @@ esac"#;
                 "Run “rec d”",
             ]
         );
-        let first = &runtime.state.palette_rows(false).actions[0];
+        let first = &palette_rows(&runtime.state, false).actions[0];
         let shown = label(first);
         assert_eq!(first.matched(&shown, "rec d"), [0]);
 
@@ -823,7 +824,7 @@ esac"#;
         });
         assert_eq!(queries(&dir), ["al"]);
         assert_eq!(
-            runtime.state.visible_rows().len(),
+            visible_rows(&runtime.state).len(),
             2,
             "unfiltered by the host"
         );
@@ -865,9 +866,9 @@ printf '{{"id":%s,"subjects":[{{"folder":{{"path":"/dev"}}}},{{"folder":{{"path"
         runtime.state.fleet.plugins.set_plugins(plugins);
         press(&mut runtime, Key::Text("site".into()), Mods::default());
         frame_until(&mut runtime, "both sources' folders", |runtime| {
-            runtime.state.found_folders().len() == 3
+            found_folders(&runtime.state).len() == 3
         });
-        let actions = runtime.state.palette_rows(false).actions;
+        let actions = palette_rows(&runtime.state, false).actions;
         let folders: Vec<&Action> = (actions.iter())
             .filter(|action| matches!(action, Action::Jump(_)))
             .collect();
@@ -1031,7 +1032,7 @@ printf '{{"id":%s,"subjects":[{{"folder":{{"path":"/dev"}}}},{{"folder":{{"path"
         let (dir, mut runtime) = plugin_runtime();
         let query = r#"just test "a b" $HOME {project.name}"#;
         press(&mut runtime, Key::Text(query.into()), Mods::default());
-        let row = runtime.state.palette_rows(false).actions[0].clone();
+        let row = palette_rows(&runtime.state, false).actions[0].clone();
         let shown = label(&row);
         assert_eq!(shown, format!("Run “{query}”"));
         assert!(row.matched(&shown, query).is_empty());
@@ -1232,7 +1233,7 @@ printf '{{"id":%s,"subjects":[{{"folder":{{"path":"/dev"}}}},{{"folder":{{"path"
         assert_eq!(runtime.state.palette.edit.text, "wt ");
         assert_eq!(runtime.state.palette.edit.range(), (3, 3));
         press(&mut runtime, Key::Text("feature-x".into()), Mods::default());
-        let actions = runtime.state.palette_rows(false).actions;
+        let actions = palette_rows(&runtime.state, false).actions;
         assert_eq!(label(&actions[0]), "Create worktree “feature-x”");
     }
 

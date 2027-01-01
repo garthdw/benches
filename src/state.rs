@@ -535,3 +535,50 @@ impl Confirm {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use benches_platform::SECURE_INPUT_SUPPORTED;
+
+    use super::*;
+    use crate::workspace::Project;
+
+    fn focused_state() -> State {
+        let mut state = State::default();
+        let tab = Tab::new("shell", Session::fixture(Grid::default()));
+        (state.workspace).add_project(Project::new("/fixture".into(), vec![tab]));
+        state.workspace.set_window_focused(true);
+        state
+    }
+
+    #[test]
+    fn a_password_prompt_turns_secure_input_on_until_it_ends() {
+        let mut state = focused_state();
+        let password = Grid {
+            password_input: true,
+            ..Grid::default()
+        };
+        state.session().unwrap().publish_fixture(password);
+        assert!(state.secure_input_wanted());
+        assert_eq!(state.sync_secure_input(), SECURE_INPUT_SUPPORTED);
+        assert_eq!(state.secure_input.enabled, SECURE_INPUT_SUPPORTED);
+        state.session().unwrap().publish_fixture(Grid::default());
+        assert!(!state.secure_input_wanted());
+        assert_eq!(state.sync_secure_input(), SECURE_INPUT_SUPPORTED);
+        assert!(!state.secure_input.enabled);
+    }
+
+    #[test]
+    fn auto_secure_input_can_be_turned_off() {
+        let mut state = focused_state();
+        state.config.auto_secure_input = false;
+        let password = Grid {
+            password_input: true,
+            ..Grid::default()
+        };
+        state.session().unwrap().publish_fixture(password);
+        assert!(!state.secure_input_wanted());
+        assert!(!state.sync_secure_input());
+        assert!(!state.secure_input.enabled);
+    }
+}

@@ -214,3 +214,50 @@ fn run_effect(state: &mut State, effect: &Effect, tx: &mut Tx) -> Result<()> {
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use benches_platform::SECURE_INPUT_SUPPORTED;
+
+    use super::*;
+    use crate::actions::open_tab;
+    use crate::test_support::{chord_event, workspace_state};
+
+    #[test]
+    fn a_configured_chord_replaces_a_commands_default() {
+        let mut state = workspace_state();
+        let default = Command::ToggleSidebar.chord(&state.config).unwrap();
+        state.config.keys = [("toggle_sidebar".to_owned(), "mod+alt+y".to_owned())].into();
+        let mut press = |chord: &str| {
+            let event = chord_event(chord);
+            run_shortcut(&mut state, &event, &mut Tx::default())
+        };
+        assert!(!press(&default.to_string()));
+        assert!(press("mod+alt+y"));
+        assert!(state.sidebar_hidden);
+    }
+
+    #[test]
+    fn the_manual_toggle_survives_tabs_but_not_losing_focus() {
+        let mut state = workspace_state();
+        state.workspace.set_window_focused(true);
+        let mut tx = Tx::default();
+        run_command(&mut state, Command::ToggleSecureInput, &mut tx);
+        assert!(state.secure_input_wanted());
+        assert_eq!(state.secure_input.enabled, SECURE_INPUT_SUPPORTED);
+        open_tab(&mut state, "other", Some("cat"), None);
+        assert!(state.secure_input_wanted());
+        assert!(!state.sync_secure_input());
+        assert_eq!(state.secure_input.enabled, SECURE_INPUT_SUPPORTED);
+        state.workspace.set_window_focused(false);
+        assert!(!state.secure_input_wanted());
+        assert_eq!(state.sync_secure_input(), SECURE_INPUT_SUPPORTED);
+        assert!(!state.secure_input.enabled);
+        state.workspace.set_window_focused(true);
+        assert!(state.secure_input_wanted());
+        assert_eq!(state.sync_secure_input(), SECURE_INPUT_SUPPORTED);
+        run_command(&mut state, Command::ToggleSecureInput, &mut tx);
+        assert!(!state.secure_input_wanted());
+        assert!(!state.secure_input.enabled);
+    }
+}
