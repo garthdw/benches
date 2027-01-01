@@ -101,17 +101,15 @@ version = "0.8.0"
 dependencies = [
  "anyhow",
  "benches-core",
- "benches-font",
  "benches-model",
  "benches-platform",
  "benches-plugin",
  "benches-render",
+ "benches-settings",
  "benches-widgets",
  "libc",
  "nix",
  "rune",
- "rune-kit",
- "serde",
  "serde_json",
  "tempfile",
  "toml",
@@ -235,6 +233,25 @@ dependencies = [
  "bytemuck",
  "crossbeam-channel",
  "rune",
+]
+
+[[package]]
+name = "benches-settings"
+version = "0.8.0"
+dependencies = [
+ "anyhow",
+ "benches-core",
+ "benches-font",
+ "benches-model",
+ "benches-platform",
+ "benches-plugin",
+ "benches-widgets",
+ "rune",
+ "rune-kit",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "toml",
 ]
 
 [[package]]

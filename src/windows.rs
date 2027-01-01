@@ -4,13 +4,13 @@ use rune::{CloseResponse, QuitReason, QuitResponse, Tx, WakeKey, WindowSpec};
 
 use crate::actions::{dismiss_confirms, push_confirm, save_layout};
 use crate::plugins::load_plugins;
-use crate::settings::settings_app;
 use benches_core::LogErr;
 use benches_core::config::Config;
 use benches_model::fleet::{Destination, MAIN_WINDOW, NewWindow, WindowId};
 use benches_model::keymap::check_keys;
 use benches_model::state::{Arriving, Confirm, ReloadToast, State, default_config};
 use benches_model::workspace::{Project, Slot};
+use benches_settings::settings_app;
 use benches_widgets::ui::match_color_scheme;
 
 const TEAR_OFF_DISTANCE: f32 = 48.0;

@@ -667,7 +667,7 @@ struct PluginEntry {
 }
 
 #[derive(Default)]
-pub(crate) struct Settings {
+pub struct Settings {
     page: Page,
     fields: Vec<Field>,
     plugins: Vec<PluginEntry>,
@@ -967,7 +967,7 @@ impl Settings {
 }
 
 /// The settings window's app, reading and writing the user's files in `paths`.
-pub(crate) fn settings_app(paths: Option<Paths>, fleet: Fleet, window: WindowId) -> App<Settings> {
+pub fn settings_app(paths: Option<Paths>, fleet: Fleet, window: WindowId) -> App<Settings> {
     App::new(AppSpec::<Settings> {
         scenes: SCENES,
         setup: Some(|state, waker| {
@@ -1891,7 +1891,7 @@ const SCENES: &[Scene] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support::{self, chord_event, second_window, settle};
+    use benches_model::test_support::{self, chord_event, settle};
     use rune::{Env, Runtime};
     use serde_json::Value;
 
@@ -2160,19 +2160,16 @@ mod tests {
     fn a_change_reaches_the_other_windows_and_theirs_reach_this_one() {
         let (_root, mut runtime) = open_on("");
         let fleet = runtime.state.fleet.clone();
-        fleet.windows.on_flash(1, || {});
-        let mut window = second_window(&fleet, 1);
+        let other = 1;
+        fleet.windows.register(other, Arc::new(|| {}));
         type_in(&mut runtime, "jump-command", "j");
-        window.frame(1.0);
-        assert_eq!(window.state.config.jump_command.as_deref(), Some("j"));
+        let taken = fleet.config.take_config(other).unwrap();
+        assert_eq!(taken.jump_command.as_deref(), Some("j"));
 
-        window.state.paths = runtime.state.paths.clone();
-        std::fs::write(
-            window.state.paths.as_ref().unwrap().config(),
-            "jump-command = \"z\"\n",
-        )
-        .unwrap();
-        window.update(crate::windows::reload_config);
+        let paths = runtime.state.paths.clone().unwrap();
+        std::fs::write(paths.config(), "jump-command = \"z\"\n").unwrap();
+        let (reloaded, _) = load_config(Some(&paths));
+        fleet.config.share_config(other, &reloaded);
         runtime.frame(1.0);
         let field = &runtime.state.fields[index(&runtime, "jump-command")];
         assert_eq!(field.value(), "z");

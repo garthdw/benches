@@ -35,11 +35,11 @@ macos:
   - crates/benches-model/src/secure_input.rs
   - crates/benches-model/src/state.rs
   - crates/benches-model/src/test_support.rs
+  - crates/benches-settings/src/settings.rs
   - src/actions.rs
   - src/app.rs
   - src/commands.rs
   - src/input.rs
-  - src/settings.rs
   # Their tests run on CoreText, Metal and macOS's processes and shell.
   - crates/benches-core/src/session.rs
   - crates/benches-font/assets/**

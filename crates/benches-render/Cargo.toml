@@ -17,6 +17,10 @@ anyhow.workspace = true
 bytemuck.workspace = true
 crossbeam-channel.workspace = true
 
+[features]
+# The swash font backend on macOS, in place of CoreText.
+swash = ["benches-font/swash"]
+
 [dev-dependencies]
 benches-core = { workspace = true, features = ["test-support"] }
 benches-font = { workspace = true, features = ["test-support"] }
