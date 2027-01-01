@@ -22,13 +22,13 @@ use serde_json::Value;
 
 use crate::actions::{move_project, open_project, open_tab, open_tray};
 use crate::app::run_command;
+use crate::dock::panels_of;
 use crate::jump;
 use crate::keymap::Command;
 use crate::palette::{
     Action, Outcome, Page, PageRow, RowAction, open_page, open_palette_with, rank_page, show_error,
     start_busy,
 };
-use crate::panel::panels_of;
 use crate::state::State;
 use crate::work::{CancelOnDrop, spawn_waking};
 use crate::workspace::{Project, Workspace};

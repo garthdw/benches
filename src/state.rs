@@ -13,10 +13,10 @@ use benches_core::session::{Retarget, Session};
 use benches_platform::Link;
 use rune::{ColorScheme, KeyPlatform, Live, TextEdit, Waker, WindowPlacement};
 
+use crate::dock::DOCK_WIDTH;
 use crate::fleet::{Fleet, MAIN_WINDOW, WindowId};
 use crate::keymap::{ShortcutHint, check_keys};
 use crate::palette::Palette;
-use crate::panel::DOCK_WIDTH;
 use crate::render::TerminalSource;
 use crate::reorder::{List, Reorder};
 use crate::secure_input::SecureInput;

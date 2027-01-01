@@ -1,6 +1,7 @@
 mod actions;
 mod app;
 mod cli;
+mod dock;
 mod drag;
 mod find;
 mod fleet;

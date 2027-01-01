@@ -107,7 +107,7 @@ flowchart TB
 
 Benches looks for a plugin's executable in its folder, then beside the Benches executable (`Contents/MacOS`, `PREFIX/bin` or `target/debug`), then on the login shell's `PATH`.
 
-**`panel.rs`** draws a plugin's panels in a dock beside the terminals:
+**`dock.rs`** holds a project's open panels and what their plugins sent, and **`panel.rs`** opens them and draws them in a dock beside the terminals:
 
 - Each `Project` has a `Dock`, so its panels close with it, and move with it to another window as its tabs do. Dropping an `OpenPanel` tells the plugin, off the UI thread.
 - `poll` takes what the plugins pushed from each panel's `PanelFeed`, and opens a panel again after **Reload config**, or after its project moves to another folder.

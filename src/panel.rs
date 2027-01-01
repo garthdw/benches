@@ -3,296 +3,37 @@
 
 use std::borrow::Cow;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, mpsc};
+use std::sync::Arc;
 
 use anyhow::{Result, anyhow, bail};
 use benches_core::LogErr;
-use benches_core::plugins::{self, PanelFeed, Plugin};
+use benches_core::plugins;
 use benches_core::process::Cancel;
 use benches_plugin::{
-    Answer, Context, Effect, Enter, Method, PanelButton, PanelRow, PanelSection, PanelView,
-    ProjectInfo, Request, Response, Tone,
+    Context, Enter, Method, PanelButton, PanelRow, PanelSection, ProjectInfo, Request, Tone,
 };
 use rune::{
-    Color, Cx, El, GrowthSpec, Key, KeyEvent, Mods, ScrollSpec, Tx, Waker, col, el, row, text, tok,
+    Color, Cx, El, GrowthSpec, Key, KeyEvent, Mods, ScrollSpec, Tx, col, el, row, text, tok,
 };
 use serde_json::Value;
 
+use crate::dock::{
+    DOCK_WIDTHS, Dock, Line, OpenPanel, PanelToggle, RowName, clamp_dock, panels_of, tab_key,
+};
 use crate::palette::show_error;
 use crate::plugins::{context, run_effects};
 use crate::state::State;
-use crate::ui::{danger, reactive, success, tab_pill, warning};
-use crate::view::{TAB_MAX_WIDTH, TAB_STRIP_HEIGHT, resize_grip, scrolling_tabs};
-use crate::work::{spawn_waking, try_answer};
+use crate::ui::{
+    TAB_MAX_WIDTH, TAB_STRIP_HEIGHT, danger, reactive, resize_grip, scrolling_tabs, success,
+    tab_pill, warning,
+};
+use crate::work::spawn_waking;
 use benches_core::session::Retarget;
 
-pub(crate) const DOCK_WIDTH: f32 = 320.0;
-const DOCK_WIDTHS: (f32, f32) = (240.0, 1200.0);
 /// The width the dock leaves the terminals in a narrow window, while it can.
 const TERMINALS_MIN_WIDTH: f32 = 320.0;
 const LINE_HEIGHT: f32 = 26.0;
 const PADDING: f32 = 12.0;
-
-/// A panel a plugin declares, which its command toggles.
-#[derive(Clone, Debug, PartialEq)]
-pub(crate) struct PanelToggle {
-    pub(crate) plugin: String,
-    pub(crate) contribution: String,
-    pub(crate) title: String,
-}
-
-impl PanelToggle {
-    /// Whether `other` is the same panel, whose title a reload may have changed.
-    fn is(&self, other: &Self) -> bool {
-        (&self.plugin, &self.contribution) == (&other.plugin, &other.contribution)
-    }
-}
-
-/// A project's open panels, one of which shows.
-#[derive(Default)]
-pub(crate) struct Dock {
-    panels: Vec<OpenPanel>,
-    /// Always a panel's index, unless there are none.
-    shown: usize,
-}
-
-impl Dock {
-    pub(crate) fn is_empty(&self) -> bool {
-        self.panels.is_empty()
-    }
-
-    fn shown(&self) -> Option<&OpenPanel> {
-        self.panels.get(self.shown)
-    }
-
-    /// The element of the shown panel's tab, which only several panels have.
-    pub(crate) fn shown_tab(&self) -> Option<String> {
-        (self.panels.len() > 1).then(|| tab_key(self.shown))
-    }
-
-    fn shown_mut(&mut self) -> Option<&mut OpenPanel> {
-        self.panels.get_mut(self.shown)
-    }
-
-    fn position(&self, toggle: &PanelToggle) -> Option<usize> {
-        self.panels.iter().position(|panel| panel.toggle.is(toggle))
-    }
-
-    fn close(&mut self, index: usize) {
-        if index < self.panels.len() {
-            self.panels.remove(index);
-        }
-        if index < self.shown {
-            self.shown -= 1;
-        }
-        self.shown = self.shown.min(self.panels.len().saturating_sub(1));
-    }
-
-    /// Takes in the panels of another dock for the same folder, besides those already here.
-    pub(crate) fn merge(&mut self, other: Self) {
-        for panel in other.panels {
-            if self.position(&panel.toggle).is_none() {
-                self.panels.push(panel);
-            }
-        }
-    }
-
-    /// Wakes the window `waker` wakes from now on, as the project moved to it.
-    pub(crate) fn retarget(&self, waker: &Waker) {
-        for panel in &self.panels {
-            panel.retarget.set(waker.clone());
-        }
-    }
-}
-
-type Opening = mpsc::Receiver<Result<(PanelFeed, Response)>>;
-
-struct OpenPanel {
-    toggle: PanelToggle,
-    /// The folder the panel was opened for, so it opens again when its project moves.
-    root: PathBuf,
-    /// Wakes the window showing the panel, which changes when its project moves to another.
-    retarget: Retarget,
-    /// The `open` request's id, which names the panel to its plugin.
-    id: u64,
-    /// The plugins as loaded when the panel opened, which it is closed through.
-    plugins: Arc<Vec<Plugin>>,
-    /// The panel's plugin, by its index in `plugins`.
-    plugin: usize,
-    /// The plugin's answer to the `open`, until it comes.
-    opening: Option<Opening>,
-    feed: Option<PanelFeed>,
-    view: Option<PanelView>,
-    /// The view's section titles and rows in order, each with its element key, which the panel
-    /// lays out only near the visible part of.
-    lines: Vec<(Line, String)>,
-    /// Changes with `lines`, so that Rune only compares every row's key when it does.
-    lines_version: u64,
-    /// Why the last update or call failed.
-    error: Option<String>,
-    /// Why the panel can't go on until it opens again.
-    ended: Option<String>,
-    selected: Option<RowName>,
-    /// Where the selected row is in its section, or was before it went, which the arrows go on
-    /// from.
-    selected_at: usize,
-    /// What each row's or button's invoke answers with, once it does.
-    calls: Vec<mpsc::Receiver<Result<Response>>>,
-}
-
-/// What a row is known by, which holds across views as its place doesn't.
-#[derive(Clone, Debug, PartialEq)]
-struct RowName {
-    /// The section's id.
-    section: String,
-    key: String,
-}
-
-impl RowName {
-    fn of(section: &PanelSection, row: &PanelRow) -> Self {
-        Self {
-            section: section.id.clone(),
-            key: row.key.clone(),
-        }
-    }
-
-    /// The row's element key. The length keeps apart names that would join up the same.
-    fn element(&self) -> String {
-        let Self { section, key } = self;
-        format!("panel-row-{}-{section}-{key}", section.len())
-    }
-}
-
-/// A line of a panel's list.
-#[derive(Clone, Copy, Debug, PartialEq)]
-enum Line {
-    /// The title of the section at this index.
-    Title(usize),
-    /// A section's row, by their indices.
-    Row(usize, usize),
-}
-
-impl OpenPanel {
-    /// The row `name` names, and where it is in its section.
-    fn find(&self, name: &RowName) -> Option<(usize, &PanelRow)> {
-        let mut sections = self.view.as_ref()?.sections.iter();
-        let section = sections.find(|section| section.id == name.section)?;
-        let mut rows = section.rows.iter().enumerate();
-        rows.find(|(_, row)| row.key == name.key)
-    }
-
-    /// The row before or after the selected one, or after the place it went from, and the last or
-    /// first without one.
-    fn next(&self, back: bool) -> Option<RowName> {
-        let sections = self.view.iter().flat_map(|view| &view.sections);
-        let rows: Vec<_> = sections
-            .flat_map(|section| section.rows.iter().map(move |row| (section, row)))
-            .collect();
-        let last = rows.len().checked_sub(1)?;
-        let place = self.selected.as_ref().and_then(|name| {
-            let is_in = |(section, _): &(&PanelSection, &PanelRow)| section.id == name.section;
-            let start = rows.iter().position(is_in)?;
-            let count = rows.iter().copied().filter(is_in).count();
-            Some((name, start + self.selected_at.min(count)))
-        });
-        let next = match place {
-            None if back => last,
-            None => 0,
-            Some((_, at)) if back => at.checked_sub(1)?,
-            Some((name, at)) if self.find(name).is_some() => at + 1,
-            // The row after one that went is in its place.
-            Some((_, at)) => at.min(last),
-        };
-        rows.get(next)
-            .map(|(section, row)| RowName::of(section, row))
-    }
-
-    /// Takes what the plugin answered and pushed, adding the effects it asked for to `effects`.
-    /// Whether the panel looks different.
-    fn poll(&mut self, effects: &mut Vec<Effect>) -> bool {
-        let mut changed = false;
-        if let Some(answer) = self.opening.as_ref().and_then(try_answer) {
-            self.opening = None;
-            changed = true;
-            match answer {
-                Ok((feed, response)) => {
-                    self.feed = Some(feed);
-                    self.answered(Ok(response), effects);
-                }
-                Err(error) => self.ended = Some(format!("It didn't open: {error:#}")),
-            }
-        }
-        if let Some(feed) = &mut self.feed {
-            let change = feed.update(&mut self.view);
-            if change.changed {
-                self.lines = lines(self.view.as_ref());
-                self.lines_version += 1;
-                let found = self.selected.as_ref().and_then(|name| self.find(name));
-                if let Some((at, _)) = found {
-                    self.selected_at = at;
-                }
-                self.error = None;
-            }
-            changed |= change.changed || change.error.is_some() || change.ended.is_some();
-            self.error = change.error.or(self.error.take());
-            if let Some(why) = change.ended {
-                self.ended = Some(format!("It stopped: {why}"));
-            }
-        }
-        for call in std::mem::take(&mut self.calls) {
-            match try_answer(&call) {
-                None => self.calls.push(call),
-                Some(answer) => {
-                    changed = true;
-                    self.answered(answer, effects);
-                }
-            }
-        }
-        changed
-    }
-
-    fn answered(&mut self, response: Result<Response>, effects: &mut Vec<Effect>) {
-        self.error = match response.map(|response| response.answer) {
-            Ok(Answer::Effects(answered)) => {
-                effects.extend(answered);
-                None
-            }
-            Ok(Answer::Error(message)) => Some(message),
-            Ok(Answer::Rows(_) | Answer::Subjects(_)) => {
-                Some("the plugin answered with rows, but a panel only takes effects".to_owned())
-            }
-            Err(error) => Some(format!("{error:#}")),
-        };
-    }
-}
-
-impl Drop for OpenPanel {
-    fn drop(&mut self) {
-        let (plugins, plugin, id) = (self.plugins.clone(), self.plugin, self.id);
-        let contribution = std::mem::take(&mut self.toggle.contribution);
-        let opening = self.opening.take();
-        // Off the UI thread, as a plugin that reads slowly can hold up the write.
-        std::thread::spawn(move || {
-            // Closing a panel that hasn't registered yet would leave it open.
-            if let Some(opening) = opening {
-                opening.recv().ok();
-            }
-            plugins[plugin].close_panel(id, &contribution);
-        });
-    }
-}
-
-fn lines(view: Option<&PanelView>) -> Vec<(Line, String)> {
-    let sections = view.map_or(&[][..], |view| &view.sections);
-    (sections.iter().enumerate())
-        .flat_map(|(section, shown)| {
-            let rows = (shown.rows.iter().enumerate()).map(move |(index, row)| {
-                (Line::Row(section, index), RowName::of(shown, row).element())
-            });
-            std::iter::once((Line::Title(section), format!("panel-section-{section}"))).chain(rows)
-        })
-        .collect()
-}
 
 /// The dock's element key, which Rune focuses to give it the keys. Each project has its own, so
 /// that selecting another gives the keys to its terminal.
@@ -470,15 +211,6 @@ fn open(
     })
 }
 
-/// The panels `plugin` declares.
-pub(crate) fn panels_of(plugin: &Plugin) -> impl Iterator<Item = PanelToggle> {
-    plugin.manifest.panels.iter().map(|panel| PanelToggle {
-        plugin: plugin.name().to_owned(),
-        contribution: panel.id.clone(),
-        title: panel.title.clone(),
-    })
-}
-
 /// Opens again the panels that went stale, takes what the plugins told the panels, and runs the
 /// effects their calls answered with.
 pub(crate) fn poll_panels(state: &mut State, tx: &mut Tx) -> bool {
@@ -603,10 +335,6 @@ fn on_key(state: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     true
 }
 
-pub(crate) fn clamp_dock(width: f32) -> f32 {
-    width.clamp(DOCK_WIDTHS.0, DOCK_WIDTHS.1)
-}
-
 /// The active project's dock, to the right of the terminals, if it has any panels.
 pub(crate) fn dock(state: &State, cx: &Cx<State>, theme: &tok::Theme) -> Option<El> {
     let project = state.workspace.project()?;
@@ -682,16 +410,12 @@ pub(crate) fn dock(state: &State, cx: &Cx<State>, theme: &tok::Theme) -> Option<
                     .fill(theme.card_border),
             )
             .child(
-                resize_grip("dock-resize", width, |state, width, dx| {
+                resize_grip("dock-resize", width, |state: &mut State, width, dx| {
                     state.dock_width = clamp_dock(width - dx);
                 })
                 .pin(Some(0.0), Some(0.0), None, Some(0.0)),
             ),
     )
-}
-
-fn tab_key(index: usize) -> String {
-    format!("panel-tab-{index}")
 }
 
 /// The shown panel's title, or with several panels a tab for each, and a button that closes it.
@@ -717,7 +441,7 @@ fn header(state: &State, theme: &tok::Theme, dock: &Dock) -> El {
                     tab
                 }
             });
-            scrolling_tabs("panel-tabs", dock.shown_tab(), tabs.collect())
+            scrolling_tabs::<State>("panel-tabs", dock.shown_tab(), tabs.collect())
         }
     };
     row()
@@ -849,6 +573,7 @@ mod tests {
     use rune::Runtime;
 
     use super::*;
+    use crate::dock::DOCK_WIDTH;
     use crate::keymap::Command;
     use crate::plugins::{Here, ProjectFiles, panel_actions};
     use crate::test_support::*;
