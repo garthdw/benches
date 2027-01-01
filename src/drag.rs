@@ -10,14 +10,14 @@ use rune::{
 };
 
 use crate::fleet::Destination;
-use crate::reorder::{List, Reorder, Span};
-use crate::split::Edge;
 use crate::state::{Arriving, Dragging, Item, Place, State};
-use crate::ui::{pane_key, pill};
 use crate::windows::{
     move_tab_to_new_window, move_to_new_window, send_project, send_tab, tab_strays, torn_off,
 };
 use crate::workspace::Slot;
+use benches_widgets::reorder::{List, Reorder, Span};
+use benches_widgets::split::Edge;
+use benches_widgets::ui::{pane_key, pill};
 
 /// What a drag carries between windows.
 #[derive(Clone)]

@@ -3,9 +3,9 @@ use std::fmt;
 use anyhow::{Result, bail, ensure};
 use rune::{Chord, ChordKey, ChordMod, Key, KeyEvent, KeyPlatform, Mods, Tx};
 
-use crate::reorder::List;
 use crate::workspace::Workspace;
 use benches_core::config::Config;
+use benches_widgets::reorder::List;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Command {

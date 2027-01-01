@@ -105,6 +105,7 @@ dependencies = [
  "benches-platform",
  "benches-plugin",
  "benches-render",
+ "benches-widgets",
  "libc",
  "nix",
  "rune",
@@ -216,6 +217,15 @@ dependencies = [
  "bytemuck",
  "crossbeam-channel",
  "rune",
+]
+
+[[package]]
+name = "benches-widgets"
+version = "0.8.0"
+dependencies = [
+ "benches-core",
+ "rune",
+ "serde",
 ]
 
 [[package]]

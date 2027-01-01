@@ -3,7 +3,7 @@
 use serde::{Deserialize, Serialize};
 
 /// Between two panes, in points: wide enough to grab.
-pub(crate) const DIVIDER: f32 = 5.0;
+pub const DIVIDER: f32 = 5.0;
 /// Neither side of a divider can be dragged smaller than this share of both.
 const MIN_SHARE: f32 = 0.1;
 

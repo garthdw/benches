@@ -13,10 +13,11 @@ Benches is a Cargo workspace. The UI is the root `benches` package, built on [Ru
 
 | Crate | Holds |
 |-------|-------|
-| `benches` (root) | `main`, `app`, `cli`, `state`, `actions`, `fleet`, `workspace`, `windows`, `settings`, `view`, `ui`, `input`, `reorder`, `drag`, `split`, `palette`, `palette_state`, `action`, `contributions`, `plugins`, `commands`, `panel`, `dock`, `docking`, `keymap`, `row_icons`, `find`, `jump`, `work`, `scenes` and `secure_input`. |
+| `benches` (root) | `main`, `app`, `cli`, `state`, `actions`, `fleet`, `workspace`, `windows`, `settings`, `view`, `input`, `drag`, `palette`, `palette_state`, `action`, `contributions`, `plugins`, `commands`, `panel`, `dock`, `docking`, `keymap`, `row_icons`, `find`, `jump`, `work`, `scenes` and `secure_input`. |
 | `benches-core` (`core.rs`, which also holds `LogErr`) | `session`, `actor`, `effects`, `glyph_protocol`, `protocol`, `grid`, `terminal_input`, `link`, `search`, `images`, `config`, `history`, `process` and `plugins`: discovery, manifest checks, `requires` probing and the oneshot and persistent runners. |
 | `benches-font` (`font.rs`) | `font`, `coretext`, `swash`, `colr`, `constraint`, `sprite`, `glyph`, `vg` and `nerd_font_table`, with `DEFAULT_FONT_FAMILY` and the `Fnv` hasher. |
 | `benches-render` (`render.rs`) | `TerminalCompositor`, which draws a terminal with its own GPU pass, `cell.wgsl`. It reads the app through its `TerminalSource` trait. |
+| `benches-widgets` (`widgets.rs`) | `ui`, `reorder` and `split`: the theme, controls, draggable lists and split layouts that views share. They know nothing of the app's state. |
 | `benches-command` (`command.rs`) | Running cancellable commands and ending their process groups, shared by `benches-core` and `benches-plugin` without pulling desktop OS dependencies into plugins. |
 | `benches-platform` (`platform.rs`) | OS services behind one API. See [Platforms](#platforms). |
 | `benches-plugin` (`plugin.rs`) | The [plugin manifest and protocol](plugins/reference.md) as serde types, plus `strip_escapes` and `abbreviate_home`, shared by the host and plugins written in Rust. |
@@ -32,7 +33,7 @@ flowchart LR
   ui["app, view, input, render"] --> session --> actor --> protocol --> grid["grid, terminal_input"]
 ```
 
-Across crates, `benches` depends on `benches-render` and both on `benches-core`, which depends on `benches-command`, `benches-font`, `benches-platform` and `benches-plugin`. `benches-plugin` also depends on `benches-command`, keeping plugins free of desktop OS dependencies. The font, platform and command crates depend on neither core nor each other, and the font crate stays free of libghostty.
+Across crates, `benches` depends on `benches-render` and `benches-widgets`, and all three on `benches-core`, which depends on `benches-command`, `benches-font`, `benches-platform` and `benches-plugin`. `benches-plugin` also depends on `benches-command`, keeping plugins free of desktop OS dependencies. The font, platform and command crates depend on neither core nor each other, and the font crate stays free of libghostty.
 
 Within `benches`, modules don't import each other in a circle, directly or through others, and `.github/check-import-cycles` fails when they do. Two ways to break a cycle: move what both modules need into a module below them, or have the upper one register a hook, as the windows do on `Fleet`. Test code, `main` and `scenes` may import anything.
 

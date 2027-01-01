@@ -16,16 +16,13 @@ mod palette;
 mod palette_state;
 mod panel;
 mod plugins;
-mod reorder;
 mod row_icons;
 mod scenes;
 mod secure_input;
 mod settings;
-mod split;
 mod state;
 #[cfg(test)]
 mod test_support;
-mod ui;
 mod view;
 mod windows;
 mod work;

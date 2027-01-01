@@ -8,10 +8,10 @@ use crate::keymap::check_keys;
 use crate::plugins::load_plugins;
 use crate::settings::settings_app;
 use crate::state::{Arriving, Confirm, ReloadToast, State, default_config};
-use crate::ui::match_color_scheme;
 use crate::workspace::{Project, Slot};
 use benches_core::LogErr;
 use benches_core::config::Config;
+use benches_widgets::ui::match_color_scheme;
 
 const TEAR_OFF_DISTANCE: f32 = 48.0;
 const TAB_TEAR_OFF_DISTANCE: f32 = 16.0;

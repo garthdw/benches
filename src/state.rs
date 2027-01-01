@@ -12,6 +12,8 @@ use benches_core::grid::{Grid, Metrics, Surface};
 use benches_core::session::{Retarget, Session};
 use benches_platform::Link;
 use benches_render::TerminalSource;
+use benches_widgets::reorder::{List, Reorder};
+use benches_widgets::split::{DIVIDER, Edge, Layout};
 use rune::{ColorScheme, KeyPlatform, Live, TextEdit, Waker, WindowPlacement};
 
 use crate::contributions::Here;
@@ -19,9 +21,7 @@ use crate::dock::DOCK_WIDTH;
 use crate::fleet::{Fleet, MAIN_WINDOW, WindowId};
 use crate::keymap::{ShortcutHint, check_keys};
 use crate::palette_state::Palette;
-use crate::reorder::{List, Reorder};
 use crate::secure_input::SecureInput;
-use crate::split::{DIVIDER, Edge, Layout};
 use crate::workspace::{Status, Tab, Workspace};
 
 /// A new window's size in points, unless `--window-size` sets the main window's.

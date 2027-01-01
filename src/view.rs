@@ -3,6 +3,8 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use benches_core::terminal_input::mouse;
+use benches_widgets::reorder::List;
+use benches_widgets::split::{Axis, DIVIDER, Layout};
 use rune::tok;
 use rune::{
     Anim, AnimRate, Beat, Color, Cursor, Cx, Drag, El, Icon, ImePurpose, LoopSpec, Phase,
@@ -21,16 +23,9 @@ use crate::input::{self, pointer_phase, send_pointer};
 use crate::keymap::{Command, chord_hint};
 use crate::palette;
 use crate::panel;
-use crate::reorder::List;
-use crate::split::{Axis, DIVIDER, Layout};
 use crate::state::{
     Confirm, DRAWER_MARK, Item, OVERLAY_MARK, PANE_MARK, Place, ReloadToast, State, TERMINAL_MARK,
     clamp_sidebar,
-};
-use crate::ui::{
-    DIGIT_OVERHANG, PILL_PADDING, PILL_RADIUS, TAB_MAX_WIDTH, TAB_STRIP_HEIGHT, button,
-    chrome_theme, danger, keycap, keycap_in, pane_key, pill, reactive, resize_grip, reveal_shown,
-    scrolling_tabs, success, tab_pill, warning,
 };
 use crate::windows::{move_tab_to_new_window, move_to_main_window, move_to_new_window};
 use crate::workspace::{Project, Slot, Status, Tab, Workspace};
@@ -40,6 +35,11 @@ use benches_core::protocol::{ProgramState, Progress, ProgressKind, Visibility};
 use benches_core::session::{Attention, Session};
 use benches_core::terminal_input::{Hover, PointerPhase, WheelInput};
 use benches_plugin::abbreviate_home;
+use benches_widgets::ui::{
+    DIGIT_OVERHANG, PILL_PADDING, PILL_RADIUS, TAB_MAX_WIDTH, TAB_STRIP_HEIGHT, button,
+    chrome_theme, danger, keycap, keycap_in, pane_key, pill, reactive, resize_grip, reveal_shown,
+    scrolling_tabs, success, tab_pill, warning,
+};
 
 const TRAY_BAR_HEIGHT: f32 = 34.0;
 /// Fixed, so the drawer's terminal keeps its size while the drawer slides.

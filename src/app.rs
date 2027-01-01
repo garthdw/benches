@@ -3,6 +3,7 @@ use std::time::{Duration, Instant};
 
 use benches_core::clipboard::ClipboardReadError;
 use benches_core::terminal_input::key::Mods as VtMods;
+use benches_widgets::split::Layout;
 use rune::{
     App, AppSpec, Chrome, ClipboardContent, ColorScheme, Ime, Key, KeyEvent, KeyboardDispatch,
     MenuItem, Modifier, Mods, PointerDispatch, PopupItem, PopupMenu, PrewarmEffects, Tx, WakeKey,
@@ -24,7 +25,6 @@ use crate::palette::{
 };
 use crate::panel::poll_panels;
 use crate::plugins::poll_plugins;
-use crate::split::Layout;
 use crate::state::{Confirm, State, WINDOW_SIZE};
 use crate::view::{shown_items, view, window_title};
 use crate::windows::{
@@ -631,9 +631,7 @@ mod tests {
     };
     use crate::fleet::MAIN_WINDOW;
     use crate::keymap::{PROJECT_DIGIT, TAB_DIGIT};
-    use crate::reorder::List;
     use crate::scenes::*;
-    use crate::split::DIVIDER;
     use crate::state::{
         DRAWER_MARK, MAX_FONT_SIZE, MIN_FONT_SIZE, OVERLAY_MARK, RAIL_WIDTH, SIDEBAR_WIDTH,
         TERMINAL_MARK, default_config,
@@ -650,6 +648,8 @@ mod tests {
     use benches_core::test_support::TEST_SURFACE;
     use benches_platform::Link;
     use benches_render::TerminalSource;
+    use benches_widgets::reorder::List;
+    use benches_widgets::split::DIVIDER;
     use rune::{
         Cursor, Env, KeyFallback, KeyModifierState, KeyPlatform, PhysicalInput, PhysicalKeyCode,
         PointerButton, Runtime, WheelEvent, WindowPlacement,

@@ -5,23 +5,23 @@ use std::rc::Rc;
 use rune::{Anim, Cursor, Cx, El, tok};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) enum List {
+pub enum List {
     Projects,
     Tabs,
 }
 
 /// An item on its way along its list.
 #[derive(Clone, Copy, PartialEq)]
-pub(crate) struct Reorder {
-    pub(crate) list: List,
-    pub(crate) index: usize,
+pub struct Reorder {
+    pub list: List,
+    pub index: usize,
     travel: f32,
-    pub(crate) target: usize,
+    pub target: usize,
 }
 
 impl Reorder {
     /// Item `index` dragged until it starts at `start` along the list.
-    pub(crate) fn new(list: List, index: usize, start: f32, spans: &[Span]) -> Option<Self> {
+    pub fn new(list: List, index: usize, start: f32, spans: &[Span]) -> Option<Self> {
         let travel = start - spans.get(index)?.start;
         Some(Self {
             list,
@@ -34,13 +34,13 @@ impl Reorder {
 
 /// Where the window shows an item, along its list's axis.
 #[derive(Clone, Copy)]
-pub(crate) struct Span {
-    pub(crate) start: f32,
+pub struct Span {
+    pub start: f32,
     length: f32,
 }
 
 impl Span {
-    pub(crate) fn end(self) -> f32 {
+    pub fn end(self) -> f32 {
         self.start + self.length
     }
 
@@ -50,7 +50,7 @@ impl Span {
 }
 
 impl List {
-    pub(crate) fn key(self, index: usize) -> String {
+    pub fn key(self, index: usize) -> String {
         match self {
             List::Projects => format!("project-{index}"),
             List::Tabs => format!("tab-{index}"),
@@ -58,7 +58,7 @@ impl List {
     }
 
     /// Empty until every item has been laid out.
-    pub(crate) fn spans<S>(self, cx: &Cx<S>, count: usize) -> Rc<[Span]> {
+    pub fn spans<S>(self, cx: &Cx<S>, count: usize) -> Rc<[Span]> {
         // Every item is read before any missing one gives up: Rune re-runs the view only for the
         // layouts it read, and only a few times a frame.
         let layouts: Vec<_> = (0..count)
@@ -78,7 +78,7 @@ impl List {
     }
 
     /// Draws item `index` where `reorder`, if it is in this list, has it.
-    pub(crate) fn place(
+    pub fn place(
         self,
         item: El,
         reorder: Option<Reorder>,

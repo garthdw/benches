@@ -13,6 +13,7 @@ benches-font.workspace = true
 benches-platform.workspace = true
 benches-plugin.workspace = true
 benches-render.workspace = true
+benches-widgets.workspace = true
 rune.workspace = true
 libc.workspace = true
 anyhow.workspace = true
@@ -53,6 +54,7 @@ benches-font = { path = "crates/benches-font" }
 benches-plugin = { path = "crates/benches-plugin" }
 benches-platform = { path = "crates/benches-platform" }
 benches-render = { path = "crates/benches-render" }
+benches-widgets = { path = "crates/benches-widgets" }
 # A fork whose `ghostty-main` branch builds a Ghostty commit newer than the release upstream pins.
 libghostty-vt = { git = "https://github.com/garthdw/libghostty-rs", rev = "024557d33cceba3f5afb2615777f32d294d0d5dc", features = [
   "png",
