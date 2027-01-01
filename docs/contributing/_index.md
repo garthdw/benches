@@ -27,7 +27,7 @@ git config core.hooksPath .githooks
 
 The hook skips pushes that change only files the tests never read, such as `scripts/`. `git push --no-verify` skips it for one push.
 
-A change is ready when it works in the real app, not only when the tests pass. [Testing](testing.md) covers checking a change by hand.
+A change is ready when it works in the real app, not only when the tests pass. [Testing](testing.md) covers checking a change by hand. On macOS, `scripts/install --fast` installs the app without link-time optimisation, which takes most of a release rebuild. Before you measure speed, install without `--fast`.
 
 These pages go into detail:
 

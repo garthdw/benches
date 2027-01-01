@@ -27,7 +27,7 @@ scripts/setup                               # install what the build needs and t
 scripts/setup-docs                          # install what scripts/docs needs and the machine lacks, through Homebrew: Hugo, Vale, Go, Node
 scripts/bundle                              # macOS: release build into a signed target/release/Benches.app, without installing
 scripts/sign APP                            # macOS: sign an assembled Benches.app with the hardened runtime; scripts/bundle and release.yml run it
-scripts/install                             # macOS: scripts/bundle, then into ~/Applications/Benches.app, relaunching a running copy; links ~/.local/bin/benches if absent
+scripts/install                             # macOS: scripts/bundle, then into ~/Applications/Benches.app, relaunching a running copy; links ~/.local/bin/benches if absent; `--fast` skips LTO, to try a change sooner
 scripts/icon                                # macOS: regenerate assets/benches.icns and benches.png from scripts/icon.swift
 scripts/licenses target/Resources/licenses.json   # the About page's third-party licenses, here for debug builds; the bundle and install scripts run it
 scripts/film EVENTS.json OUT.mp4            # film (or `OUT.png --at 5`) the app with a real shell and scripted input, for PRs; see the `pr` skill

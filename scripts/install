@@ -1,11 +1,16 @@
 #!/usr/bin/env bash
 # Bundles a release with scripts/bundle and installs it to ~/Applications/Benches.app with the
 # pinned Rune's installer, which quits a running copy, swaps the bundle atomically and rolls
-# back if the new one fails.
+# back if the new one fails. `--fast` first skips link-time optimisation, to try a change sooner.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-app=$(scripts/bundle)
+fast=()
+if [[ ${1:-} == --fast ]]; then
+  fast=(--fast)
+  shift
+fi
+app=$(scripts/bundle ${fast[@]+"${fast[@]}"})
 rune=$(cargo metadata --format-version 1 --locked | python3 -c '
 import json, pathlib, sys
 packages = json.load(sys.stdin)["packages"]
