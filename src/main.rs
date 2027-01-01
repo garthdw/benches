@@ -1,32 +1,20 @@
-mod action;
 mod actions;
 mod app;
 mod cli;
 mod commands;
-mod contributions;
-mod dock;
 mod docking;
 mod drag;
 mod find;
-mod fleet;
 mod input;
-mod jump;
-mod keymap;
 mod palette;
-mod palette_state;
 mod panel;
 mod plugins;
-mod row_icons;
 mod scenes;
-mod secure_input;
 mod settings;
-mod state;
 #[cfg(test)]
 mod test_support;
 mod view;
 mod windows;
-mod work;
-mod workspace;
 
 use std::io::Write;
 use std::path::Path;
@@ -34,9 +22,9 @@ use std::path::Path;
 use anyhow::Context;
 use app::window_app;
 use benches_core::{LogErr, config};
+use benches_model::fleet::{Fleet, MAIN_WINDOW};
+use benches_model::state::{WINDOW_SIZE, load_config};
 use benches_render::TerminalCompositor;
-use fleet::{Fleet, MAIN_WINDOW};
-use state::WINDOW_SIZE;
 
 /// Linux desktops find a window's icon through the desktop entry with this name, which
 /// `scripts/install-linux` installs.
@@ -220,7 +208,7 @@ fn main() {
     }
     let fleet = Fleet::default();
     let paths = config::Paths::from_env();
-    let launch = state::load_config(paths.as_ref());
+    let launch = load_config(paths.as_ref());
     let config = launch.0.clone();
     let compositor = TerminalCompositor::prewarmed(&config.font);
     let mut app = window_app(

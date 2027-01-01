@@ -1,0 +1,31 @@
+[package]
+name = "benches-model"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+path = "src/model.rs"
+
+[dependencies]
+benches-core.workspace = true
+benches-platform.workspace = true
+benches-plugin.workspace = true
+benches-render.workspace = true
+benches-widgets.workspace = true
+rune.workspace = true
+anyhow.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tempfile = { workspace = true, optional = true }
+
+[features]
+# Helpers for the tests of the crates above, and defaults that keep their tests from starting the
+# developer's own shell or plugins. The `benches` that `cargo test` builds has it on too.
+test-support = ["dep:tempfile", "benches-core/test-support"]
+
+[dev-dependencies]
+benches-core = { workspace = true, features = ["test-support"] }
+nix.workspace = true
+tempfile.workspace = true

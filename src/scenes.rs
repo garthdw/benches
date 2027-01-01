@@ -3,12 +3,8 @@ use std::path::PathBuf;
 use benches_core::clipboard::ClipboardLocation;
 use rune::TextEdit;
 
-use crate::state::{Confirm, ReloadToast, State};
 use anyhow::Context;
 
-use crate::action::{Action, PageRow, RowAction};
-use crate::palette_state::Page;
-use crate::workspace::{Project, Status, Tab};
 use benches_core::clipboard::{ClipboardRequest, Terminator};
 use benches_core::glyph_protocol::receive;
 use benches_core::grid::{Grid, GridBuilder, Presentation, new_terminal};
@@ -16,6 +12,10 @@ use benches_core::protocol::{ProgramState, Progress, ProgressKind};
 use benches_core::search::Searcher;
 use benches_core::session::Session;
 use benches_core::terminal_input::LinkPreview;
+use benches_model::action::{Action, PageRow, RowAction};
+use benches_model::palette_state::Page;
+use benches_model::state::{Confirm, ReloadToast, State};
+use benches_model::workspace::{Project, Status, Tab};
 use benches_plugin::{Effect, RowIcon};
 use benches_widgets::split::Edge;
 

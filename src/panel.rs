@@ -5,6 +5,9 @@ use std::borrow::Cow;
 
 use benches_core::plugins;
 use benches_core::process::Cancel;
+use benches_model::dock::{DOCK_WIDTHS, Dock, Line, RowName, clamp_dock, tab_key};
+use benches_model::state::State;
+use benches_model::work::spawn_waking;
 use benches_plugin::{Enter, PanelButton, PanelRow, PanelSection, Request, Tone};
 use benches_widgets::ui::{
     TAB_MAX_WIDTH, TAB_STRIP_HEIGHT, danger, reactive, resize_grip, scrolling_tabs, success,
@@ -16,11 +19,8 @@ use rune::{
 use serde_json::Value;
 
 use crate::commands::run_effects;
-use crate::dock::{DOCK_WIDTHS, Dock, Line, RowName, clamp_dock, tab_key};
 use crate::docking::{close_shown, dock_key, reopen_shown, reopen_stale, show, shown, shown_mut};
 use crate::plugins::context;
-use crate::state::State;
-use crate::work::spawn_waking;
 
 /// The width the dock leaves the terminals in a narrow window, while it can.
 const TERMINALS_MIN_WIDTH: f32 = 320.0;
@@ -371,12 +371,12 @@ mod tests {
     use rune::Runtime;
 
     use super::*;
-    use crate::contributions::{Here, ProjectFiles, panel_actions};
-    use crate::dock::{DOCK_WIDTH, PanelToggle};
     use crate::docking::toggle_panel;
-    use crate::keymap::Command;
     use crate::test_support::*;
-    use crate::workspace::{Project, Status};
+    use benches_model::contributions::{Here, ProjectFiles, panel_actions};
+    use benches_model::dock::{DOCK_WIDTH, PanelToggle};
+    use benches_model::keymap::Command;
+    use benches_model::workspace::{Project, Status};
 
     const MANIFEST: &str = r#"
 name = "stub"
@@ -581,7 +581,7 @@ done"#;
     fn a_confirmation_takes_enter_and_esc_from_the_panel() {
         let (dir, mut runtime) = open_runtime();
         press_key(&mut runtime, Key::Down);
-        let confirm = || crate::state::Confirm::Quit {
+        let confirm = || benches_model::state::Confirm::Quit {
             running: Vec::new(),
         };
         for key in [Key::Escape, Key::Enter] {

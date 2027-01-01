@@ -31,15 +31,15 @@ macos:
   - src/view.rs
   # Behaviour picked at run time by `KeyPlatform`, `LINK_MODIFIER` or `SECURE_INPUT_SUPPORTED`.
   - crates/benches-core/src/terminal_input.rs
+  - crates/benches-model/src/keymap.rs
+  - crates/benches-model/src/secure_input.rs
+  - crates/benches-model/src/state.rs
+  - crates/benches-model/src/test_support.rs
   - src/actions.rs
   - src/app.rs
   - src/commands.rs
   - src/input.rs
-  - src/keymap.rs
-  - src/secure_input.rs
   - src/settings.rs
-  - src/state.rs
-  - src/test_support.rs
   # Their tests run on CoreText, Metal and macOS's processes and shell.
   - crates/benches-core/src/session.rs
   - crates/benches-font/assets/**

@@ -9,16 +9,16 @@ use rune::{
     text, text_input,
 };
 
-use crate::action::{Action, PageRow, PluginCall, Query, VisibleRow};
 use crate::commands::{field_shortcut, run_action};
-use crate::contributions;
-use crate::keymap::{chord_hint, is_plugin_command, plugin_command_hint};
-use crate::palette_state::{Outcome, Page, Palette, Rows, palette_actions};
 use crate::plugins;
-use crate::state::State;
-use crate::work::try_answer;
 use benches_core::history;
 use benches_core::plugins::Plugin;
+use benches_model::action::{Action, PageRow, PluginCall, Query, VisibleRow};
+use benches_model::contributions;
+use benches_model::keymap::{chord_hint, is_plugin_command, plugin_command_hint};
+use benches_model::palette_state::{Outcome, Page, Palette, Rows, palette_actions};
+use benches_model::state::State;
+use benches_model::work::try_answer;
 use benches_plugin::Filter;
 use benches_widgets::ui::{danger, keycap, pill_spans};
 
@@ -728,16 +728,16 @@ mod tests {
     use std::sync::mpsc;
 
     use super::*;
-    use crate::action::fuzzy_match;
-    use crate::contributions::{Here, ProjectFiles};
-    use crate::jump;
-    use crate::keymap::Command;
-    use crate::palette_state::NOTHING_FOUND;
     use crate::scenes::*;
     use crate::test_support::*;
-    use crate::workspace::{Status, Workspace};
     use benches_core::config::Config;
     use benches_core::process::Cancel;
+    use benches_model::action::fuzzy_match;
+    use benches_model::contributions::{Here, ProjectFiles};
+    use benches_model::jump;
+    use benches_model::keymap::Command;
+    use benches_model::palette_state::NOTHING_FOUND;
+    use benches_model::workspace::{Status, Workspace};
     use benches_plugin::Effect;
     use rune::{Mods, Runtime, TextEdit};
 
@@ -776,7 +776,7 @@ mod tests {
         let mut runtime = palette_runtime();
         press_chord(
             &mut runtime,
-            &format!("{}2", crate::keymap::TAB_DIGIT.here()),
+            &format!("{}2", benches_model::keymap::TAB_DIGIT.here()),
         );
         assert_eq!(runtime.state.workspace.projects[0].active_tab, 1);
         assert_eq!(runtime.state.palette.edit.text, "");

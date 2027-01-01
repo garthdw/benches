@@ -5,10 +5,10 @@ use benches_platform::{SECURE_INPUT_SUPPORTED, set_secure_input};
 /// The enable and disable calls are reference-counted for the whole process, so each window
 /// keeps them balanced by only calling on a change and disabling on drop.
 #[derive(Default)]
-pub(crate) struct SecureInput {
+pub struct SecureInput {
     /// Set by the user and kept across tabs and focus changes.
-    pub(crate) manual: bool,
-    pub(crate) enabled: bool,
+    pub manual: bool,
+    pub enabled: bool,
 }
 
 impl SecureInput {

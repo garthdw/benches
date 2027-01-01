@@ -11,30 +11,30 @@ use rune::Waker;
 
 use crate::work::try_answer;
 
-pub(crate) const DOCK_WIDTH: f32 = 320.0;
-pub(crate) const DOCK_WIDTHS: (f32, f32) = (240.0, 1200.0);
+pub const DOCK_WIDTH: f32 = 320.0;
+pub const DOCK_WIDTHS: (f32, f32) = (240.0, 1200.0);
 
 /// A panel a plugin declares, which its command toggles.
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) struct PanelToggle {
-    pub(crate) plugin: String,
-    pub(crate) contribution: String,
-    pub(crate) title: String,
+pub struct PanelToggle {
+    pub plugin: String,
+    pub contribution: String,
+    pub title: String,
 }
 
 impl PanelToggle {
     /// Whether `other` is the same panel, whose title a reload may have changed.
-    pub(crate) fn is(&self, other: &Self) -> bool {
+    pub fn is(&self, other: &Self) -> bool {
         (&self.plugin, &self.contribution) == (&other.plugin, &other.contribution)
     }
 }
 
 /// A project's open panels, one of which shows.
 #[derive(Default)]
-pub(crate) struct Dock {
-    pub(crate) panels: Vec<OpenPanel>,
+pub struct Dock {
+    pub panels: Vec<OpenPanel>,
     /// Always a panel's index, unless there are none.
-    pub(crate) shown: usize,
+    pub shown: usize,
 }
 
 impl Dock {
@@ -42,24 +42,24 @@ impl Dock {
         self.panels.is_empty()
     }
 
-    pub(crate) fn shown(&self) -> Option<&OpenPanel> {
+    pub fn shown(&self) -> Option<&OpenPanel> {
         self.panels.get(self.shown)
     }
 
     /// The element of the shown panel's tab, which only several panels have.
-    pub(crate) fn shown_tab(&self) -> Option<String> {
+    pub fn shown_tab(&self) -> Option<String> {
         (self.panels.len() > 1).then(|| tab_key(self.shown))
     }
 
-    pub(crate) fn shown_mut(&mut self) -> Option<&mut OpenPanel> {
+    pub fn shown_mut(&mut self) -> Option<&mut OpenPanel> {
         self.panels.get_mut(self.shown)
     }
 
-    pub(crate) fn position(&self, toggle: &PanelToggle) -> Option<usize> {
+    pub fn position(&self, toggle: &PanelToggle) -> Option<usize> {
         self.panels.iter().position(|panel| panel.toggle.is(toggle))
     }
 
-    pub(crate) fn close(&mut self, index: usize) {
+    pub fn close(&mut self, index: usize) {
         if index < self.panels.len() {
             self.panels.remove(index);
         }
@@ -88,49 +88,49 @@ impl Dock {
 
 type Opening = mpsc::Receiver<Result<(PanelFeed, Response)>>;
 
-pub(crate) struct OpenPanel {
-    pub(crate) toggle: PanelToggle,
+pub struct OpenPanel {
+    pub toggle: PanelToggle,
     /// The folder the panel was opened for, so it opens again when its project moves.
-    pub(crate) root: PathBuf,
+    pub root: PathBuf,
     /// Wakes the window showing the panel, which changes when its project moves to another.
-    pub(crate) retarget: Retarget,
+    pub retarget: Retarget,
     /// The `open` request's id, which names the panel to its plugin.
-    pub(crate) id: u64,
+    pub id: u64,
     /// The plugins as loaded when the panel opened, which it is closed through.
-    pub(crate) plugins: Arc<Vec<Plugin>>,
+    pub plugins: Arc<Vec<Plugin>>,
     /// The panel's plugin, by its index in `plugins`.
-    pub(crate) plugin: usize,
+    pub plugin: usize,
     /// The plugin's answer to the `open`, until it comes.
-    pub(crate) opening: Option<Opening>,
-    pub(crate) feed: Option<PanelFeed>,
-    pub(crate) view: Option<PanelView>,
+    pub opening: Option<Opening>,
+    pub feed: Option<PanelFeed>,
+    pub view: Option<PanelView>,
     /// The view's section titles and rows in order, each with its element key, which the panel
     /// lays out only near the visible part of.
-    pub(crate) lines: Vec<(Line, String)>,
+    pub lines: Vec<(Line, String)>,
     /// Changes with `lines`, so that Rune only compares every row's key when it does.
-    pub(crate) lines_version: u64,
+    pub lines_version: u64,
     /// Why the last update or call failed.
-    pub(crate) error: Option<String>,
+    pub error: Option<String>,
     /// Why the panel can't go on until it opens again.
-    pub(crate) ended: Option<String>,
-    pub(crate) selected: Option<RowName>,
+    pub ended: Option<String>,
+    pub selected: Option<RowName>,
     /// Where the selected row is in its section, or was before it went, which the arrows go on
     /// from.
-    pub(crate) selected_at: usize,
+    pub selected_at: usize,
     /// What each row's or button's invoke answers with, once it does.
-    pub(crate) calls: Vec<mpsc::Receiver<Result<Response>>>,
+    pub calls: Vec<mpsc::Receiver<Result<Response>>>,
 }
 
 /// What a row is known by, which holds across views as its place doesn't.
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) struct RowName {
+pub struct RowName {
     /// The section's id.
-    pub(crate) section: String,
-    pub(crate) key: String,
+    pub section: String,
+    pub key: String,
 }
 
 impl RowName {
-    pub(crate) fn of(section: &PanelSection, row: &PanelRow) -> Self {
+    pub fn of(section: &PanelSection, row: &PanelRow) -> Self {
         Self {
             section: section.id.clone(),
             key: row.key.clone(),
@@ -138,7 +138,7 @@ impl RowName {
     }
 
     /// The row's element key. The length keeps apart names that would join up the same.
-    pub(crate) fn element(&self) -> String {
+    pub fn element(&self) -> String {
         let Self { section, key } = self;
         format!("panel-row-{}-{section}-{key}", section.len())
     }
@@ -146,7 +146,7 @@ impl RowName {
 
 /// A line of a panel's list.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) enum Line {
+pub enum Line {
     /// The title of the section at this index.
     Title(usize),
     /// A section's row, by their indices.
@@ -155,7 +155,7 @@ pub(crate) enum Line {
 
 impl OpenPanel {
     /// The row `name` names, and where it is in its section.
-    pub(crate) fn find(&self, name: &RowName) -> Option<(usize, &PanelRow)> {
+    pub fn find(&self, name: &RowName) -> Option<(usize, &PanelRow)> {
         let mut sections = self.view.as_ref()?.sections.iter();
         let section = sections.find(|section| section.id == name.section)?;
         let mut rows = section.rows.iter().enumerate();
@@ -164,7 +164,7 @@ impl OpenPanel {
 
     /// The row before or after the selected one, or after the place it went from, and the last or
     /// first without one.
-    pub(crate) fn next(&self, back: bool) -> Option<RowName> {
+    pub fn next(&self, back: bool) -> Option<RowName> {
         let sections = self.view.iter().flat_map(|view| &view.sections);
         let rows: Vec<_> = sections
             .flat_map(|section| section.rows.iter().map(move |row| (section, row)))
@@ -190,7 +190,7 @@ impl OpenPanel {
 
     /// Takes what the plugin answered and pushed, adding the effects it asked for to `effects`.
     /// Whether the panel looks different.
-    pub(crate) fn poll(&mut self, effects: &mut Vec<Effect>) -> bool {
+    pub fn poll(&mut self, effects: &mut Vec<Effect>) -> bool {
         let mut changed = false;
         if let Some(answer) = self.opening.as_ref().and_then(try_answer) {
             self.opening = None;
@@ -275,12 +275,12 @@ fn lines(view: Option<&PanelView>) -> Vec<(Line, String)> {
         .collect()
 }
 
-pub(crate) fn tab_key(index: usize) -> String {
+pub fn tab_key(index: usize) -> String {
     format!("panel-tab-{index}")
 }
 
 /// The panels `plugin` declares.
-pub(crate) fn panels_of(plugin: &Plugin) -> impl Iterator<Item = PanelToggle> {
+pub fn panels_of(plugin: &Plugin) -> impl Iterator<Item = PanelToggle> {
     plugin.manifest.panels.iter().map(|panel| PanelToggle {
         plugin: plugin.name().to_owned(),
         contribution: panel.id.clone(),
@@ -288,6 +288,6 @@ pub(crate) fn panels_of(plugin: &Plugin) -> impl Iterator<Item = PanelToggle> {
     })
 }
 
-pub(crate) fn clamp_dock(width: f32) -> f32 {
+pub fn clamp_dock(width: f32) -> f32 {
     width.clamp(DOCK_WIDTHS.0, DOCK_WIDTHS.1)
 }

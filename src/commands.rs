@@ -6,23 +6,23 @@ use benches_core::LogErr;
 use benches_core::history;
 use benches_core::protocol::Scroll;
 use benches_core::session::Session;
+use benches_model::action::Action;
+use benches_model::contributions;
+use benches_model::keymap::{
+    COMMANDS, Command, Keys, PROJECT_DIGIT, TAB_DIGIT, is_plugin_command, pressed,
+};
+use benches_model::state::State;
 use benches_platform::Link;
 use benches_plugin::Effect;
 use rune::{Key, KeyEvent, Tx};
 
-use crate::action::Action;
 use crate::actions::{
     merge_project, move_active_tab, move_project, open_find, open_palette, open_palette_with,
     open_project, open_tab, open_tray, pick_folder, request_close, scroll, toggle_git,
     toggle_last_drawer, tray_action,
 };
-use crate::contributions;
 use crate::docking::{cycle_focus, toggle_panel};
-use crate::keymap::{
-    COMMANDS, Command, Keys, PROJECT_DIGIT, TAB_DIGIT, is_plugin_command, pressed,
-};
 use crate::plugins;
-use crate::state::State;
 use crate::windows::{
     move_tab_to_new_window, move_to_main_window, move_to_new_window, open_settings, reload_config,
 };
@@ -222,6 +222,18 @@ mod tests {
     use super::*;
     use crate::actions::open_tab;
     use crate::test_support::{chord_event, workspace_state};
+
+    /// `benches-model`'s `test-support` feature sees to it, and nothing else would show it missing.
+    #[test]
+    fn tests_start_neither_the_developers_shell_nor_their_plugins() {
+        let config = benches_model::state::default_config();
+        assert_eq!(config.shell, std::path::Path::new("/bin/sh"));
+        let home = tempfile::tempdir().unwrap();
+        let paths = benches_core::config::Paths::under(home.path());
+        let source = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("plugins");
+        let found = benches_model::contributions::plugin_dirs(&paths);
+        assert!(!found.contains(&source), "{found:?}");
+    }
 
     #[test]
     fn a_configured_chord_replaces_a_commands_default() {

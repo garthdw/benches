@@ -130,7 +130,7 @@ pub struct Project {
     /// False for a restored project until it is first shown, when its tabs start.
     pub launched: bool,
     /// Its plugin panels, which close with it.
-    pub(crate) dock: Dock,
+    pub dock: Dock,
 }
 
 impl Project {
@@ -182,7 +182,7 @@ impl Project {
     }
 
     /// Has the project's tabs and panels wake the window `waker` wakes.
-    pub(crate) fn retarget(&self, waker: &rune::Waker) {
+    pub fn retarget(&self, waker: &rune::Waker) {
         for retarget in self.tabs().filter_map(|tab| tab.retarget.as_ref()) {
             retarget.set(waker.clone());
         }
@@ -333,7 +333,7 @@ impl Workspace {
         self.projects.get(self.active)
     }
 
-    pub(crate) fn project_mut(&mut self) -> Option<&mut Project> {
+    pub fn project_mut(&mut self) -> Option<&mut Project> {
         self.projects.get_mut(self.active)
     }
 

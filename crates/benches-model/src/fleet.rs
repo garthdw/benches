@@ -15,33 +15,33 @@ use rune::{Waker, WindowHandle};
 use crate::contributions::find_plugins;
 use crate::workspace::{Project, SavedWorkspace};
 
-pub(crate) type WindowId = u32;
+pub type WindowId = u32;
 
 pub const MAIN_WINDOW: WindowId = 0;
 
 /// Where an item dragged into another window goes.
-pub(crate) struct Destination {
-    pub(crate) window: WindowId,
+pub struct Destination {
+    pub window: WindowId,
     /// The folder of the project a tab joins there, or opens if there is none.
-    pub(crate) root: Option<PathBuf>,
+    pub root: Option<PathBuf>,
 }
 
 /// A window to open for projects that wait in its inbox.
-pub(crate) struct NewWindow {
-    pub(crate) window: WindowId,
-    pub(crate) config: Config,
-    pub(crate) paths: Option<Paths>,
+pub struct NewWindow {
+    pub window: WindowId,
+    pub config: Config,
+    pub paths: Option<Paths>,
     /// On the desktop, where known.
-    pub(crate) position: Option<(i32, i32)>,
+    pub position: Option<(i32, i32)>,
 }
 
 /// Composes the independent coordination handles shared by every window of the app.
 #[derive(Clone)]
 pub struct Fleet {
-    pub(crate) windows: WindowHub,
-    pub(crate) plugins: PluginStore,
-    pub(crate) config: ConfigBus,
-    pub(crate) drag: DragSlot,
+    pub windows: WindowHub,
+    pub plugins: PluginStore,
+    pub config: ConfigBus,
+    pub drag: DragSlot,
 }
 
 impl Default for Fleet {
@@ -57,13 +57,13 @@ impl Default for Fleet {
 }
 
 impl Fleet {
-    pub(crate) fn unregister(&self, window: WindowId) {
+    pub fn unregister(&self, window: WindowId) {
         self.windows.unregister(window);
         self.config.unregister(window);
     }
 
     /// Opens a window as the app's windows said to, which modules below `app` can't do themselves.
-    pub(crate) fn open_window(&self, new: NewWindow) {
+    pub fn open_window(&self, new: NewWindow) {
         let open = self.windows.inner.borrow().open.clone();
         match open {
             Some(open) => open(self, new),
@@ -98,7 +98,7 @@ impl Wakers {
 
 /// Window registry, waker registry, project handover inbox, and quit-layout merge buffer.
 #[derive(Clone)]
-pub(crate) struct WindowHub {
+pub struct WindowHub {
     inner: Rc<RefCell<HubInner>>,
     wakers: Wakers,
 }
@@ -130,7 +130,7 @@ impl WindowHub {
         }
     }
 
-    pub(crate) fn reserve_window(&self) -> WindowId {
+    pub fn reserve_window(&self) -> WindowId {
         let mut inner = self.inner.borrow_mut();
         inner.opened += 1;
         inner.opened
@@ -138,11 +138,11 @@ impl WindowHub {
 
     /// `open` opens a window of the app. It takes the `Fleet` rather than holding one, which would
     /// keep itself alive.
-    pub(crate) fn on_open_window(&self, open: impl Fn(&Fleet, NewWindow) + 'static) {
+    pub fn on_open_window(&self, open: impl Fn(&Fleet, NewWindow) + 'static) {
         self.inner.borrow_mut().open = Some(Rc::new(open));
     }
 
-    pub(crate) fn register(&self, window: WindowId, waker: Waker) {
+    pub fn register(&self, window: WindowId, waker: Waker) {
         self.wakers.lock().insert(window, waker);
     }
 
@@ -152,7 +152,7 @@ impl WindowHub {
     }
 
     /// `reveal` shows a session in `window` and brings the window forward, if the window has it.
-    pub(crate) fn on_reveal(&self, window: WindowId, reveal: impl Fn(u64) + 'static) {
+    pub fn on_reveal(&self, window: WindowId, reveal: impl Fn(u64) + 'static) {
         self.inner
             .borrow_mut()
             .entries
@@ -162,7 +162,7 @@ impl WindowHub {
     }
 
     /// Shows the session wherever it lives, as a clicked notification asks.
-    pub(crate) fn reveal(&self, session: u64) {
+    pub fn reveal(&self, session: u64) {
         let reveals: Vec<_> = self
             .inner
             .borrow()
@@ -176,7 +176,7 @@ impl WindowHub {
     }
 
     /// `flash` asks for attention to `window` without bringing it forward.
-    pub(crate) fn on_flash(&self, window: WindowId, flash: impl Fn() + 'static) {
+    pub fn on_flash(&self, window: WindowId, flash: impl Fn() + 'static) {
         self.inner
             .borrow_mut()
             .entries
@@ -185,7 +185,7 @@ impl WindowHub {
             .flash = Some(Rc::new(flash));
     }
 
-    pub(crate) fn flash(&self, window: WindowId) {
+    pub fn flash(&self, window: WindowId) {
         let flash =
             (self.inner.borrow().entries.get(&window)).and_then(|entry| entry.flash.clone());
         if let Some(flash) = flash {
@@ -194,7 +194,7 @@ impl WindowHub {
     }
 
     /// `ask` quits the app, unless a program in `window` or a later one waits for an answer.
-    pub(crate) fn on_ask_to_quit(&self, window: WindowId, ask: impl Fn() + 'static) {
+    pub fn on_ask_to_quit(&self, window: WindowId, ask: impl Fn() + 'static) {
         self.inner
             .borrow_mut()
             .entries
@@ -204,7 +204,7 @@ impl WindowHub {
     }
 
     /// Leaves a quit to the next window after `window`. Answers whether there is one.
-    pub(crate) fn ask_next_to_quit(&self, window: WindowId) -> bool {
+    pub fn ask_next_to_quit(&self, window: WindowId) -> bool {
         let next = (self.inner.borrow().entries.iter())
             .filter(|(id, _)| **id > window)
             .filter_map(|(id, entry)| Some((*id, entry.ask_to_quit.clone()?)))
@@ -215,11 +215,11 @@ impl WindowHub {
         next.is_some()
     }
 
-    pub(crate) fn has_window_besides(&self, window: WindowId) -> bool {
+    pub fn has_window_besides(&self, window: WindowId) -> bool {
         self.inner.borrow().entries.keys().any(|id| *id != window)
     }
 
-    pub(crate) fn send(&self, window: WindowId, project: Project) {
+    pub fn send(&self, window: WindowId, project: Project) {
         let waker = {
             self.inner
                 .borrow_mut()
@@ -235,7 +235,7 @@ impl WindowHub {
         }
     }
 
-    pub(crate) fn take(&self, window: WindowId) -> Vec<Project> {
+    pub fn take(&self, window: WindowId) -> Vec<Project> {
         self.inner
             .borrow_mut()
             .entries
@@ -248,11 +248,7 @@ impl WindowHub {
     /// the other windows' projects after its own or joined to them, so whichever window quits last
     /// saves them all. Torn-off windows are not restored: their projects come back in the main
     /// window.
-    pub(crate) fn deposit(
-        &self,
-        window: WindowId,
-        layout: SavedWorkspace,
-    ) -> Option<SavedWorkspace> {
+    pub fn deposit(&self, window: WindowId, layout: SavedWorkspace) -> Option<SavedWorkspace> {
         let mut inner = self.inner.borrow_mut();
         inner.saved.insert(window, layout);
         let mut merged = inner.saved.get(&MAIN_WINDOW)?.clone();
@@ -266,7 +262,7 @@ impl WindowHub {
 
 /// The palette plugins every window offers.
 #[derive(Clone)]
-pub(crate) struct PluginStore {
+pub struct PluginStore {
     inner: Rc<RefCell<Plugins>>,
     wakers: Wakers,
 }
@@ -291,40 +287,40 @@ impl PluginStore {
         }
     }
 
-    pub(crate) fn plugins(&self) -> Arc<Vec<Plugin>> {
+    pub fn plugins(&self) -> Arc<Vec<Plugin>> {
         self.inner.borrow().loaded.clone()
     }
 
-    #[cfg(test)]
-    pub(crate) fn set_plugins(&self, plugins: Vec<Plugin>) {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn set_plugins(&self, plugins: Vec<Plugin>) {
         let mut inner = self.inner.borrow_mut();
         inner.loaded = Arc::new(plugins);
         inner.generation += 1;
     }
 
-    pub(crate) fn plugin_error(&self) -> Option<String> {
+    pub fn plugin_error(&self) -> Option<String> {
         self.inner.borrow().error.clone()
     }
 
-    pub(crate) fn dismiss_plugin_error(&self) {
+    pub fn dismiss_plugin_error(&self) {
         let mut inner = self.inner.borrow_mut();
         inner.error = None;
         inner.generation += 1;
     }
 
-    #[cfg(test)]
-    pub(crate) fn plugin_generation(&self) -> u64 {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn plugin_generation(&self) -> u64 {
         self.inner.borrow().generation
     }
 
-    #[cfg(test)]
-    pub(crate) fn is_pending(&self) -> bool {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn is_pending(&self) -> bool {
         self.inner.borrow().pending.is_some()
     }
 
     /// Finds the plugins in `dirs`, reporting broken ones, then asks the login shell off the UI
     /// thread which have what they require, waking every window once it answers.
-    pub(crate) fn load_plugins(&self, dirs: &[PathBuf], config: &Config) {
+    pub fn load_plugins(&self, dirs: &[PathBuf], config: &Config) {
         let (found, errors) = find_plugins(dirs, config);
         let shell = config.shell.clone();
         let (sender, receiver) = mpsc::channel();
@@ -342,13 +338,13 @@ impl PluginStore {
         });
     }
 
-    pub(crate) fn plugins_loading(&self) -> bool {
+    pub fn plugins_loading(&self) -> bool {
         self.inner.borrow().pending.is_some()
     }
 
     /// Takes the plugins a load found, once they're ready, and answers the plugins'
     /// generation, which a window compares with the one it last showed.
-    pub(crate) fn poll_plugins(&self) -> u64 {
+    pub fn poll_plugins(&self) -> u64 {
         let mut inner = self.inner.borrow_mut();
         match inner.pending.as_ref().map(mpsc::Receiver::try_recv) {
             Some(Ok(found)) => {
@@ -370,7 +366,7 @@ type Configured = Rc<dyn Fn(&Config)>;
 
 /// Config reload sync, the settings window handle and requests for its About page.
 #[derive(Clone)]
-pub(crate) struct ConfigBus {
+pub struct ConfigBus {
     inner: Rc<RefCell<ConfigInner>>,
     wakers: Wakers,
 }
@@ -397,14 +393,14 @@ impl ConfigBus {
     }
 
     /// `configured` applies a config to what the window keeps outside its state.
-    pub(crate) fn on_config(&self, window: WindowId, configured: impl Fn(&Config) + 'static) {
+    pub fn on_config(&self, window: WindowId, configured: impl Fn(&Config) + 'static) {
         self.inner
             .borrow_mut()
             .configured
             .insert(window, Rc::new(configured));
     }
 
-    pub(crate) fn configured(&self, window: WindowId, config: &Config) {
+    pub fn configured(&self, window: WindowId, config: &Config) {
         let configured = self.inner.borrow().configured.get(&window).cloned();
         if let Some(configured) = configured {
             configured(config);
@@ -418,7 +414,7 @@ impl ConfigBus {
     }
 
     /// Hands `config` to every window but `from`, which applied it itself.
-    pub(crate) fn share_config(&self, from: WindowId, config: &Config) {
+    pub fn share_config(&self, from: WindowId, config: &Config) {
         let windows: Vec<WindowId> = self
             .wakers
             .lock()
@@ -435,45 +431,45 @@ impl ConfigBus {
         self.wakers.wake_all_but(Some(from));
     }
 
-    pub(crate) fn take_config(&self, window: WindowId) -> Option<Config> {
+    pub fn take_config(&self, window: WindowId) -> Option<Config> {
         self.inner.borrow_mut().inbox.remove(&window)
     }
 
-    pub(crate) fn config_generation(&self) -> u64 {
+    pub fn config_generation(&self) -> u64 {
         self.inner.borrow().generation
     }
 
-    pub(crate) fn settings(&self) -> Option<WindowHandle> {
+    pub fn settings(&self) -> Option<WindowHandle> {
         self.inner.borrow().settings.clone()
     }
 
-    pub(crate) fn set_settings(&self, handle: WindowHandle) {
+    pub fn set_settings(&self, handle: WindowHandle) {
         self.inner.borrow_mut().settings = Some(handle);
     }
 
     /// Has the settings window turn to its About page, once it opens if it isn't open.
-    pub(crate) fn ask_for_about(&self) {
+    pub fn ask_for_about(&self) {
         self.inner.borrow_mut().about_asked = true;
         self.wakers.wake_all_but(None);
     }
 
     /// Whether the About page was asked for since the last call.
-    pub(crate) fn take_about_request(&self) -> bool {
+    pub fn take_about_request(&self) -> bool {
         std::mem::take(&mut self.inner.borrow_mut().about_asked)
     }
 }
 
 /// Mailbox holding where a dragged item was just dropped across windows.
 #[derive(Clone, Default)]
-pub(crate) struct DragSlot(Rc<RefCell<Option<Destination>>>);
+pub struct DragSlot(Rc<RefCell<Option<Destination>>>);
 
 impl DragSlot {
     /// Asks whichever window's item was just dropped to send it to `destination`.
-    pub(crate) fn ask_for_dropped(&self, destination: Destination) {
+    pub fn ask_for_dropped(&self, destination: Destination) {
         *self.0.borrow_mut() = Some(destination);
     }
 
-    pub(crate) fn take_destination(&self) -> Option<Destination> {
+    pub fn take_destination(&self) -> Option<Destination> {
         self.0.borrow_mut().take()
     }
 }

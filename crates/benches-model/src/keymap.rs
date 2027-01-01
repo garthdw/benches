@@ -72,8 +72,8 @@ impl Keys {
 pub const COPY: Keys = keys("mod+c", "ctrl+shift+c");
 pub const PASTE: Keys = keys("mod+v", "ctrl+shift+v");
 /// Followed by a digit. Tabs follow GNOME Terminal and Ghostty on Linux.
-pub(crate) const TAB_DIGIT: Keys = keys("mod+", "alt+");
-pub(crate) const PROJECT_DIGIT: Keys = keys("ctrl+", "ctrl+shift+");
+pub const TAB_DIGIT: Keys = keys("mod+", "alt+");
+pub const PROJECT_DIGIT: Keys = keys("ctrl+", "ctrl+shift+");
 
 pub struct CommandSpec {
     pub command: Command,
@@ -383,12 +383,12 @@ impl Command {
 }
 
 /// Whether a `[keys]` id is a plugin's command, as `plugin:command`.
-pub(crate) fn is_plugin_command(id: &str) -> bool {
+pub fn is_plugin_command(id: &str) -> bool {
     id.contains(':')
 }
 
 /// The shortcut `[keys]` gives the plugin command `id`, as `chord_hint` draws it.
-pub(crate) fn plugin_command_hint(config: &Config, id: &str) -> Option<String> {
+pub fn plugin_command_hint(config: &Config, id: &str) -> Option<String> {
     (config.keys.get(id))
         .map(|chord| chord_hint(chord))
         .filter(|hint| !hint.is_empty())
@@ -396,7 +396,7 @@ pub(crate) fn plugin_command_hint(config: &Config, id: &str) -> Option<String> {
 
 /// Why `[keys]` can't give a command its chord.
 #[derive(Debug)]
-pub(crate) enum KeyError {
+pub enum KeyError {
     /// Both commands have `chord`.
     Clash {
         chord: String,
@@ -425,7 +425,7 @@ impl fmt::Display for KeyError {
 /// Checks `[keys]`: that it names commands, and that their chords can be pressed and clash
 /// neither with each other nor with the shortcuts that aren't commands'. A plugin's command goes
 /// unchecked, as its plugin may not be installed here.
-pub(crate) fn check_keys(config: &Config) -> Result<()> {
+pub fn check_keys(config: &Config) -> Result<()> {
     let digits = [
         (TAB_DIGIT, "selects a tab"),
         (PROJECT_DIGIT, "selects a project"),
@@ -488,7 +488,7 @@ pub(crate) fn check_keys(config: &Config) -> Result<()> {
 }
 
 /// The list a digit would pick from while exactly `mods` are held.
-pub(crate) fn digit_list(mods: Mods) -> Option<List> {
+pub fn digit_list(mods: Mods) -> Option<List> {
     let digit = KeyEvent {
         key: Key::Text("1".to_owned()),
         mods,
@@ -529,14 +529,14 @@ fn holds_modifiers(chord: &Chord, mods: Mods) -> bool {
 
 /// A shortcut as the popup lists it.
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) struct ShortcutHint {
-    pub(crate) chord: String,
-    pub(crate) label: String,
+pub struct ShortcutHint {
+    pub chord: String,
+    pub label: String,
 }
 
 /// The shortcuts one more key would press while exactly `mods` are held, of the commands
 /// offered here. Familiar commands are left out unless `[keys]` gives them their shortcut.
-pub(crate) fn shortcut_hints(
+pub fn shortcut_hints(
     config: &Config,
     workspace: &Workspace,
     torn_off: bool,
@@ -743,7 +743,7 @@ mod tests {
 
     #[test]
     fn the_docs_list_every_command_id() {
-        let page = include_str!("../docs/keyboard-shortcuts.md");
+        let page = include_str!("../../../docs/keyboard-shortcuts.md");
         let missing: Vec<String> = COMMANDS
             .iter()
             .map(|spec| format!("| `{}` | {} |", spec.command.id(), spec.label))
@@ -758,7 +758,7 @@ mod tests {
 
     #[test]
     fn the_docs_list_every_shortcut_on_both_platforms() {
-        let page = include_str!("../docs/keyboard-shortcuts.md");
+        let page = include_str!("../../../docs/keyboard-shortcuts.md");
         let label =
             |keys: Keys, platform| chord_label(&Chord::parse(keys.on(platform)).unwrap(), platform);
         let missing: Vec<String> = COMMANDS

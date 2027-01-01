@@ -14,14 +14,14 @@ use benches_plugin::{
 };
 use rune::Tx;
 
-use crate::action::{Action, PageRow, PluginCall, QueryRows, RowAction};
-use crate::contributions::plugin_dirs;
-use crate::jump;
-use crate::palette_state::{Outcome, Page};
-use crate::state::State;
-use crate::work::{CancelOnDrop, spawn_waking};
-use crate::workspace::Project;
 use benches_core::session::Session;
+use benches_model::action::{Action, PageRow, PluginCall, QueryRows, RowAction};
+use benches_model::contributions::plugin_dirs;
+use benches_model::jump;
+use benches_model::palette_state::{Outcome, Page};
+use benches_model::state::State;
+use benches_model::work::{CancelOnDrop, spawn_waking};
+use benches_model::workspace::Project;
 
 /// Finds the plugins in the bundled and user folders for every window.
 pub(crate) fn load_plugins(state: &mut State) {
@@ -358,12 +358,12 @@ pub(crate) mod tests {
 
     use super::*;
     use crate::commands::run_effects;
-    use crate::contributions::*;
-    use crate::keymap::Command;
     use crate::palette::{found_folders, palette_rows, visible_rows};
-    use crate::palette_state::palette_actions;
     use crate::test_support::*;
-    use crate::workspace::Workspace;
+    use benches_model::contributions::*;
+    use benches_model::keymap::Command;
+    use benches_model::palette_state::palette_actions;
+    use benches_model::workspace::Workspace;
     use benches_plugin::{Effect, RowIcon};
 
     /// Its timeout outlasts the tests' own waits, as a busy CI runner can stall for over the default.
@@ -957,7 +957,7 @@ printf '{{"id":%s,"subjects":[{{"folder":{{"path":"/dev"}}}},{{"folder":{{"path"
         assert!(runtime.state.palette.open);
         assert!(runtime.state.palette.page.is_some());
         press(&mut runtime, Key::Escape, Mods::default());
-        press_command(&mut runtime, crate::keymap::Command::Palette);
+        press_command(&mut runtime, benches_model::keymap::Command::Palette);
         press(
             &mut runtime,
             Key::Text("Browse stub".into()),
@@ -1263,7 +1263,7 @@ printf '{{"id":%s,"subjects":[{{"folder":{{"path":"/dev"}}}},{{"folder":{{"path"
         std::fs::write(user.join("broken/plugin.toml"), "name = ").unwrap();
         let mut state = workspace_state();
         state.paths = Some(paths.clone());
-        let launch = crate::state::load_config(Some(&paths));
+        let launch = benches_model::state::load_config(Some(&paths));
         crate::windows::start_config(&mut state, launch);
         let mut runtime = runtime_with(state);
         frame_until(&mut runtime, "plugins to load", |runtime| {

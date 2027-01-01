@@ -7,13 +7,13 @@ use anyhow::{Result, anyhow, bail};
 use benches_core::LogErr;
 use benches_core::plugins;
 use benches_core::session::Retarget;
+use benches_model::dock::{OpenPanel, PanelToggle, panels_of};
+use benches_model::state::State;
+use benches_model::work::spawn_waking;
 use benches_plugin::{Context, Method, ProjectInfo, Request};
 use rune::Tx;
 
-use crate::dock::{OpenPanel, PanelToggle, panels_of};
 use crate::plugins::context;
-use crate::state::State;
-use crate::work::spawn_waking;
 
 /// The dock's element key, which Rune focuses to give it the keys. Each project has its own, so
 /// that selecting another gives the keys to its terminal.

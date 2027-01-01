@@ -19,13 +19,13 @@ use rune_kit::{
     PaletteSeed, Select, SelectAppearance, SelectOption, Switch, TextInput,
 };
 
-use crate::contributions::{command_id, plugin_dirs};
-use crate::fleet::{Fleet, WindowId};
-use crate::keymap::{COMMANDS, Command, KeyError, check_keys, plugin_command_hint};
-use crate::state::{default_config, load_config};
 use benches_core::LogErr;
 use benches_core::config::{self, Change, Config, Origin, Paths, ThemeNames, Written};
 use benches_core::plugins::{self, Plugin};
+use benches_model::contributions::{command_id, plugin_dirs};
+use benches_model::fleet::{Fleet, WindowId};
+use benches_model::keymap::{COMMANDS, Command, KeyError, check_keys, plugin_command_hint};
+use benches_model::state::{default_config, load_config};
 use benches_platform::Link;
 use benches_plugin::{SettingContribution, SettingKind};
 use benches_widgets::ui::{chrome_theme, danger, match_color_scheme, pill};
@@ -1874,7 +1874,7 @@ const SCENES: &[Scene] = &[
     ("refused", |state| {
         *state = example();
         state.page = Page::Keybinds;
-        let copy = crate::keymap::chord_hint(crate::keymap::COPY.here());
+        let copy = benches_model::keymap::chord_hint(benches_model::keymap::COPY.here());
         state.refused = Some(("open_project".to_owned(), format!("{copy} already copies")));
     }),
     ("plugin", |state| {
