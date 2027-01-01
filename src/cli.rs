@@ -10,7 +10,7 @@ use benches_core::process::Cancel;
 use benches_plugin::{Context, Manifest, Method, ProjectInfo, Request, Subject};
 
 use crate::plugins::{fill_in, find_plugins, plugin_dirs};
-use crate::windows;
+use crate::state::load_config;
 use crate::workspace::Project;
 
 const PLUGIN_USAGE: &str = "usage: benches plugin schema
@@ -74,7 +74,7 @@ fn invoke_from_cli(args: &[String], paths: &Paths, out: &mut impl Write) -> Resu
         .map(|path| canonical(PathBuf::from(path)).map(|path| Subject::Folder { path }))
         .transpose()?;
 
-    let (config, error) = windows::load_config(Some(paths));
+    let (config, error) = load_config(Some(paths));
     if let Some(error) = error {
         eprintln!("benches: config: {error:#}");
     }

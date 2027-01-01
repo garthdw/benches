@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use rune::{CloseResponse, ColorScheme, QuitReason, QuitResponse, Tx, WakeKey, WindowSpec};
+use rune::{CloseResponse, QuitReason, QuitResponse, Tx, WakeKey, WindowSpec};
 
 use crate::actions::{dismiss_confirms, push_confirm, save_layout};
 use crate::app::window_app;
@@ -11,10 +11,10 @@ use crate::plugins::load_plugins;
 use crate::render::TerminalCompositor;
 use crate::settings::{Page, settings_app};
 use crate::state::{Confirm, State, WINDOW_SIZE, default_config};
-use crate::ui::dark_chrome;
+use crate::ui::match_color_scheme;
 use crate::workspace::{Project, Slot};
 use benches_core::LogErr;
-use benches_core::config::{Config, Paths};
+use benches_core::config::Config;
 
 const TEAR_OFF_DISTANCE: f32 = 48.0;
 const TAB_TEAR_OFF_DISTANCE: f32 = 16.0;
@@ -231,20 +231,6 @@ pub(crate) fn tab_strays(state: &State, screen: Option<(i32, i32)>) -> bool {
     near(x, left, width) && near(y, top, height)
 }
 
-/// The config at launch, read before any window opens, as it decides whether they are
-/// transparent. A config.toml that fails falls back to the defaults, with the reason.
-pub(crate) fn load_config(paths: Option<&Paths>) -> (Config, Option<anyhow::Error>) {
-    let Some(paths) = paths else {
-        return (default_config(), None);
-    };
-    let (mut config, error) = Config::load(paths, default_config());
-    let error = error.or_else(|| check_keys(&config).err());
-    if error.is_some() {
-        config.keys.clear();
-    }
-    (config, error)
-}
-
 /// Starts a window on the config `load_config` read, saying why config.toml was skipped.
 pub(crate) fn start_config(state: &mut State, (config, error): (Config, Option<anyhow::Error>)) {
     state.config = config;
@@ -343,22 +329,6 @@ pub(crate) fn poll_appearance(state: &mut State, tx: &mut Tx) -> bool {
     flipped
 }
 
-/// Gives the window the native appearance that suits `background`, unless it's `shown` already.
-pub(crate) fn match_color_scheme(
-    shown: &mut Option<ColorScheme>,
-    background: benches_core::grid::Rgb,
-    tx: &mut Tx,
-) {
-    let scheme = if dark_chrome(background) {
-        ColorScheme::Dark
-    } else {
-        ColorScheme::Light
-    };
-    if shown.replace(scheme) != Some(scheme) {
-        tx.set_color_scheme(scheme);
-    }
-}
-
 /// Takes the projects other windows handed over, pointing their sessions at this window.
 pub(crate) fn adopt_projects(state: &mut State) -> bool {
     let projects = state.fleet.windows.take(state.window);
@@ -388,9 +358,11 @@ mod tests {
     use crate::keymap::Command;
     use crate::render::TerminalSource;
     use crate::scenes::fixture_tab;
+    use crate::state::load_config;
     use crate::test_support::*;
     use crate::view::{SIDEBAR_WIDTH, TERMINAL_MARK};
     use benches_core::clipboard::{ClipboardLocation, ClipboardRequest, Terminator};
+    use benches_core::config::Paths;
     use benches_core::plugins;
     use benches_core::protocol::Visibility;
     use benches_core::session::Session;

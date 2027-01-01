@@ -2,7 +2,7 @@
 
 use benches_core::grid::Rgb;
 use rune::color::srgb_decode;
-use rune::{Color, El, IntoTextStr, Span, el, row, text, tok};
+use rune::{Color, ColorScheme, El, IntoTextStr, Span, Tx, el, row, text, tok};
 
 pub(crate) const PILL_RADIUS: f32 = 6.0;
 pub(crate) const PILL_PADDING: f32 = 10.0;
@@ -16,6 +16,18 @@ fn background_color(background: Rgb) -> Color {
 /// Whether the chrome around a terminal `background` is dark.
 pub(crate) fn dark_chrome(background: Rgb) -> bool {
     background_color(background).to_oklab()[0] < 0.6
+}
+
+/// Gives the window the native appearance that suits `background`, unless it's `shown` already.
+pub(crate) fn match_color_scheme(shown: &mut Option<ColorScheme>, background: Rgb, tx: &mut Tx) {
+    let scheme = if dark_chrome(background) {
+        ColorScheme::Dark
+    } else {
+        ColorScheme::Light
+    };
+    if shown.replace(scheme) != Some(scheme) {
+        tx.set_color_scheme(scheme);
+    }
 }
 
 /// Rune's colours with the surfaces in the terminal background's hue, so the window reads as one.

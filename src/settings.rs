@@ -22,9 +22,8 @@ use rune_kit::{
 use crate::fleet::{Fleet, WindowId};
 use crate::keymap::{COMMANDS, Command, KeyError, check_keys, plugin_command_hint};
 use crate::plugins::{command_id, plugin_dirs};
-use crate::state::default_config;
-use crate::ui::{chrome_theme, danger, pill};
-use crate::windows::{load_config, match_color_scheme};
+use crate::state::{default_config, load_config};
+use crate::ui::{chrome_theme, danger, match_color_scheme, pill};
 use benches_core::LogErr;
 use benches_core::config::{self, Change, Config, Origin, Paths, ThemeNames, Written};
 use benches_core::plugins::{self, Plugin};

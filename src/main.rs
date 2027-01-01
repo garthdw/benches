@@ -218,7 +218,7 @@ fn main() {
     }
     let fleet = Fleet::default();
     let paths = config::Paths::from_env();
-    let launch = windows::load_config(paths.as_ref());
+    let launch = state::load_config(paths.as_ref());
     let config = launch.0.clone();
     let compositor = TerminalCompositor::prewarmed(&config.font);
     let mut app = window_app(
