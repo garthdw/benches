@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, mpsc};
 
-use benches_core::config::Config;
+use benches_core::config::{Config, Paths};
 use benches_core::plugins::{self, Plugin};
 use rune::{Waker, WindowHandle};
 
@@ -24,6 +24,15 @@ pub(crate) struct Destination {
     pub(crate) window: WindowId,
     /// The folder of the project a tab joins there, or opens if there is none.
     pub(crate) root: Option<PathBuf>,
+}
+
+/// A window to open for projects that wait in its inbox.
+pub(crate) struct NewWindow {
+    pub(crate) window: WindowId,
+    pub(crate) config: Config,
+    pub(crate) paths: Option<Paths>,
+    /// On the desktop, where known.
+    pub(crate) position: Option<(i32, i32)>,
 }
 
 /// Composes the independent coordination handles shared by every window of the app.
@@ -51,6 +60,15 @@ impl Fleet {
     pub(crate) fn unregister(&self, window: WindowId) {
         self.windows.unregister(window);
         self.config.unregister(window);
+    }
+
+    /// Opens a window as the app's windows said to, which modules below `app` can't do themselves.
+    pub(crate) fn open_window(&self, new: NewWindow) {
+        let open = self.windows.inner.borrow().open.clone();
+        match open {
+            Some(open) => open(self, new),
+            None => eprintln!("benches: open a window: no window said how"),
+        }
     }
 }
 
@@ -85,9 +103,12 @@ pub(crate) struct WindowHub {
     wakers: Wakers,
 }
 
+type OpenWindow = Rc<dyn Fn(&Fleet, NewWindow)>;
+
 #[derive(Default)]
 struct HubInner {
     opened: WindowId,
+    open: Option<OpenWindow>,
     entries: HashMap<WindowId, HubEntry>,
     /// What each window left for the layout as the app quit.
     saved: BTreeMap<WindowId, SavedWorkspace>,
@@ -113,6 +134,12 @@ impl WindowHub {
         let mut inner = self.inner.borrow_mut();
         inner.opened += 1;
         inner.opened
+    }
+
+    /// `open` opens a window of the app. It takes the `Fleet` rather than holding one, which would
+    /// keep itself alive.
+    pub(crate) fn on_open_window(&self, open: impl Fn(&Fleet, NewWindow) + 'static) {
+        self.inner.borrow_mut().open = Some(Rc::new(open));
     }
 
     pub(crate) fn register(&self, window: WindowId, waker: Waker) {

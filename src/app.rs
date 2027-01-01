@@ -6,6 +6,7 @@ use benches_core::terminal_input::key::Mods as VtMods;
 use rune::{
     App, AppSpec, Chrome, ClipboardContent, ColorScheme, Ime, Key, KeyEvent, KeyboardDispatch,
     MenuItem, Modifier, Mods, PointerDispatch, PopupItem, PopupMenu, PrewarmEffects, Tx, WakeKey,
+    WindowSpec,
 };
 
 use crate::actions::{
@@ -14,7 +15,7 @@ use crate::actions::{
 };
 use crate::commands::{run_command, run_shortcut};
 use crate::find::poll_find;
-use crate::fleet::{Fleet, WindowId};
+use crate::fleet::{Fleet, NewWindow, WindowId};
 use crate::input::caret_rect;
 use crate::keymap::{COPY, Command, PASTE, digit_list, is_plugin_command, pressed, shortcut_hints};
 use crate::palette::{
@@ -25,7 +26,7 @@ use crate::panel::poll_panels;
 use crate::plugins::poll_plugins;
 use crate::render::TerminalCompositor;
 use crate::split::Layout;
-use crate::state::{Confirm, State};
+use crate::state::{Confirm, State, WINDOW_SIZE};
 use crate::view::{shown_items, view, window_title};
 use crate::windows::{
     adopt_config, adopt_projects, on_close, on_close_request, on_quit, on_quit_request, open_about,
@@ -563,6 +564,7 @@ pub(crate) fn window_app(
                 fleet.windows.on_flash(window, move || handle.flash(true));
             }
         });
+    fleet.windows.on_open_window(open_window);
     let handle = app.handle();
     fleet.config.on_config(window, {
         let handle = handle.clone();
@@ -596,6 +598,30 @@ pub(crate) fn window_app(
     app
 }
 
+fn open_window(fleet: &Fleet, new: NewWindow) {
+    let NewWindow {
+        window,
+        config,
+        paths,
+        position,
+    } = new;
+    let app = window_app(
+        fleet,
+        window,
+        WINDOW_SIZE,
+        &config.clone(),
+        TerminalCompositor::default(),
+        move |state| {
+            state.config = config;
+            state.paths = paths;
+            state.started = true;
+        },
+    );
+    let mut spec = WindowSpec::from_app(format!("benches-{window}"), app);
+    spec.options.position = position;
+    rune::open_window(spec);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -611,11 +637,11 @@ mod tests {
     use crate::split::DIVIDER;
     use crate::state::{
         DRAWER_MARK, MAX_FONT_SIZE, MIN_FONT_SIZE, OVERLAY_MARK, RAIL_WIDTH, SIDEBAR_WIDTH,
-        TERMINAL_MARK, WINDOW_SIZE, default_config,
+        TERMINAL_MARK, default_config,
     };
     use crate::test_support::*;
     use crate::view::DRAWER_HEIGHT;
-    use crate::windows::{move_tab_to_new_window, move_to_main_window};
+    use crate::windows::{move_tab_to_new_window, move_to_main_window, move_to_new_window};
     use crate::workspace::{self, SavedWorkspace, Tab, Workspace};
     use benches_core::clipboard::{ClipboardLocation, ClipboardRequest, Terminator};
     use benches_core::config::{OptionAsAlt, Side};
@@ -2196,6 +2222,24 @@ mod tests {
             Path::new("/dev/moved")
         );
         assert_eq!(workspace.projects[workspace.active].name, "moved");
+    }
+
+    #[test]
+    fn a_project_moved_out_of_an_app_window_opens_another() {
+        let mut state = workspace_state();
+        let fleet = state.fleet.clone();
+        let _app = window_app(
+            &fleet,
+            MAIN_WINDOW,
+            WINDOW_SIZE,
+            &default_config(),
+            TerminalCompositor::default(),
+            |_| {},
+        );
+        assert!(!fleet.windows.ask_next_to_quit(MAIN_WINDOW));
+        move_to_new_window(&mut state, 1, None);
+        // Only an app window takes part in a quit.
+        assert!(fleet.windows.ask_next_to_quit(MAIN_WINDOW));
     }
 
     #[test]
