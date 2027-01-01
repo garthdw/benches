@@ -1844,9 +1844,42 @@ mod tests {
     use benches_core::glyph_protocol::{Glyphs, receive};
     use std::collections::HashSet;
 
-    use crate::scenes::show_scene;
-    use crate::state::State;
-    use crate::state::TERMINAL_MARK;
+    /// Draws one fixture session in every slot.
+    struct Source {
+        session: Session,
+        font: FontConfig,
+    }
+
+    impl Source {
+        fn new(bytes: &[u8]) -> Self {
+            Self {
+                session: Session::fixture(Grid::from_vt(bytes, 60, 12).unwrap()),
+                font: benches_core::config::Config::default().font,
+            }
+        }
+    }
+
+    impl TerminalSource for Source {
+        fn font(&self) -> (&FontConfig, f64) {
+            (&self.font, self.font.size)
+        }
+
+        fn resize(&self, _: u32, _: (f32, f32), _: Metrics) {}
+
+        fn place_pointer(&self, _: u32, _: f32, _: f32) {}
+
+        fn drawn_session(&self, _: u32) -> Option<&Session> {
+            Some(&self.session)
+        }
+
+        fn waker(&self) -> Waker {
+            Arc::new(|| {})
+        }
+
+        fn background_alpha(&self, _: u32) -> f32 {
+            1.0
+        }
+    }
 
     /// Headless runs never draw partial frames, so this checks what they rely on.
     #[test]
@@ -1861,7 +1894,7 @@ mod tests {
             gpu: Some(Gpu::new(device, key, Pipelines::new(device))),
             ..Default::default()
         };
-        let mut prepare = |state: &State, width: f32| {
+        let mut prepare = |source: &Source, width: f32| {
             let instance = rune::render::Instance {
                 rect: [0.0, 0.0, width, 400.0],
                 ..Zeroable::zeroed()
@@ -1869,7 +1902,7 @@ mod tests {
             let site = EffectSite {
                 index: 0,
                 instance: &instance,
-                mark: TERMINAL_MARK,
+                mark: 1,
                 data: [0.0; 4],
                 scale: 2.0,
                 opacity: 1.0,
@@ -1884,20 +1917,19 @@ mod tests {
                 fade_stops: [0.0; 2],
             };
             compositor.receive_glyphs(device, queue);
-            compositor.prepare(device, queue, state, &site)
+            compositor.prepare(device, queue, source, &site)
         };
-        let mut state = State::default();
-        show_scene(&mut state, b"one");
-        assert!(prepare(&state, 800.0));
+        let source = Source::new(b"one");
+        assert!(prepare(&source, 800.0));
         // A slot drawn without all its glyphs stays changed until they land.
         let deadline = Instant::now() + Duration::from_secs(10);
-        while prepare(&state, 800.0) {
+        while prepare(&source, 800.0) {
             assert!(Instant::now() < deadline, "the slot never settled");
         }
-        assert!(!prepare(&state, 800.0));
-        assert!(prepare(&state, 700.0), "another size");
-        show_scene(&mut state, b"one one");
-        assert!(prepare(&state, 700.0), "another session");
+        assert!(!prepare(&source, 800.0));
+        assert!(prepare(&source, 700.0), "another size");
+        let other = Source::new(b"one one");
+        assert!(prepare(&other, 700.0), "another session");
     }
 
     #[test]
@@ -1911,7 +1943,7 @@ mod tests {
             let made = Gpu::new(&gpu.device, key, Pipelines::new(&gpu.device));
             assert!(compositor.gpu.replace(made).is_none());
             let dropped =
-                <TerminalCompositor as Compositor<State>>::trim_caches(&mut compositor, trim);
+                <TerminalCompositor as Compositor<Source>>::trim_caches(&mut compositor, trim);
             assert_eq!(dropped, compositor.gpu.take().is_none(), "{trim:?}");
             dropped
         };
@@ -1934,7 +1966,7 @@ mod tests {
             prewarming: Some(bounded(1).1),
             ..Default::default()
         };
-        <TerminalCompositor as Compositor<State>>::release_gpu(&mut compositor);
+        <TerminalCompositor as Compositor<Source>>::release_gpu(&mut compositor);
         assert!(compositor.gpu.is_none());
         assert!(compositor.prewarming.is_none());
     }

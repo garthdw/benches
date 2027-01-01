@@ -16,7 +16,6 @@ mod palette;
 mod palette_state;
 mod panel;
 mod plugins;
-mod render;
 mod reorder;
 mod row_icons;
 mod scenes;
@@ -38,8 +37,8 @@ use std::path::Path;
 use anyhow::Context;
 use app::window_app;
 use benches_core::{LogErr, config};
+use benches_render::TerminalCompositor;
 use fleet::{Fleet, MAIN_WINDOW};
-use render::TerminalCompositor;
 use state::WINDOW_SIZE;
 
 /// Linux desktops find a window's icon through the desktop entry with this name, which

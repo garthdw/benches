@@ -11,6 +11,7 @@ use benches_core::config::{self, Config, OptionAsAlt, Paths, Side};
 use benches_core::grid::{Grid, Metrics, Surface};
 use benches_core::session::{Retarget, Session};
 use benches_platform::Link;
+use benches_render::TerminalSource;
 use rune::{ColorScheme, KeyPlatform, Live, TextEdit, Waker, WindowPlacement};
 
 use crate::contributions::Here;
@@ -18,7 +19,6 @@ use crate::dock::DOCK_WIDTH;
 use crate::fleet::{Fleet, MAIN_WINDOW, WindowId};
 use crate::keymap::{ShortcutHint, check_keys};
 use crate::palette_state::Palette;
-use crate::render::TerminalSource;
 use crate::reorder::{List, Reorder};
 use crate::secure_input::SecureInput;
 use crate::split::{DIVIDER, Edge, Layout};

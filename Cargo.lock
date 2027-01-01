@@ -104,8 +104,7 @@ dependencies = [
  "benches-font",
  "benches-platform",
  "benches-plugin",
- "bytemuck",
- "crossbeam-channel",
+ "benches-render",
  "libc",
  "nix",
  "rune",
@@ -204,6 +203,19 @@ dependencies = [
  "serde_json",
  "tempfile",
  "toml",
+]
+
+[[package]]
+name = "benches-render"
+version = "0.8.0"
+dependencies = [
+ "anyhow",
+ "benches-core",
+ "benches-font",
+ "benches-platform",
+ "bytemuck",
+ "crossbeam-channel",
+ "rune",
 ]
 
 [[package]]

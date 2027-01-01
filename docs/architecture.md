@@ -7,15 +7,16 @@ weight: 120
 
 # Architecture
 
-Benches is a Cargo workspace. The UI is the root `benches` package, built on [Rune](https://github.com/anomalyco/rune). Terminal emulation is Ghostty's libghostty-vt, which `benches-core` wraps. Core doesn't depend on Rune's UI, so a second frontend could reuse it. Only `benches-font` uses a part of Rune, its standalone SVG renderer. Its `Waker` is the same type as Rune's.
+Benches is a Cargo workspace. The UI is the root `benches` package, built on [Rune](https://github.com/anomalyco/rune). Terminal emulation is Ghostty's libghostty-vt, which `benches-core` wraps. Core doesn't depend on Rune's UI, so a second frontend could reuse it. Below the UI, only `benches-font` uses a part of Rune, its standalone SVG renderer. Its `Waker` is the same type as Rune's.
 
 ## Crates
 
 | Crate | Holds |
 |-------|-------|
-| `benches` (root) | `main`, `app`, `cli`, `state`, `actions`, `fleet`, `workspace`, `windows`, `settings`, `view`, `ui`, `input`, `render`, `reorder`, `drag`, `split`, `palette`, `palette_state`, `action`, `contributions`, `plugins`, `commands`, `panel`, `dock`, `docking`, `keymap`, `row_icons`, `find`, `jump`, `work`, `scenes` and `secure_input`. |
+| `benches` (root) | `main`, `app`, `cli`, `state`, `actions`, `fleet`, `workspace`, `windows`, `settings`, `view`, `ui`, `input`, `reorder`, `drag`, `split`, `palette`, `palette_state`, `action`, `contributions`, `plugins`, `commands`, `panel`, `dock`, `docking`, `keymap`, `row_icons`, `find`, `jump`, `work`, `scenes` and `secure_input`. |
 | `benches-core` (`core.rs`, which also holds `LogErr`) | `session`, `actor`, `effects`, `glyph_protocol`, `protocol`, `grid`, `terminal_input`, `link`, `search`, `images`, `config`, `history`, `process` and `plugins`: discovery, manifest checks, `requires` probing and the oneshot and persistent runners. |
 | `benches-font` (`font.rs`) | `font`, `coretext`, `swash`, `colr`, `constraint`, `sprite`, `glyph`, `vg` and `nerd_font_table`, with `DEFAULT_FONT_FAMILY` and the `Fnv` hasher. |
+| `benches-render` (`render.rs`) | `TerminalCompositor`, which draws a terminal with its own GPU pass, `cell.wgsl`. It reads the app through its `TerminalSource` trait. |
 | `benches-command` (`command.rs`) | Running cancellable commands and ending their process groups, shared by `benches-core` and `benches-plugin` without pulling desktop OS dependencies into plugins. |
 | `benches-platform` (`platform.rs`) | OS services behind one API. See [Platforms](#platforms). |
 | `benches-plugin` (`plugin.rs`) | The [plugin manifest and protocol](plugins/reference.md) as serde types, plus `strip_escapes` and `abbreviate_home`, shared by the host and plugins written in Rust. |
@@ -31,7 +32,7 @@ flowchart LR
   ui["app, view, input, render"] --> session --> actor --> protocol --> grid["grid, terminal_input"]
 ```
 
-Across crates, `benches` depends on `benches-core`, which depends on `benches-command`, `benches-font`, `benches-platform` and `benches-plugin`. `benches-plugin` also depends on `benches-command`, keeping plugins free of desktop OS dependencies. The font, platform and command crates depend on neither core nor each other, and the font crate stays free of libghostty.
+Across crates, `benches` depends on `benches-render` and both on `benches-core`, which depends on `benches-command`, `benches-font`, `benches-platform` and `benches-plugin`. `benches-plugin` also depends on `benches-command`, keeping plugins free of desktop OS dependencies. The font, platform and command crates depend on neither core nor each other, and the font crate stays free of libghostty.
 
 Within `benches`, modules don't import each other in a circle, directly or through others, and `.github/check-import-cycles` fails when they do. Two ways to break a cycle: move what both modules need into a module below them, or have the upper one register a hook, as the windows do on `Fleet`. Test code, `main` and `scenes` may import anything.
 
@@ -66,7 +67,7 @@ flowchart TB
 
 ## Drawing
 
-- **`render.rs`** is a Rune `Compositor`. It draws into the `effect(TERMINAL_MARK)` slot declared in `view` with a custom GPU pass (`cell.wgsl`) through `rune::wgpu`, Rune's wgpu-shaped API. Glyphs live in a shared atlas, and the pass draws quads by instancing. At launch, `TerminalCompositor::prewarmed` speeds up the main window's first frame. On other threads, it compiles the pipelines (on macOS) and warms the system's font caches. Later windows and replaced devices build their pipelines in the frame, which is quick once the system has cached the shader.
+- **`render.rs`** (in `benches-render`) is a Rune `Compositor`. It draws into the `effect(TERMINAL_MARK)` slot declared in `view` with a custom GPU pass (`cell.wgsl`) through `rune::wgpu`, Rune's wgpu-shaped API. Glyphs live in a shared atlas, and the pass draws quads by instancing. At launch, `TerminalCompositor::prewarmed` speeds up the main window's first frame. On other threads, it compiles the pipelines (on macOS) and warms the system's font caches. Later windows and replaced devices build their pipelines in the frame, which is quick once the system has cached the shader.
 - A `Slot` for each effect mark rebuilds only when its generation, rect, atlas epoch or blend mode changes. Building happens in `prepare`, before the pass. A frame where no slot changed calls `effects_unchanged`, so Rune redraws only the regions that did.
 - Rune skips the draw hook for slots outside the redrawn regions, so the hook only records draws. Work for each frame, such as sizing, the pointer and the image sweep, belongs in `prepare` or `render`. Headless runs always draw the whole frame. To compare with a real window, set `RUNE_WHOLE_FRAMES=1`.
 - **Resizing**: the compositor derives columns and rows from the slot's size, and sends `Session::resize`. The actor applies a new grid size, and so sends SIGWINCH, only once the size has held for `RESIZE_SETTLE`, because inline TUIs such as Claude Code reprint on every SIGWINCH. For a moment after that, frames wait for a short pause in the output (`RedrawSettle`). A shell moves the cursor to the start of the line before it rewrites its prompt, and that must not show.

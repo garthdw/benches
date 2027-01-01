@@ -21,7 +21,6 @@ use crate::input::{self, pointer_phase, send_pointer};
 use crate::keymap::{Command, chord_hint};
 use crate::palette;
 use crate::panel;
-use crate::render;
 use crate::reorder::List;
 use crate::split::{Axis, DIVIDER, Layout};
 use crate::state::{
@@ -112,7 +111,7 @@ impl Pane {
 fn scrollbar_strip(key: &str, pane: Pane) -> El {
     el().key(format!("{key}-scrollbar"))
         .pin(None, Some(0.0), Some(0.0), Some(0.0))
-        .w(render::PADDING_POINTS)
+        .w(benches_render::PADDING_POINTS)
         .cursor(Cursor::Default)
         .on_hover_change(move |state: &mut State, hovered, tx: &mut Tx| {
             if let Some(session) = pane.session(&state.workspace) {
