@@ -22,9 +22,8 @@ use rune_kit::{
 use crate::fleet::{Fleet, WindowId};
 use crate::keymap::{COMMANDS, Command, KeyError, check_keys, plugin_command_hint};
 use crate::plugins::{command_id, plugin_dirs};
-use crate::state::default_config;
-use crate::ui::{chrome_theme, danger, pill};
-use crate::windows::{load_config, match_color_scheme};
+use crate::state::{default_config, load_config};
+use crate::ui::{chrome_theme, danger, match_color_scheme, pill};
 use benches_core::LogErr;
 use benches_core::config::{self, Change, Config, Origin, Paths, ThemeNames, Written};
 use benches_core::plugins::{self, Plugin};
@@ -42,7 +41,7 @@ const SAVE_NUMBER: WakeKey = WakeKey::new(1);
 const SPLIT_THEMES: &str = "split-themes";
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub(crate) enum Page {
+enum Page {
     #[default]
     General,
     Appearance,
@@ -733,13 +732,13 @@ impl Settings {
         self.lists.clear();
     }
 
-    /// Turns to the page another window asked for, if one did.
-    fn take_page(&mut self) -> bool {
-        let page = self.fleet.config.take_settings_page();
-        if let Some(page) = page {
-            self.turn_to(page);
+    /// Turns to the About page if another window asked for it.
+    fn take_about_request(&mut self) -> bool {
+        let asked = self.fleet.config.take_about_request();
+        if asked {
+            self.turn_to(Page::About);
         }
-        page.is_some()
+        asked
     }
 
     /// Shows what the user's files give now.
@@ -1013,11 +1012,11 @@ fn open(paths: Option<Paths>, fleet: Fleet, window: WindowId) -> Settings {
         ..Settings::new(default_config())
     };
     settings.read();
-    settings.take_page();
+    settings.take_about_request();
     settings
 }
 
-/// Reads the files again once another window reloads them, turns to the page another asks for, lists
+/// Reads the files again once another window reloads them, turns to About if another asks, lists
 /// the fonts once found, saves a number once its pause ends, and keeps the window's native
 /// appearance with the theme's.
 fn poll(state: &mut Settings, _: f64, tx: &mut Tx) -> bool {
@@ -1025,7 +1024,7 @@ fn poll(state: &mut Settings, _: f64, tx: &mut Tx) -> bool {
     if stale {
         state.read();
     }
-    let turned = state.take_page();
+    let turned = state.take_about_request();
     let theme = state.config.themes.pick(state.system_dark.get());
     match_color_scheme(&mut state.color_scheme, theme.background, tx);
     let found_fonts = !state.fonts_shown && state.fonts.get().is_some();
@@ -2364,15 +2363,15 @@ mod tests {
     }
 
     #[test]
-    fn another_window_can_ask_for_a_page_before_and_after_this_one_opens() {
+    fn another_window_can_ask_for_about_before_and_after_this_one_opens() {
         let fleet = Fleet::default();
-        fleet.config.ask_for_settings_page(Page::About);
+        fleet.config.ask_for_about();
         let mut settings = open(None, fleet.clone(), 7);
         assert_eq!(settings.page, Page::About);
         settings.turn_to(Page::General);
-        assert!(!settings.take_page());
-        fleet.config.ask_for_settings_page(Page::About);
-        assert!(settings.take_page());
+        assert!(!settings.take_about_request());
+        fleet.config.ask_for_about();
+        assert!(settings.take_about_request());
         assert_eq!(settings.page, Page::About);
     }
 

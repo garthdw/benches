@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use benches_core::clipboard::ClipboardRequest;
-use benches_core::config::{self, OptionAsAlt, Side};
+use benches_core::config::{self, Config, OptionAsAlt, Paths, Side};
 use benches_core::grid::{Grid, Metrics, Surface};
 use benches_core::session::{Retarget, Session};
 use benches_platform::Link;
@@ -16,7 +16,7 @@ use rune::{ColorScheme, KeyPlatform, Live, Waker, WindowPlacement};
 use crate::drag::{Arriving, Dragging, Place};
 use crate::find::Find;
 use crate::fleet::{Fleet, MAIN_WINDOW, WindowId};
-use crate::keymap::ShortcutHint;
+use crate::keymap::{ShortcutHint, check_keys};
 use crate::palette::Palette;
 use crate::panel::DOCK_WIDTH;
 use crate::render::TerminalSource;
@@ -101,7 +101,7 @@ pub(crate) struct State {
     pub(crate) dock_width: f32,
     /// Whether the shown dock has the keys, for the view, which can't ask Rune.
     pub(crate) dock_focused: bool,
-    pub(crate) config: config::Config,
+    pub(crate) config: Config,
     /// Whether the window shows the dark theme of `config`.
     pub(crate) dark: bool,
     /// The system's appearance as the view last saw it, as only the view is told; `poll` applies it.
@@ -120,7 +120,7 @@ pub(crate) struct State {
     /// Points added to the configured font size by ⌘= and ⌘-; never written to disk.
     pub(crate) font_zoom: f64,
     /// Unset in tests and scenes, which then read and write no files.
-    pub(crate) paths: Option<config::Paths>,
+    pub(crate) paths: Option<Paths>,
     pub(crate) secure_input: SecureInput,
     /// Whether ⌘ is held, as the window last reported, which turns `!` rows into tray runs.
     pub(crate) command_held: bool,
@@ -197,10 +197,10 @@ impl Default for State {
 
 /// `Config::default`, except that tests must not start the developer's own shell and rc files,
 /// and needn't wait for stale progress to drop.
-pub(crate) fn default_config() -> config::Config {
-    let config = config::Config::default();
+pub(crate) fn default_config() -> Config {
+    let config = Config::default();
     if cfg!(test) {
-        config::Config {
+        Config {
             shell: PathBuf::from("/bin/sh"),
             progress_timeout: Duration::from_secs(1),
             ..config
@@ -208,6 +208,20 @@ pub(crate) fn default_config() -> config::Config {
     } else {
         config
     }
+}
+
+/// The config at launch, read before any window opens, as it decides whether they are
+/// transparent. A config.toml that fails falls back to the defaults, with the reason.
+pub(crate) fn load_config(paths: Option<&Paths>) -> (Config, Option<anyhow::Error>) {
+    let Some(paths) = paths else {
+        return (default_config(), None);
+    };
+    let (mut config, error) = Config::load(paths, default_config());
+    let error = error.or_else(|| check_keys(&config).err());
+    if error.is_some() {
+        config.keys.clear();
+    }
+    (config, error)
 }
 
 impl State {
