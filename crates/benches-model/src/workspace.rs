@@ -1,5 +1,5 @@
 use std::os::unix::process::ExitStatusExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitStatus;
 use std::time::Instant;
 
@@ -69,6 +69,43 @@ impl Tab {
         }
     }
 
+    /// Has the tab run `command`, or the launch shell without one, when it starts again.
+    pub fn set_command(&mut self, command: Option<&str>) {
+        self.command = command.map(str::to_owned);
+    }
+
+    pub fn set_cwd(&mut self, cwd: &Path) {
+        self.cwd = Some(cwd.to_owned());
+    }
+
+    pub fn set_retarget(&mut self, retarget: Retarget) {
+        self.retarget = Some(retarget);
+    }
+
+    pub fn set_opened_from(&mut self, session: u64) {
+        self.opened_from = Some(session);
+    }
+
+    /// Shows the title the program set, until it sets an empty one.
+    pub fn set_program_title(&mut self, title: String) {
+        self.program_title = Some(title).filter(|title| !title.is_empty());
+    }
+
+    pub fn set_progress(&mut self, progress: Option<Progress>) {
+        self.progress = progress;
+    }
+
+    /// Takes what the program says it is doing, which animates if it changed just now.
+    pub fn set_program_state(&mut self, state: Option<ProgramState>, changed: Option<Instant>) {
+        self.program_state = state;
+        self.state_changed = changed;
+    }
+
+    /// Takes how the shell's last command ended, and answers whether that is news.
+    pub fn command_finished(&mut self, failed: bool) -> bool {
+        std::mem::replace(&mut self.command_failed, failed) != failed
+    }
+
     pub fn label(&self) -> &str {
         self.program_title.as_deref().unwrap_or(&self.title)
     }
@@ -85,13 +122,21 @@ impl Tab {
         };
     }
 
+    pub fn failed_to_start(&mut self, why: String) {
+        self.status = Status::Failed(why);
+    }
+
+    pub fn is_running(&self) -> bool {
+        self.status == Status::Running
+    }
+
     /// A restored tab whose process has yet to start.
     pub fn awaits_launch(&self) -> bool {
-        self.status == Status::Running && self.retarget.is_none()
+        self.is_running() && self.retarget.is_none()
     }
 
     pub fn runs_program(&self) -> bool {
-        self.status == Status::Running && (self.command.is_some() || self.session.busy())
+        self.is_running() && (self.command.is_some() || self.session.busy())
     }
 
     /// Its label, or the program where the label would only name the shell.
@@ -104,10 +149,16 @@ impl Tab {
     }
 
     pub fn stop(&mut self) {
-        if self.status == Status::Running {
+        if self.is_running() {
             self.stopping = true;
             self.session.stop();
         }
+    }
+
+    /// Stops the process, to start it again once it has exited.
+    pub fn stop_to_restart(&mut self) {
+        self.restart = true;
+        self.stop();
     }
 }
 
@@ -153,7 +204,19 @@ impl Project {
         }
     }
 
-    pub fn name_of(root: &std::path::Path) -> String {
+    /// Marks a restored project as shown, and answers which of its tabs have yet to start, if it
+    /// wasn't shown before. Tabs another window handed over may already run beside them.
+    pub fn launch(&mut self) -> Vec<usize> {
+        if std::mem::replace(&mut self.launched, true) {
+            return Vec::new();
+        }
+        (self.tabs.iter().enumerate())
+            .filter(|(_, tab)| tab.awaits_launch())
+            .map(|(index, _)| index)
+            .collect()
+    }
+
+    pub fn name_of(root: &Path) -> String {
         root.file_name().map_or_else(
             || root.display().to_string(),
             |name| name.to_string_lossy().into_owned(),
@@ -423,7 +486,7 @@ impl Workspace {
             .collect()
     }
 
-    pub fn project_index(&self, root: &std::path::Path) -> Option<usize> {
+    pub fn project_index(&self, root: &Path) -> Option<usize> {
         self.projects
             .iter()
             .position(|project| project.root == root)
@@ -1314,7 +1377,7 @@ mod tests {
     #[test]
     fn an_untitled_shell_is_named_by_the_program_it_runs() {
         let config = crate::config::default_config();
-        let root = std::path::Path::new("/tmp");
+        let root = Path::new("/tmp");
         let session = Session::spawn(None, root, &config, true, Arc::new(|| {})).unwrap();
         session.paste("sleep 30\n".to_owned(), true);
         let mut workspace = Workspace::default();
@@ -1925,13 +1988,13 @@ mod tests {
         let project = &workspace.projects[1];
         assert_eq!(
             (project.name.as_str(), project.root.as_path()),
-            ("site", std::path::Path::new("/c/site"))
+            ("site", Path::new("/c/site"))
         );
         assert_eq!(
             workspace.snapshot(false).projects[1].root,
-            std::path::Path::new("/c/site")
+            Path::new("/c/site")
         );
-        assert_eq!(workspace.projects[0].root, std::path::Path::new("/a"));
+        assert_eq!(workspace.projects[0].root, Path::new("/a"));
     }
 
     #[test]
@@ -1940,12 +2003,12 @@ mod tests {
         workspace.select_project(1);
         workspace.change_root("/a".into());
         assert_eq!(workspace.active, 0);
-        assert_eq!(workspace.projects[1].root, std::path::Path::new("/b"));
+        assert_eq!(workspace.projects[1].root, Path::new("/b"));
     }
 
     #[test]
     fn projects_are_found_by_root() {
         let workspace = workspace();
-        assert_eq!(workspace.project_index(std::path::Path::new("/b")), Some(1));
+        assert_eq!(workspace.project_index(Path::new("/b")), Some(1));
     }
 }

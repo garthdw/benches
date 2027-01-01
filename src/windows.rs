@@ -767,7 +767,7 @@ mod tests {
     }
 
     fn run_program(state: &mut State) {
-        state.workspace.projects[1].tabs[0].command = Some("claude".to_owned());
+        state.workspace.projects[1].tabs[0].set_command(Some("claude"));
     }
 
     #[test]

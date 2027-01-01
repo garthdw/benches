@@ -737,7 +737,7 @@ mod tests {
     use benches_model::contributions::{Here, ProjectFiles};
     use benches_model::jump;
     use benches_model::keymap::Command;
-    use benches_model::workspace::{Status, Workspace};
+    use benches_model::workspace::Workspace;
     use benches_plugin::Effect;
     use rune::{Mods, Runtime, TextEdit};
 
@@ -1621,7 +1621,8 @@ mod tests {
         let mut workspace = one_project();
         workspace.add_tray(fixture_tab("pnpm dev", b""));
         let mut stopped = fixture_tab("storybook", b"");
-        stopped.status = Status::Stopped;
+        stopped.stop();
+        stopped.exited(std::process::ExitStatus::default());
         workspace.add_tray(stopped);
         state.workspace = workspace;
         let actions = main_window_actions("stop", None, &state.workspace, &Config::default());

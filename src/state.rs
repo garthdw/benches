@@ -22,7 +22,7 @@ use benches_model::contributions::Here;
 use benches_model::dock::DOCK_WIDTH;
 use benches_model::fleet::{Fleet, MAIN_WINDOW, WindowId};
 use benches_model::keymap::ShortcutHint;
-use benches_model::workspace::{Status, Tab, Workspace};
+use benches_model::workspace::{Tab, Workspace};
 
 /// A new window's size in points, unless `--window-size` sets the main window's.
 pub(crate) const WINDOW_SIZE: (f32, f32) = (960.0, 640.0);
@@ -373,18 +373,18 @@ impl State {
         {
             Ok(session) => {
                 let mut tab = Tab::new(title, session);
-                tab.retarget = Some(retarget);
+                tab.set_retarget(retarget);
                 tab
             }
             Err(error) => {
                 let message = format!("failed to start {title}: {error:#}");
                 let mut tab = Tab::new(title, Session::fixture(Grid::message(&message)));
-                tab.status = Status::Failed(format!("{error:#}"));
+                tab.failed_to_start(format!("{error:#}"));
                 tab
             }
         };
-        tab.command = command.map(str::to_owned);
-        tab.cwd = Some(cwd.to_owned());
+        tab.set_command(command);
+        tab.set_cwd(cwd);
         tab
     }
 

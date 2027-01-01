@@ -34,10 +34,7 @@ pub(crate) fn poll_panels(state: &mut State, tx: &mut Tx) -> bool {
     let mut effects = Vec::new();
     let active = state.workspace.active;
     for (index, project) in state.workspace.projects.iter_mut().enumerate() {
-        let shown = project.dock.shown;
-        for (at, panel) in project.dock.panels.iter_mut().enumerate() {
-            changed |= panel.poll(&mut effects) && (index, at) == (active, shown);
-        }
+        changed |= project.dock.poll(&mut effects) && index == active;
     }
     changed |= !effects.is_empty();
     run_effects(state, &effects, tx);
@@ -569,7 +566,7 @@ done"#;
     fn enter_presses_the_row_rather_than_start_an_exited_tab_again() {
         let (dir, mut runtime) = open_runtime();
         let project = &mut runtime.state.workspace.projects[0];
-        project.tabs[project.active_tab].status = Status::Exited;
+        project.tabs[project.active_tab].exited(std::process::ExitStatus::default());
         press_key(&mut runtime, Key::Down);
         press_key(&mut runtime, Key::Enter);
         wait_for_requests(&dir, "invokes", 1);

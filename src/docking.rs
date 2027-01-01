@@ -38,9 +38,8 @@ fn focus(state: &State, tx: &mut Tx) {
 /// Shows the panel at `index` of the active project's dock, with the keys.
 pub(crate) fn show(state: &mut State, index: usize, tx: &mut Tx) {
     if let Some(project) = state.workspace.project_mut()
-        && index < project.dock.panels.len()
+        && project.dock.show(index)
     {
-        project.dock.shown = index;
         focus(state, tx);
     }
 }
@@ -81,11 +80,10 @@ pub(crate) fn toggle_panel(state: &mut State, toggle: &PanelToggle, tx: &mut Tx)
             let cwd = project.active_tab().and_then(|tab| tab.session.cwd());
             match open(state, toggle, info, cwd) {
                 Ok(panel) => {
-                    let index = state.workspace.project().map_or(0, |p| p.dock.panels.len());
                     if let Some(project) = state.workspace.project_mut() {
-                        project.dock.panels.push(panel);
+                        project.dock.add(panel);
                     }
-                    show(state, index, tx);
+                    focus(state, tx);
                 }
                 Err(error) => state.palette.show_error(&error),
             }
@@ -125,12 +123,7 @@ fn reopen(state: &mut State, project: usize, index: usize) {
     let opened = open(state, &old.toggle, info, cwd).log_err("reopen a plugin's panel");
     let dock = &mut state.workspace.projects[project].dock;
     match opened {
-        Some(mut opened) => {
-            let old = &mut dock.panels[index];
-            opened.selected = old.selected.take();
-            opened.selected_at = old.selected_at;
-            *old = opened;
-        }
+        Some(panel) => dock.replace(index, panel),
         None => dock.close(index),
     }
 }

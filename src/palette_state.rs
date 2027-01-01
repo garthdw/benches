@@ -16,7 +16,7 @@ use benches_model::action::{
 use benches_model::contributions::{self, Here, ProjectFiles};
 use benches_model::keymap::COMMANDS;
 use benches_model::work::{CancelOnDrop, Lookup};
-use benches_model::workspace::{Status, Workspace};
+use benches_model::workspace::Workspace;
 
 /// What a page that loads no rows says.
 pub(crate) const NOTHING_FOUND: &str = "Nothing found";
@@ -310,7 +310,7 @@ pub(crate) fn palette_actions(
     for (index, tab) in tray.iter().enumerate() {
         let restart = Action::RestartTray(index, tab.label().to_owned());
         let stop = Action::StopTray(index, tab.label().to_owned());
-        let stoppable = tab.status == Status::Running;
+        let stoppable = tab.is_running();
         actions.extend(
             [Some(restart), stoppable.then_some(stop)]
                 .into_iter()

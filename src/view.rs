@@ -1254,7 +1254,7 @@ fn focus_overlays(state: &State, theme: &tok::Theme) -> Vec<El> {
     }
     overlays.extend(find::view(state, theme));
     if let Some((_, tab)) = state.workspace.focused_tab()
-        && tab.status != Status::Running
+        && !tab.is_running()
     {
         overlays.push(
             row()
@@ -1348,7 +1348,7 @@ fn drawer(
         let action = |button: El, picked: &'static str| {
             button.on_press(move |state: &mut State| tray_action(state, index, Some(picked)))
         };
-        let stop = if tab.status == Status::Running {
+        let stop = if tab.is_running() {
             danger_button
         } else {
             bar_button
@@ -1918,7 +1918,7 @@ mod tests {
     fn a_project_name_has_no_tooltip_of_its_own() {
         let long = "a project with a name far too long for the sidebar";
         let mut state = workspace_state();
-        state.workspace.projects[1].name = long.to_owned();
+        state.workspace.projects[1].move_to(Path::new("/dev").join(long));
         let runtime = runtime_with(state);
         assert_eq!(help_by_text(&runtime, long), None);
     }
@@ -1930,15 +1930,15 @@ mod tests {
             let mut state = workspace_state();
             add_scene_tray(&mut state);
             let project = &mut state.workspace.projects[0];
-            project.tabs[2].program_title = Some(title.to_owned());
+            project.tabs[2].set_program_title(title.to_owned());
             let mut runtime = runtime_with(state);
             settle(&mut runtime);
             assert_eq!(help_by_text(&runtime, title), help);
 
             runtime.update(|state, _| {
                 let project = &mut state.workspace.projects[0];
-                project.tabs[2].program_title = None;
-                project.tray[0].program_title = Some(title.to_owned());
+                project.tabs[2].set_program_title(String::new());
+                project.tray[0].set_program_title(title.to_owned());
             });
             settle(&mut runtime);
             assert_eq!(help_by_text(&runtime, title), help);
@@ -1948,10 +1948,10 @@ mod tests {
     #[test]
     fn progress_of_unknown_length_slides_along_its_bar() {
         let mut state = workspace_state();
-        state.workspace.projects[0].tabs[0].progress = Some(Progress {
+        state.workspace.projects[0].tabs[0].set_progress(Some(Progress {
             kind: ProgressKind::Indeterminate,
             percent: 0,
-        });
+        }));
         let mut runtime = runtime_with(state);
         runtime.frame(0.3);
         let before = drawn(&runtime, "progress-segment");
@@ -1968,7 +1968,8 @@ mod tests {
             (Some(ProgramState::Working), [true, false]),
             (Some(ProgramState::Done), [false, true]),
         ] {
-            runtime.update(|app, _| app.workspace.projects[0].tabs[0].program_state = state);
+            runtime
+                .update(|app, _| app.workspace.projects[0].tabs[0].set_program_state(state, None));
             settle(&mut runtime);
             let drawn =
                 ["progress-segment", "state-done"].map(|key| runtime.presented(key).is_some());
@@ -1985,7 +1986,7 @@ mod tests {
         ] {
             runtime.update(|app, _| {
                 let tab = &mut app.workspace.projects[0].tabs[1];
-                tab.program_state = state;
+                tab.set_program_state(state, None);
                 tab.session.alert();
             });
             settle(&mut runtime);
@@ -2005,7 +2006,7 @@ mod tests {
                 ProgramState::Blocked,
                 ProgramState::Done,
             ]) {
-                tab.program_state = Some(state);
+                tab.set_program_state(Some(state), None);
             }
         });
         settle(&mut runtime);
@@ -2033,8 +2034,7 @@ mod tests {
             let mut runtime = workspace_runtime();
             runtime.update(|app, _| {
                 let tab = &mut app.workspace.projects[0].tabs[usize::from(background)];
-                tab.program_state = Some(state);
-                tab.state_changed = changed;
+                tab.set_program_state(Some(state), changed);
             });
             runtime.frame(0.1);
             ["done-sweep", "error-flash"].map(|key| runtime.presented(key).is_some())
@@ -2067,17 +2067,17 @@ mod tests {
         for title in ["short", &"far longer than any tab is wide ".repeat(9)] {
             let mut runtime = workspace_runtime();
             runtime.update(|state, _| {
-                state.workspace.projects[0].tabs[2].program_title = Some(title.to_owned());
+                state.workspace.projects[0].tabs[2].set_program_title(title.to_owned());
             });
             settle(&mut runtime);
             let idle = drawn(&runtime, "tab-2");
             assert!(idle[2] <= TAB_MAX_WIDTH);
 
             runtime.update(|state, _| {
-                state.workspace.projects[0].tabs[2].progress = Some(Progress {
+                state.workspace.projects[0].tabs[2].set_progress(Some(Progress {
                     kind: ProgressKind::Normal,
                     percent: 50,
-                });
+                }));
             });
             settle(&mut runtime);
             assert_eq!(drawn(&runtime, "tab-2"), idle);

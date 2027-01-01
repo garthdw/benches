@@ -160,7 +160,7 @@ pub(crate) fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
                         .clipboard_reply(read, Err(ClipboardReadError::Denied));
                 }
                 Event::Title(title) => {
-                    tab.program_title = Some(title).filter(|title| !title.is_empty());
+                    tab.set_program_title(title);
                     changed = true;
                 }
                 Event::Exited(status) => {
@@ -174,7 +174,7 @@ pub(crate) fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
                     changed = true;
                 }
                 Event::CommandFinished { failed } => {
-                    changed |= std::mem::replace(&mut tab.command_failed, failed) != failed;
+                    changed |= tab.command_finished(failed);
                 }
                 Event::Hover => changed = true,
                 Event::OpenFile {
@@ -183,12 +183,11 @@ pub(crate) fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
                     preview,
                 } => opened.push((tab.session.id(), path, line, preview)),
                 Event::Progress(progress) => {
-                    tab.progress = progress;
+                    tab.set_progress(progress);
                     changed = true;
                 }
                 Event::ProgramState(state) => {
-                    tab.program_state = state;
-                    tab.state_changed = Some(Instant::now());
+                    tab.set_program_state(state, Some(Instant::now()));
                     changed = true;
                 }
                 Event::Notify { title, body } => notices.push((tab.session.id(), title, body)),
@@ -378,7 +377,7 @@ pub(crate) fn on_key(state: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
         && event.mods == Mods::default()
         && tx.focused().is_none()
         && let Some((slot, tab)) = state.workspace.focused_tab()
-        && tab.status != Status::Running
+        && !tab.is_running()
     {
         respawn(state, state.workspace.active, slot);
         return true;
@@ -1733,7 +1732,7 @@ mod tests {
         let mut state = workspace_state();
         for _ in 0..7 {
             let tab = crate::scenes::fixture_tab("shell", b"");
-            state.workspace.projects[0].tabs.push(tab);
+            state.workspace.add_tab(tab);
         }
         state.digits_shown = Some(List::Tabs);
         let runtime = runtime_with(state);
@@ -1905,7 +1904,7 @@ mod tests {
     #[test]
     fn closing_a_background_tab_with_a_program_shows_it_and_asks() {
         let mut runtime = workspace_runtime();
-        runtime.state.workspace.projects[0].tabs[1].command = Some("vim".to_owned());
+        runtime.state.workspace.projects[0].tabs[1].set_command(Some("vim"));
         click(&mut runtime, "tab-close-1");
         settle(&mut runtime);
         assert!(runtime.find("close-confirm").is_some());
@@ -1972,13 +1971,13 @@ mod tests {
                 press_command(&mut runtime, Command::ToggleSidebar);
                 settle(&mut runtime);
             }
-            runtime.state.workspace.projects[1].tabs[0].command = Some("claude".to_owned());
+            runtime.state.workspace.projects[1].tabs[0].set_command(Some("claude"));
             middle_click(&mut runtime, "project-1");
             assert!(runtime.find("close-confirm").is_some());
             assert_eq!(runtime.state.workspace.active, 0);
             press(&mut runtime, Key::Escape, Mods::default());
             assert_eq!(runtime.state.workspace.projects.len(), 2);
-            runtime.state.workspace.projects[1].tabs[0].command = None;
+            runtime.state.workspace.projects[1].tabs[0].set_command(None);
             middle_click(&mut runtime, "project-1");
             let workspace = &runtime.state.workspace;
             assert_eq!(workspace.projects.len(), 1);
@@ -2011,7 +2010,7 @@ mod tests {
     #[test]
     fn closing_a_running_inactive_project_asks_without_selecting_it() {
         let mut runtime = tray_runtime();
-        runtime.state.workspace.projects[1].tabs[0].command = Some("claude".to_owned());
+        runtime.state.workspace.projects[1].tabs[0].set_command(Some("claude"));
         hover(&mut runtime, "project-1");
         click(&mut runtime, "project-close-1");
         assert!(runtime.find("close-confirm").is_some());
@@ -2028,7 +2027,7 @@ mod tests {
 
     fn command_tab_runtime() -> Runtime<State> {
         let mut state = workspace_state();
-        state.workspace.projects[0].tabs[0].command = Some("claude".to_owned());
+        state.workspace.projects[0].tabs[0].set_command(Some("claude"));
         runtime_with(state)
     }
 
@@ -2131,7 +2130,7 @@ mod tests {
     #[test]
     fn removing_a_running_tray_process_opens_its_drawer_and_asks() {
         let mut runtime = tray_runtime();
-        runtime.state.workspace.projects[0].tray[0].command = Some("pnpm dev".to_owned());
+        runtime.state.workspace.projects[0].tray[0].set_command(Some("pnpm dev"));
         runtime.update(|state, _| tray_action(state, 0, Some("remove")));
         runtime.frame(1.0);
         assert!(runtime.find("close-confirm").is_some());
@@ -2143,7 +2142,7 @@ mod tests {
     #[test]
     fn closing_a_background_project_asks_and_survives_polls() {
         let mut runtime = workspace_runtime();
-        runtime.state.workspace.projects[1].tabs[0].command = Some("claude".to_owned());
+        runtime.state.workspace.projects[1].tabs[0].set_command(Some("claude"));
         let count = runtime.state.workspace.projects.len();
         runtime.update(|state, _| {
             request_close_project(state, 1);
@@ -2161,7 +2160,7 @@ mod tests {
     fn closing_a_project_asks_without_a_focused_session() {
         let mut runtime = workspace_runtime();
         runtime.state.workspace.projects[0].tabs.clear();
-        runtime.state.workspace.projects[1].tabs[0].command = Some("claude".to_owned());
+        runtime.state.workspace.projects[1].tabs[0].set_command(Some("claude"));
         assert!(runtime.state.session().is_none());
         runtime.update(|state, _| request_close_project(state, 1));
         runtime.frame(1.0);
@@ -2171,7 +2170,7 @@ mod tests {
     #[test]
     fn a_project_confirm_is_dropped_once_the_project_is_gone() {
         let mut runtime = workspace_runtime();
-        runtime.state.workspace.projects[1].tabs[0].command = Some("claude".to_owned());
+        runtime.state.workspace.projects[1].tabs[0].set_command(Some("claude"));
         runtime.update(|state, _| request_close_project(state, 1));
         runtime.update(|state, _| state.workspace.close_project(1));
         runtime.frame(1.0);
@@ -2386,11 +2385,13 @@ mod tests {
             padding: 12.0,
             scale: 2.0,
         };
-        let project = &mut state.workspace.projects[0];
-        project.tabs[project.active_tab].session = Session::fixture(Grid {
+        let grid = Grid {
             metrics,
             ..fixture_grid(b"")
-        });
+        };
+        let shown = Slot::Tab(state.workspace.projects[0].active_tab);
+        let tab = Tab::new("shell", Session::fixture(grid));
+        state.workspace.replace(0, shown, tab);
         state
             .workspace
             .show_overlay(Some(fixture_tab("lazygit", b"")));
@@ -2535,7 +2536,7 @@ mod tests {
     fn a_chip_menu_acts_on_the_process_it_opened_on_after_the_tray_changes() {
         let mut runtime = tray_runtime();
         open_menu(&mut runtime, "chip-1");
-        runtime.state.workspace.projects[0].tray.remove(0);
+        runtime.state.workspace.remove_tray(0);
         pick(&mut runtime, "remove").unwrap();
         let titles: Vec<_> = runtime.state.workspace.projects[0]
             .tray
@@ -3654,7 +3655,7 @@ mod tests {
     fn a_tab_from_a_folder_without_a_project_is_offered_a_new_one() {
         let mut runtime = workspace_runtime();
         let moved = sessions(&runtime)[1];
-        runtime.state.workspace.projects[0].tabs[1].cwd = Some("/usr/bin".into());
+        runtime.state.workspace.projects[0].tabs[1].set_cwd(Path::new("/usr/bin"));
         assert!(runtime.find("new-project").is_none());
         let zone = new_project_zone(&mut runtime, "tab-1").unwrap();
         let [_, last_top, _, last_height] = runtime.presented("project-1").unwrap().0;
@@ -3680,7 +3681,7 @@ mod tests {
         let mut runtime = crowded_runtime((700.0, 300.0));
         let projects = runtime.state.workspace.projects.len();
         let tab = runtime.state.workspace.projects[0].active_tab;
-        runtime.state.workspace.projects[0].tabs[tab].cwd = Some("/usr/bin".into());
+        runtime.state.workspace.projects[0].tabs[tab].set_cwd(Path::new("/usr/bin"));
         let zone = new_project_zone(&mut runtime, &format!("tab-{tab}")).unwrap();
         assert!(zone.1 < 300.0, "{zone:?}");
         let last = runtime.presented("project-13").unwrap().0;
@@ -3704,7 +3705,7 @@ mod tests {
         let mut runtime = workspace_runtime();
         let moved = sessions(&runtime)[1];
         let site = runtime.state.workspace.projects[1].root.clone();
-        runtime.state.workspace.projects[0].tabs[1].cwd = Some(site);
+        runtime.state.workspace.projects[0].tabs[1].set_cwd(&site);
         drag_item(&mut runtime, "tab-1", BLANK_SIDEBAR);
         let workspace = &runtime.state.workspace;
         assert_eq!((workspace.projects.len(), workspace.active), (2, 1));

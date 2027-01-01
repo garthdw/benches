@@ -16,7 +16,7 @@ use benches_core::session::Session;
 use benches_core::terminal_input::open_link;
 use benches_model::dock::{DOCK_WIDTH, clamp_dock};
 use benches_model::work::spawn_waking;
-use benches_model::workspace::{Project, SavedWorkspace, Slot, Status, Tab, Workspace};
+use benches_model::workspace::{Project, SavedWorkspace, Slot, Tab, Workspace};
 use benches_platform::Link;
 use rune::{ClipboardOffer, ClipboardReadOptions, FileDialogOptions, TextEdit, Tx};
 
@@ -61,7 +61,7 @@ pub(crate) fn open_file(state: &mut State, session: u64, path: PathBuf, line: Op
     }
     let title = path.file_name().unwrap_or_default().to_string_lossy();
     let mut tab = state.spawn_tab(&title, Some(&command), &root);
-    tab.opened_from = Some(session);
+    tab.set_opened_from(session);
     state.workspace.hide_overlay();
     state.workspace.add_tab(tab);
 }
@@ -107,7 +107,7 @@ pub(crate) fn move_active_tab(state: &mut State, root: &Path) {
 /// a control character, which acts as a key press whatever the quotes around it: Ctrl+C would end
 /// the line, and the rest of the name would run as a command.
 fn move_waiting_shell(state: &State, tab: &Tab, root: &Path) {
-    if tab.status == Status::Running
+    if tab.is_running()
         && !tab.runs_program()
         && let Some(root) = root.to_str()
         && !root.contains(char::is_control)
@@ -138,9 +138,8 @@ pub(crate) fn restart_tray(state: &mut State, index: usize) {
     let Some(tab) = state.workspace.tray_mut(index) else {
         return;
     };
-    if tab.status == Status::Running {
-        tab.restart = true;
-        tab.stop();
+    if tab.is_running() {
+        tab.stop_to_restart();
     } else {
         respawn(state, state.workspace.active, Slot::Tray(index));
     }
@@ -161,21 +160,9 @@ pub(crate) fn respawn(state: &mut State, project: usize, slot: Slot) {
 
 /// Starts a restored project's tabs once it is first shown; its tray waits for Restart.
 pub(crate) fn launch_active(state: &mut State) {
-    let active = state.workspace.active;
-    let Some(project) = state.workspace.projects.get_mut(active) else {
-        return;
-    };
-    if project.launched {
-        return;
-    }
-    project.launched = true;
-    // Tabs another window handed over may already run beside the restored ones.
-    let waiting: Vec<usize> = (project.tabs.iter().enumerate())
-        .filter(|(_, tab)| tab.awaits_launch())
-        .map(|(index, _)| index)
-        .collect();
+    let waiting = (state.workspace.project_mut()).map_or_else(Vec::new, Project::launch);
     for index in waiting {
-        respawn(state, active, Slot::Tab(index));
+        respawn(state, state.workspace.active, Slot::Tab(index));
     }
 }
 
@@ -487,10 +474,7 @@ pub(crate) fn toggle_git(state: &mut State) {
         state.workspace.hide_overlay();
         return;
     }
-    let running = project
-        .overlay
-        .as_ref()
-        .is_some_and(|tab| tab.status == Status::Running);
+    let running = project.overlay.as_ref().is_some_and(Tab::is_running);
     let tab = (!running).then(|| state.spawn_tab("git", Some(command), &project.root));
     state.workspace.show_overlay(tab);
 }
