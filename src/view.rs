@@ -14,7 +14,7 @@ use crate::actions::{
     answer_full_disk_access, open_palette, open_project, request_close_project, request_close_tab,
     resolve_confirm, tray_action,
 };
-use crate::app::run_command;
+use crate::commands::run_command;
 use crate::drag::{self, DropAreas, draggable};
 use crate::find;
 use crate::input::{self, pointer_phase, send_pointer};

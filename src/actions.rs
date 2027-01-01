@@ -565,3 +565,32 @@ pub(crate) fn open_palette_with(state: &mut State, text: &str, tx: &mut Tx) {
         }));
     }
 }
+
+pub(crate) fn open_find(state: &mut State, tx: &mut Tx) {
+    let Some(session) = state.session().map(Session::id) else {
+        return;
+    };
+    if !state.find.open {
+        prefill_from_other_apps(state, tx);
+    }
+    state.find.session = session;
+    state.find.open = true;
+    tx.focus("find-input", false);
+}
+
+/// Mac apps share the text last searched for. It arrives a frame or more later, so it gives way to
+/// typing, and is selected for typing to replace.
+fn prefill_from_other_apps(state: &State, tx: &mut Tx) {
+    let before = state.find.edit.text.clone();
+    tx.read_find(move |state: &mut State, shared, _| {
+        let Some(shared) = shared.filter(|shared| !shared.contains(['\n', '\r'])) else {
+            return;
+        };
+        let edit = &mut state.find.edit;
+        if state.find.open && edit.text == before {
+            edit.anchor = 0;
+            edit.focus = shared.len();
+            edit.text = shared;
+        }
+    });
+}

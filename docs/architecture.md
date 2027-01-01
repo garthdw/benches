@@ -13,7 +13,7 @@ Benches is a Cargo workspace. The UI is the root `benches` package, built on [Ru
 
 | Crate | Holds |
 |-------|-------|
-| `benches` (root) | `main`, `app`, `cli`, `state`, `actions`, `fleet`, `workspace`, `windows`, `settings`, `view`, `ui`, `input`, `render`, `reorder`, `drag`, `split`, `palette`, `palette_state`, `action`, `contributions`, `plugins`, `panel`, `dock`, `keymap`, `row_icons`, `find`, `jump`, `work`, `scenes` and `secure_input`. |
+| `benches` (root) | `main`, `app`, `cli`, `state`, `actions`, `fleet`, `workspace`, `windows`, `settings`, `view`, `ui`, `input`, `render`, `reorder`, `drag`, `split`, `palette`, `palette_state`, `action`, `contributions`, `plugins`, `commands`, `panel`, `dock`, `docking`, `keymap`, `row_icons`, `find`, `jump`, `work`, `scenes` and `secure_input`. |
 | `benches-core` (`core.rs`, which also holds `LogErr`) | `session`, `actor`, `effects`, `glyph_protocol`, `protocol`, `grid`, `terminal_input`, `link`, `search`, `images`, `config`, `history`, `process` and `plugins`: discovery, manifest checks, `requires` probing and the oneshot and persistent runners. |
 | `benches-font` (`font.rs`) | `font`, `coretext`, `swash`, `colr`, `constraint`, `sprite`, `glyph`, `vg` and `nerd_font_table`, with `DEFAULT_FONT_FAMILY` and the `Fnv` hasher. |
 | `benches-command` (`command.rs`) | Running cancellable commands and ending their process groups, shared by `benches-core` and `benches-plugin` without pulling desktop OS dependencies into plugins. |
@@ -103,11 +103,11 @@ flowchart TB
 
 ## Plugins
 
-The command centre's state and rows are in `palette_state.rs`, what its rows do in `action.rs`, and its keys and view in `palette.rs`. `contributions.rs` finds the [plugins](plugins/reference.md) and lists the rows that their manifests offer, and `plugins.rs` calls them. `Fleet` holds the plugins that every window offers, loaded at launch and on **Reload config**, with `requires` probed off the UI thread. Their prefix rows, commands and row actions become `Action::Plugin` calls. A command's `fill` and a prefix's `tray` become effects instead, which run without the plugin. The calls run off the UI thread as a `Busy` or a loading `Page`, and the effects that they answer with run on the UI thread. A `CancelOnDrop` ends the process once its `Busy` or `Page` goes. [Plugin design](contributing/plugin-design.md) explains the choices.
+The command centre's state and rows are in `palette_state.rs`, what its rows do in `action.rs`, and its keys and view in `palette.rs`. `contributions.rs` finds the [plugins](plugins/reference.md) and lists the rows that their manifests offer, and `plugins.rs` calls them. `commands.rs` runs commands, shortcuts, the rows' actions and plugins' effects. `Fleet` holds the plugins that every window offers, loaded at launch and on **Reload config**, with `requires` probed off the UI thread. Their prefix rows, commands and row actions become `Action::Plugin` calls. A command's `fill` and a prefix's `tray` become effects instead, which run without the plugin. The calls run off the UI thread as a `Busy` or a loading `Page`, and the effects that they answer with run on the UI thread. A `CancelOnDrop` ends the process once its `Busy` or `Page` goes. [Plugin design](contributing/plugin-design.md) explains the choices.
 
 Benches looks for a plugin's executable in its folder, then beside the Benches executable (`Contents/MacOS`, `PREFIX/bin` or `target/debug`), then on the login shell's `PATH`.
 
-**`dock.rs`** holds a project's open panels and what their plugins sent, and **`panel.rs`** opens them and draws them in a dock beside the terminals:
+**`dock.rs`** holds a project's open panels and what their plugins sent, **`docking.rs`** opens and closes them, and **`panel.rs`** draws them in a dock beside the terminals:
 
 - Each `Project` has a `Dock`, so its panels close with it, and move with it to another window as its tabs do. Dropping an `OpenPanel` tells the plugin, off the UI thread.
 - `poll` takes what the plugins pushed from each panel's `PanelFeed`, and opens a panel again after **Reload config**, or after its project moves to another folder.

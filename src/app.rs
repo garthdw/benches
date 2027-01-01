@@ -10,97 +10,36 @@ use rune::{
 
 use crate::actions::{
     asks_to_read, close_editor, dismiss_confirms, launch_active, load_layout, open_clicked,
-    open_palette, open_tab, pick_folder, push_confirm, read_clipboard_for, request_close,
-    resolve_confirm, respawn, scroll, toggle_git, toggle_last_drawer, write_clipboard_for,
+    push_confirm, read_clipboard_for, resolve_confirm, respawn, write_clipboard_for,
 };
-use crate::find::{open_find, poll_find};
+use crate::commands::{run_command, run_shortcut};
+use crate::find::poll_find;
 use crate::fleet::{Fleet, WindowId};
 use crate::input::caret_rect;
-use crate::keymap::{
-    COPY, Command, Matched, PASTE, digit_list, is_plugin_command, pressed, shortcut, shortcut_hints,
-};
+use crate::keymap::{COPY, Command, PASTE, digit_list, is_plugin_command, pressed, shortcut_hints};
 use crate::palette::{
     poll_busy, poll_folders, poll_history, poll_loading, poll_page, poll_page_query, poll_prefix,
-    poll_selection, run_plugin_command,
+    poll_selection,
 };
-use crate::panel::{self, poll_panels};
+use crate::panel::poll_panels;
 use crate::plugins::poll_plugins;
 use crate::render::TerminalCompositor;
 use crate::split::Layout;
 use crate::state::{Confirm, State};
 use crate::view::{shown_items, view, window_title};
 use crate::windows::{
-    adopt_config, adopt_projects, move_tab_to_new_window, move_to_main_window, move_to_new_window,
-    on_close, on_close_request, on_quit, on_quit_request, open_about, open_settings,
-    poll_appearance, poll_reload_toast, quit_waits, reload_config,
+    adopt_config, adopt_projects, on_close, on_close_request, on_quit, on_quit_request, open_about,
+    poll_appearance, poll_reload_toast, quit_waits,
 };
 use crate::workspace::{Project, Slot, Status};
 use benches_core::LogErr;
 use benches_core::config;
 use benches_core::grid::ECHO_WAIT;
-use benches_core::protocol::{Event, Scroll, Visibility};
+use benches_core::protocol::{Event, Visibility};
 use benches_core::session::{Attention, Session};
 use benches_platform::notify::{self, Notification};
 
 const CLOSED_TABS: WakeKey = WakeKey::new(6);
-
-pub(crate) fn run_command(state: &mut State, command: Command, tx: &mut Tx) {
-    match command {
-        Command::NewShell => open_tab(state, "shell", None, None),
-        Command::ToggleGit => toggle_git(state),
-        Command::OpenProject => {
-            pick_folder(tx, Some(state.config.working_directory.clone()), false)
-        }
-        Command::ChangeFolder => pick_folder(tx, None, true),
-        Command::MoveTabToNewWindow => {
-            if let Some(session) = state.workspace.active_session().map(Session::id) {
-                move_tab_to_new_window(state, session, None);
-            }
-        }
-        Command::MoveToNewWindow => move_to_new_window(state, state.workspace.active, None),
-        Command::MoveToMainWindow => move_to_main_window(state, state.workspace.active),
-        Command::MergeIntoMain => tx.close_window(),
-        Command::Palette => open_palette(state, tx),
-        Command::Find => open_find(state, tx),
-        Command::ToggleSidebar => state.sidebar_hidden = !state.sidebar_hidden,
-        Command::ToggleDrawer => toggle_last_drawer(state),
-        Command::FocusPanel => panel::cycle_focus(state, tx),
-        Command::CloseTab => request_close(state),
-        Command::ReopenTab => state.workspace.reopen_tab(),
-        Command::ToggleSecureInput => {
-            state.secure_input.manual = !state.secure_input.manual;
-            state.sync_secure_input();
-        }
-        Command::ZoomIn => state.zoom(1.0),
-        Command::ZoomOut => state.zoom(-1.0),
-        Command::ZoomReset => state.font_zoom = 0.0,
-        Command::PrevTab => state.workspace.cycle_tab(-1),
-        Command::NextTab => state.workspace.cycle_tab(1),
-        Command::PrevPrompt => scroll(state, Scroll::Prompts(-1)),
-        Command::NextPrompt => scroll(state, Scroll::Prompts(1)),
-        Command::ScrollPageUp => scroll(state, Scroll::Pages(-1)),
-        Command::ScrollPageDown => scroll(state, Scroll::Pages(1)),
-        Command::ScrollToTop => scroll(state, Scroll::Top),
-        Command::ScrollToBottom => scroll(state, Scroll::Bottom),
-        Command::Clear => {
-            if let Some(session) = state.session() {
-                session.clear();
-            }
-        }
-        Command::SelectAll => {
-            if let Some(session) = state.session() {
-                session.select_all();
-            }
-        }
-        Command::SelectLastOutput => {
-            if let Some(session) = state.session() {
-                session.select_last_output();
-            }
-        }
-        Command::Settings => open_settings(state),
-        Command::ReloadConfig => reload_config(state, tx),
-    }
-}
 
 pub(crate) fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     if !state.started {
@@ -369,7 +308,13 @@ pub(crate) fn modifiers_changed(state: &mut State, mods: Mods) -> bool {
     } else {
         Vec::new()
     };
-    let hints = shortcut_hints(state, mods, plugin_labels);
+    let hints = shortcut_hints(
+        &state.config,
+        &state.workspace,
+        state.is_torn_off(),
+        mods,
+        plugin_labels,
+    );
     let hints_changed = state.shortcut_hints != hints;
     state.shortcut_hints = hints;
     command_changed || digits_changed || hints_changed
@@ -406,21 +351,6 @@ fn open_terminal_menu(tx: &mut Tx, session: u64, at: (f32, f32), selected: bool)
             _ => {}
         }
     });
-}
-
-fn run_shortcut(state: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
-    match shortcut(state, event, tx) {
-        Some(Matched::Handled) => true,
-        Some(Matched::Plugin(id)) => run_plugin_command(state, &id, tx),
-        None => false,
-    }
-}
-
-/// `run_shortcut` for the text a focused field's editor would type, from the field's key handler,
-/// which runs first. Off macOS an Alt chord, such as the Alt+digit tab chords, isn't a command
-/// chord, so it arrives as text. Other keys are left to the field before `on_key`.
-pub(crate) fn field_shortcut(state: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
-    matches!(event.key, Key::Text(_)) && run_shortcut(state, event, tx)
 }
 
 pub(crate) fn on_key(state: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
@@ -670,7 +600,7 @@ pub(crate) fn window_app(
 mod tests {
     use super::*;
     use crate::actions::{
-        CLIPBOARD_READ_LIMIT, move_project, open_file, open_tray, request_close_project,
+        CLIPBOARD_READ_LIMIT, move_project, open_file, open_tab, open_tray, request_close_project,
         restart_tray, save_layout, tray_action,
     };
     use crate::fleet::MAIN_WINDOW;
@@ -685,6 +615,7 @@ mod tests {
     };
     use crate::test_support::*;
     use crate::view::DRAWER_HEIGHT;
+    use crate::windows::{move_tab_to_new_window, move_to_main_window};
     use crate::workspace::{self, SavedWorkspace, Tab, Workspace};
     use benches_core::clipboard::{ClipboardLocation, ClipboardRequest, Terminator};
     use benches_core::config::{OptionAsAlt, Side};
@@ -2278,7 +2209,7 @@ mod tests {
                 key: event.key.clone(),
                 mods: Mods::default(),
             };
-            assert!(shortcut(&mut state, &plain, &mut tx).is_none());
+            assert!(!run_shortcut(&mut state, &plain, &mut tx));
         }
         assert_eq!(Command::SelectLastOutput.chord(&state.config), None);
     }

@@ -39,7 +39,7 @@ mod tests {
 
     use super::*;
     use crate::actions::open_tab;
-    use crate::app::run_command;
+    use crate::commands::run_command;
     use crate::keymap::Command;
     use crate::state::State;
 
