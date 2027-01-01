@@ -20,7 +20,6 @@ use serde_json::Value;
 use crate::dock::{
     DOCK_WIDTHS, Dock, Line, OpenPanel, PanelToggle, RowName, clamp_dock, panels_of, tab_key,
 };
-use crate::palette::show_error;
 use crate::plugins::{context, run_effects};
 use crate::state::State;
 use crate::ui::{
@@ -86,7 +85,8 @@ pub(crate) fn cycle_focus(state: &mut State, tx: &mut Tx) {
 /// opening it first if it isn't.
 pub(crate) fn toggle_panel(state: &mut State, toggle: &PanelToggle, tx: &mut Tx) {
     let Some(project) = state.workspace.project() else {
-        return show_error(state, &anyhow!("No project to show {} for", toggle.title));
+        let error = anyhow!("No project to show {} for", toggle.title);
+        return state.palette.show_error(&error);
     };
     let dock = &project.dock;
     match dock.position(toggle) {
@@ -106,7 +106,7 @@ pub(crate) fn toggle_panel(state: &mut State, toggle: &PanelToggle, tx: &mut Tx)
                     }
                     show(state, index, tx);
                 }
-                Err(error) => show_error(state, &error),
+                Err(error) => state.palette.show_error(&error),
             }
         }
     }
@@ -573,9 +573,9 @@ mod tests {
     use rune::Runtime;
 
     use super::*;
+    use crate::contributions::{Here, ProjectFiles, panel_actions};
     use crate::dock::DOCK_WIDTH;
     use crate::keymap::Command;
-    use crate::plugins::{Here, ProjectFiles, panel_actions};
     use crate::test_support::*;
     use crate::workspace::{Project, Status};
 

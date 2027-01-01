@@ -12,7 +12,7 @@ use benches_core::config::Config;
 use benches_core::plugins::{self, Plugin};
 use rune::{Waker, WindowHandle};
 
-use crate::plugins::find_plugins;
+use crate::contributions::find_plugins;
 use crate::workspace::{Project, SavedWorkspace};
 
 pub(crate) type WindowId = u32;

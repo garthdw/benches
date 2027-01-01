@@ -1,6 +1,8 @@
+mod action;
 mod actions;
 mod app;
 mod cli;
+mod contributions;
 mod dock;
 mod drag;
 mod find;
@@ -9,6 +11,7 @@ mod input;
 mod jump;
 mod keymap;
 mod palette;
+mod palette_state;
 mod panel;
 mod plugins;
 mod render;

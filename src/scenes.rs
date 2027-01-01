@@ -6,7 +6,8 @@ use rune::TextEdit;
 use crate::state::{Confirm, ReloadToast, State};
 use anyhow::Context;
 
-use crate::palette::{Action, Page, PageRow, RowAction};
+use crate::action::{Action, PageRow, RowAction};
+use crate::palette_state::Page;
 use crate::split::Edge;
 use crate::workspace::{Project, Status, Tab};
 use benches_core::clipboard::{ClipboardRequest, Terminator};

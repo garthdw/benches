@@ -1,125 +1,36 @@
 //! The command centre's side of palette plugins: loading them for every window, the rows their
 //! manifests offer, calling them, and running the effects they answer with.
 
-use std::cell::RefCell;
-use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 use std::time::Duration;
 
 use anyhow::{Context as _, Result, anyhow, bail, ensure};
 use benches_core::LogErr;
-use benches_core::config::{Config, Paths};
 use benches_core::plugins::{self, Plugin};
 use benches_core::process::Cancel;
 use benches_platform::Link;
 use benches_plugin::{
-    Answer, Context, Effect, Enter, Filter, Method, ProjectInfo, Request, Response, Row, RowIcon,
-    Subject, SubjectKind, When,
+    Answer, Context, Effect, Enter, Filter, Method, ProjectInfo, Request, Response, Row, Subject,
 };
 use rune::Tx;
-use serde_json::Value;
 
-use crate::actions::{move_project, open_project, open_tab, open_tray};
+use crate::action::{Action, PageRow, PluginCall, QueryRows, RowAction};
+use crate::actions::{move_project, open_palette_with, open_project, open_tab, open_tray};
 use crate::app::run_command;
-use crate::dock::panels_of;
+use crate::contributions::plugin_dirs;
 use crate::jump;
 use crate::keymap::Command;
-use crate::palette::{
-    Action, Outcome, Page, PageRow, RowAction, open_page, open_palette_with, rank_page, show_error,
-    start_busy,
-};
+use crate::palette_state::{Outcome, Page};
 use crate::state::State;
 use crate::work::{CancelOnDrop, spawn_waking};
-use crate::workspace::{Project, Workspace};
+use crate::workspace::Project;
 use benches_core::session::Session;
-
-/// A call to a plugin, which a row makes on Enter.
-#[derive(Clone, Debug, PartialEq)]
-pub(crate) struct PluginCall {
-    pub(crate) plugin: String,
-    /// The contribution the plugin is invoked with.
-    pub(crate) contribution: String,
-    pub(crate) label: String,
-    /// The contribution's icon, which the rows it answers with take unless they set their own.
-    pub(crate) icon: Option<RowIcon>,
-    pub(crate) arg: Option<String>,
-    pub(crate) subject: Option<Subject>,
-    /// A page row's `data`, echoed back.
-    pub(crate) data: Option<Value>,
-    /// Shown while the call runs, which keeps the command centre busy. Without it, a page
-    /// shows `loading` until the plugin answers.
-    pub(crate) busy: Option<String>,
-    pub(crate) loading: Option<String>,
-    pub(crate) timeout: Duration,
-}
-
-impl PluginCall {
-    /// Whether `self` and `other` invoke the same contribution of the same plugin.
-    pub(crate) fn same_contribution(&self, other: &Self) -> bool {
-        self.plugin == other.plugin && self.contribution == other.contribution
-    }
-
-    /// A call to `contribution`, run as a contribution with these settings asks.
-    fn new(
-        plugin: &Plugin,
-        contribution: &str,
-        label: String,
-        busy: &Option<String>,
-        loading: &Option<String>,
-        timeout: Option<&str>,
-    ) -> Self {
-        Self {
-            plugin: plugin.name().to_owned(),
-            contribution: contribution.to_owned(),
-            label,
-            icon: None,
-            arg: None,
-            subject: None,
-            data: None,
-            busy: busy.clone(),
-            loading: loading.clone(),
-            timeout: plugin.timeout(timeout),
-        }
-    }
-}
 
 /// Finds the plugins in the bundled and user folders for every window.
 pub(crate) fn load_plugins(state: &mut State) {
     let Some(paths) = &state.paths else { return };
     (state.fleet.plugins).load_plugins(&plugin_dirs(paths), &state.config);
-}
-
-/// The folders plugins are found in: the bundled ones, then the user's.
-pub(crate) fn plugin_dirs(paths: &Paths) -> Vec<PathBuf> {
-    let bundled = std::env::current_exe()
-        .ok()
-        .and_then(|exe| benches_platform::dirs::bundled_plugins_dir(&exe));
-    // A debug build isn't bundled, so it takes the source tree's plugins, whose executables
-    // `cargo build` leaves beside its own. Tests load only the plugins they ask for.
-    let source = (cfg!(debug_assertions) && !cfg!(test))
-        .then(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("plugins"));
-    bundled
-        .into_iter()
-        .chain(source)
-        .chain([paths.plugins()])
-        .collect()
-}
-
-/// The plugins in `dirs` that `config` leaves on, with its settings for them, and why any plugin
-/// or setting was left out, which is logged.
-pub(crate) fn find_plugins(dirs: &[PathBuf], config: &Config) -> (Vec<Plugin>, Vec<String>) {
-    let (mut found, errors) = plugins::discover(dirs, &config.disabled_plugins);
-    let mut errors: Vec<String> = errors.iter().map(|error| format!("{error:#}")).collect();
-    for plugin in &mut found {
-        if let Some(settings) = config.plugin_settings.get(plugin.name()) {
-            errors.extend(plugin.configure(settings));
-        }
-    }
-    for error in &errors {
-        eprintln!("benches: plugin: {error}");
-    }
-    (found, errors)
 }
 
 /// Whether the plugins or why some were left out changed since this window last showed them.
@@ -128,246 +39,6 @@ pub(crate) fn poll_plugins(state: &mut State) -> bool {
     let changed = generation != state.plugins_shown;
     state.plugins_shown = generation;
     changed
-}
-
-/// The window the command centre is open in, which decides the contributions it offers.
-#[derive(Clone, Copy)]
-pub(crate) struct Here<'a> {
-    pub(crate) workspace: &'a Workspace,
-    pub(crate) torn_off: bool,
-    pub(crate) files: &'a ProjectFiles,
-}
-
-impl Here<'_> {
-    /// Whether a contribution with these conditions is offered.
-    fn holds(&self, when: Option<When>, files: &[String]) -> bool {
-        let when = match when {
-            None => true,
-            Some(When::Project) => self.workspace.project().is_some(),
-            Some(When::TornOff) => self.torn_off,
-            Some(When::NotTornOff) => !self.torn_off,
-            Some(When::SeveralProjects) => self.workspace.projects.len() > 1,
-        };
-        when && (files.is_empty()
-            || (self.workspace.project())
-                .is_some_and(|project| self.files.holds_any(&project.root, files)))
-    }
-}
-
-/// Which files the command centre found in project roots, for contributions' `files`. Rows are
-/// built on every frame, so each path is looked for once, until the command centre next opens.
-#[derive(Default)]
-pub(crate) struct ProjectFiles(RefCell<HashMap<PathBuf, bool>>);
-
-impl ProjectFiles {
-    fn holds_any(&self, root: &Path, names: &[String]) -> bool {
-        let mut found = self.0.borrow_mut();
-        names.iter().any(|name| {
-            let path = root.join(name);
-            *found.entry(path).or_insert_with_key(|path| path.exists())
-        })
-    }
-
-    pub(crate) fn forget(&mut self) {
-        self.0.get_mut().clear();
-    }
-}
-
-/// The rows a plugin's `query` answered with, and who filters them.
-pub(crate) struct QueryRows {
-    pub(crate) rows: Vec<PageRow>,
-    pub(crate) filter: Filter,
-}
-
-/// The rows of the prefixes `query` starts with, a dynamic prefix's replaced by the rows its
-/// plugin `answered` its call with, once it has.
-pub(crate) fn prefix_actions(
-    query: &str,
-    answered: Option<(&PluginCall, &QueryRows)>,
-    plugins: &[Plugin],
-    here: Here,
-) -> Vec<Action> {
-    let rows = prefix_rows(query, plugins, here).into_iter();
-    rows.flat_map(|(dynamic, action)| match (answered, &action) {
-        (Some((answered, found)), Action::Plugin(call))
-            if dynamic && found.filter == Filter::Host && answered.same_contribution(call) =>
-        {
-            let arg = call.arg.as_deref().unwrap_or_default();
-            rank_page(&found.rows, arg)
-                .into_iter()
-                .map(|visible| Action::PrefixRow(Box::new(visible.row.clone()), arg.to_owned()))
-                .collect()
-        }
-        (Some((answered, found)), Action::Plugin(call))
-            if dynamic && !found.rows.is_empty() && answered == call =>
-        {
-            let arg = call.arg.as_deref().unwrap_or_default();
-            found
-                .rows
-                .iter()
-                .map(|row| Action::PrefixRow(Box::new(row.clone()), arg.to_owned()))
-                .collect()
-        }
-        _ => vec![action],
-    })
-    .collect()
-}
-
-/// The first dynamic prefix `query` starts with, whose plugin is asked for rows to replace it.
-pub(crate) fn dynamic_prefix(query: &str, plugins: &[Plugin], here: Here) -> Option<PluginCall> {
-    let mut rows = prefix_rows(query, plugins, here).into_iter();
-    rows.find_map(|(dynamic, action)| match action {
-        Action::Plugin(call) if dynamic => Some(call),
-        _ => None,
-    })
-}
-
-/// The rows of the prefixes `query` starts with, each with whether it is dynamic. The manifest
-/// check keeps a prefix with `tray`, which needs no plugin, from being dynamic.
-fn prefix_rows(query: &str, plugins: &[Plugin], here: Here) -> Vec<(bool, Action)> {
-    let project = (here.workspace.project()).map_or("", |project| &project.name);
-    let mut rows = Vec::new();
-    for plugin in plugins {
-        for (prefix, arg) in plugin.prefixes(query) {
-            if !here.holds(prefix.when, &prefix.files) {
-                continue;
-            }
-            let template = match &prefix.label_with_arg {
-                Some(template) if !arg.is_empty() => template,
-                _ => &prefix.label,
-            };
-            let label = fill_in(template, &[("{arg}", arg), ("{project.name}", project)]);
-            let action = match &prefix.tray {
-                Some(tray) => {
-                    let command = fill_in(tray, &[("{arg}", arg)]);
-                    Action::Prefix {
-                        label,
-                        icon: prefix.icon,
-                        effects: vec![Effect::OpenTray { command, cwd: None }],
-                    }
-                }
-                None => Action::Plugin(PluginCall {
-                    icon: prefix.icon,
-                    arg: Some(arg.to_owned()),
-                    ..PluginCall::new(
-                        plugin,
-                        &prefix.id,
-                        label,
-                        &prefix.busy,
-                        &prefix.loading,
-                        prefix.timeout.as_deref(),
-                    )
-                }),
-            };
-            rows.push((prefix.dynamic, action));
-        }
-    }
-    rows
-}
-
-/// `template` with each placeholder replaced by its value, in one pass, so that a value such as
-/// what is typed is never read as a placeholder itself.
-pub(crate) fn fill_in(template: &str, values: &[(&str, &str)]) -> String {
-    let mut filled = String::with_capacity(template.len());
-    let mut rest = template;
-    while let Some(start) = rest.find('{') {
-        filled.push_str(&rest[..start]);
-        rest = &rest[start..];
-        let placeholder = values
-            .iter()
-            .find_map(|(name, value)| Some((rest.strip_prefix(name)?, *value)));
-        match placeholder {
-            Some((after, value)) => {
-                filled.push_str(value);
-                rest = after;
-            }
-            None => {
-                filled.push('{');
-                rest = &rest[1..];
-            }
-        }
-    }
-    filled.push_str(rest);
-    filled
-}
-
-/// The id `[keys]` takes for a plugin's command.
-pub(crate) fn command_id(plugin: &Plugin, command: &benches_plugin::CommandContribution) -> String {
-    format!("{}:{}", plugin.name(), command.id)
-}
-
-/// The plugin commands offered here, each with its id.
-pub(crate) fn command_actions(plugins: &[Plugin], here: Here) -> Vec<(String, Action)> {
-    let mut actions = Vec::new();
-    for plugin in plugins {
-        for command in &plugin.manifest.commands {
-            if !here.holds(command.when, &command.files) {
-                continue;
-            }
-            let label = command.label.clone();
-            // The manifest check leaves exactly one of `invoke` and `fill`.
-            let action = match &command.invoke {
-                Some(invoke) => Action::Plugin(PluginCall {
-                    icon: command.icon,
-                    ..PluginCall::new(
-                        plugin,
-                        invoke,
-                        label,
-                        &command.busy,
-                        &command.loading,
-                        command.timeout.as_deref(),
-                    )
-                }),
-                None => {
-                    let text = command.fill.clone().unwrap_or_default();
-                    Action::Effects {
-                        label,
-                        icon: command.icon,
-                        effects: vec![Effect::Fill { text }],
-                    }
-                }
-            };
-            actions.push((command_id(plugin, command), action));
-        }
-    }
-    actions
-}
-
-/// The commands toggling the plugins' panels that are offered here.
-pub(crate) fn panel_actions(plugins: &[Plugin], here: Here) -> Vec<Action> {
-    (plugins.iter())
-        .flat_map(|plugin| (plugin.manifest.panels.iter()).zip(panels_of(plugin)))
-        .filter(|(panel, _)| here.holds(panel.when, &panel.files))
-        .map(|(_, toggle)| Action::Panel(toggle))
-        .collect()
-}
-
-/// The first plugin's row action on `subject`, which goes before the built-in one.
-pub(crate) fn row_action(plugins: &[Plugin], subject: &Subject) -> Option<RowAction> {
-    let kind = match subject {
-        Subject::Folder { .. } => SubjectKind::Folder,
-    };
-    plugins.iter().find_map(|plugin| {
-        let action = plugin
-            .manifest
-            .row_actions
-            .iter()
-            .find(|action| action.subject == kind)?;
-        Some(RowAction {
-            hint: action.hint.clone(),
-            action: Action::Plugin(PluginCall {
-                subject: Some(subject.clone()),
-                ..PluginCall::new(
-                    plugin,
-                    &action.id,
-                    action.hint.clone(),
-                    &action.busy,
-                    &action.loading,
-                    action.timeout.as_deref(),
-                )
-            }),
-        })
-    })
 }
 
 /// Runs the plugin off the UI thread, keeping the command centre busy, or showing a page that
@@ -380,12 +51,14 @@ pub(crate) fn invoke(state: &mut State, call: &PluginCall, tx: &mut Tx) {
     });
     let answer = match answer {
         Ok(answer) => answer,
-        Err(error) => return show_error(state, &error),
+        Err(error) => return state.palette.show_error(&error),
     };
     match &call.busy {
         Some(label) => {
             let filter = call.arg.as_deref().unwrap_or_default();
-            start_busy(state, label.clone(), filter, answer, cancel);
+            state
+                .palette
+                .start_busy(label.clone(), filter, answer, cancel);
         }
         None => {
             let page = Page {
@@ -397,7 +70,9 @@ pub(crate) fn invoke(state: &mut State, call: &PluginCall, tx: &mut Tx) {
                 _cancel: CancelOnDrop(cancel),
                 ..Page::loaded(Vec::new())
             };
-            open_page(state, page, call.arg.as_deref().unwrap_or_default(), tx);
+            state
+                .palette
+                .open_page(page, call.arg.as_deref().unwrap_or_default(), tx);
         }
     }
 }
@@ -682,7 +357,7 @@ fn page_row(row: Row, call: &PluginCall) -> PageRow {
 pub(crate) fn run_effects(state: &mut State, effects: &[Effect], tx: &mut Tx) {
     for effect in effects {
         if let Err(error) = run_effect(state, effect, tx) {
-            show_error(state, &error);
+            state.palette.show_error(&error);
             return;
         }
     }
@@ -743,8 +418,11 @@ pub(crate) mod tests {
     use rune::{Key, Mods, Runtime};
 
     use super::*;
-    use crate::palette::palette_actions;
+    use crate::contributions::*;
+    use crate::palette_state::palette_actions;
     use crate::test_support::*;
+    use crate::workspace::Workspace;
+    use benches_plugin::RowIcon;
 
     /// Its timeout outlasts the tests' own waits, as a busy CI runner can stall for over the default.
     pub(crate) const MANIFEST: &str = r#"
