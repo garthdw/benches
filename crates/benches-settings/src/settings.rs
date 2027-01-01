@@ -22,10 +22,10 @@ use rune_kit::{
 use benches_core::LogErr;
 use benches_core::config::{self, Change, Config, Origin, Paths, ThemeNames, Written};
 use benches_core::plugins::{self, Plugin};
+use benches_model::config::{default_config, load_config};
 use benches_model::contributions::{command_id, plugin_dirs};
 use benches_model::fleet::{Fleet, WindowId};
 use benches_model::keymap::{COMMANDS, Command, KeyError, check_keys, plugin_command_hint};
-use benches_model::state::{default_config, load_config};
 use benches_platform::Link;
 use benches_plugin::{SettingContribution, SettingKind};
 use benches_widgets::ui::{chrome_theme, danger, match_color_scheme, pill};

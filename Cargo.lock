@@ -173,7 +173,6 @@ dependencies = [
  "benches-core",
  "benches-platform",
  "benches-plugin",
- "benches-render",
  "benches-widgets",
  "nix",
  "rune",

@@ -575,7 +575,6 @@ pub fn pressed(binding: &str, event: &KeyEvent, tx: &Tx) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::state::State;
 
     const PLATFORMS: [KeyPlatform; 2] = [KeyPlatform::Mac, KeyPlatform::Linux];
 
@@ -645,7 +644,7 @@ mod tests {
             keys: keys
                 .map(|(id, chord)| ((*id).to_owned(), (*chord).to_owned()))
                 .collect(),
-            ..crate::state::default_config()
+            ..crate::config::default_config()
         }
     }
 
@@ -660,24 +659,17 @@ mod tests {
 
     #[test]
     fn hints_list_the_configured_shortcuts_of_exactly_the_modifiers_held() {
-        let mut state = State::default();
-        state.config.keys = [
+        let workspace = Workspace::default();
+        let mut config = crate::config::default_config();
+        config.keys = [
             ("toggle_git".to_owned(), "mod+alt+shift+y".to_owned()),
             ("toggle_drawer".to_owned(), String::new()),
             ("zoom_in".to_owned(), "mod+alt+shift+z".to_owned()),
         ]
         .into();
-        let hints = |state: &State, mods| {
-            shortcut_hints(
-                &state.config,
-                &state.workspace,
-                state.is_torn_off(),
-                mods,
-                [],
-            )
-        };
+        let hints = |config: &Config, mods| shortcut_hints(config, &workspace, false, mods, []);
         let labels = |chord| -> Vec<String> {
-            hints(&state, crate::test_support::chord_event(chord).mods)
+            hints(&config, crate::test_support::chord_event(chord).mods)
                 .into_iter()
                 .map(|hint| hint.label)
                 .collect()
@@ -688,11 +680,11 @@ mod tests {
         assert!(!default.contains(&"Toggle git".to_owned()));
         assert!(!default.contains(&"Toggle drawer".to_owned()));
         assert!(!default.contains(&"Zoom out".to_owned()), "familiar");
-        assert!(hints(&state, Mods::default()).is_empty());
+        assert!(hints(&config, Mods::default()).is_empty());
 
-        state.config.shortcut_popup = false;
+        config.shortcut_popup = false;
         let held = crate::test_support::chord_event(COPY.here()).mods;
-        assert!(hints(&state, held).is_empty());
+        assert!(hints(&config, held).is_empty());
     }
 
     #[test]

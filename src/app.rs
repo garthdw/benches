@@ -1,13 +1,13 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use crate::state::{Confirm, State, WINDOW_SIZE};
 use benches_core::clipboard::ClipboardReadError;
 use benches_core::terminal_input::key::Mods as VtMods;
 use benches_model::fleet::{Fleet, NewWindow, WindowId};
 use benches_model::keymap::{
     COPY, Command, PASTE, digit_list, is_plugin_command, pressed, shortcut_hints,
 };
-use benches_model::state::{Confirm, State, WINDOW_SIZE};
 use benches_widgets::split::Layout;
 use rune::{
     App, AppSpec, Chrome, ClipboardContent, ColorScheme, Ime, Key, KeyEvent, KeyboardDispatch,
@@ -632,6 +632,10 @@ mod tests {
         restart_tray, save_layout, tray_action,
     };
     use crate::scenes::*;
+    use crate::state::{
+        DRAWER_MARK, MAX_FONT_SIZE, MIN_FONT_SIZE, OVERLAY_MARK, RAIL_WIDTH, SIDEBAR_WIDTH,
+        TERMINAL_MARK,
+    };
     use crate::test_support::*;
     use crate::view::DRAWER_HEIGHT;
     use crate::windows::{move_tab_to_new_window, move_to_main_window, move_to_new_window};
@@ -641,12 +645,9 @@ mod tests {
     use benches_core::protocol::{Progress, ProgressKind};
     use benches_core::terminal_input::{Hover, LinkPreview};
     use benches_core::test_support::TEST_SURFACE;
+    use benches_model::config::default_config;
     use benches_model::fleet::MAIN_WINDOW;
     use benches_model::keymap::{PROJECT_DIGIT, TAB_DIGIT};
-    use benches_model::state::{
-        DRAWER_MARK, MAX_FONT_SIZE, MIN_FONT_SIZE, OVERLAY_MARK, RAIL_WIDTH, SIDEBAR_WIDTH,
-        TERMINAL_MARK, default_config,
-    };
     use benches_model::workspace::{self, SavedWorkspace, Tab, Workspace};
     use benches_platform::Link;
     use benches_render::TerminalSource;

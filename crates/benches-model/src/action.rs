@@ -205,7 +205,7 @@ pub struct PageRow {
 }
 
 impl PageRow {
-    pub(crate) fn shown(&self) -> String {
+    pub fn shown(&self) -> String {
         match &self.detail {
             Some(detail) => format!("{}  {detail}", self.label),
             None => self.label.clone(),
@@ -223,7 +223,7 @@ pub struct VisibleRow<'a> {
 
 /// The rows matching `query` on what they show, best first, then those matching only a keyword.
 /// An empty query keeps every row in order.
-pub(crate) fn rank_page<'a>(rows: &'a [PageRow], query: &str) -> Vec<VisibleRow<'a>> {
+pub fn rank_page<'a>(rows: &'a [PageRow], query: &str) -> Vec<VisibleRow<'a>> {
     let mut ranked: Vec<(bool, u32, VisibleRow)> = rows
         .iter()
         .filter_map(|row| {
@@ -295,9 +295,9 @@ impl<'a> Query<'a> {
 pub struct Match {
     pub score: u32,
     /// A contiguous substring starting a word, so safe to rank above `Run`.
-    pub(crate) strong: bool,
+    pub strong: bool,
     /// The matched characters' indices in the label, for highlighting.
-    pub(crate) positions: Vec<usize>,
+    pub positions: Vec<usize>,
 }
 
 pub fn fuzzy_match(label: &str, query: &str) -> Option<Match> {

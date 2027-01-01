@@ -91,7 +91,7 @@ impl ProjectFiles {
 
 /// The rows of the prefixes `query` starts with, a dynamic prefix's replaced by the rows its
 /// plugin `answered` its call with, once it has.
-pub(crate) fn prefix_actions(
+pub fn prefix_actions(
     query: &str,
     answered: Option<(&PluginCall, &QueryRows)>,
     plugins: &[Plugin],

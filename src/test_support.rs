@@ -1,9 +1,9 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use crate::state::State;
 use benches_model::fleet::{Fleet, WindowId};
 use benches_model::keymap::Command;
-use benches_model::state::State;
 pub(crate) use benches_model::test_support::*;
 use rune::{Env, Key, KeyEvent, Mods, Runtime};
 

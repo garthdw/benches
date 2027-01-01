@@ -14,12 +14,12 @@ use benches_plugin::{
 };
 use rune::Tx;
 
+use crate::palette_state::{Outcome, Page};
+use crate::state::State;
 use benches_core::session::Session;
 use benches_model::action::{Action, PageRow, PluginCall, QueryRows, RowAction};
 use benches_model::contributions::plugin_dirs;
 use benches_model::jump;
-use benches_model::palette_state::{Outcome, Page};
-use benches_model::state::State;
 use benches_model::work::{CancelOnDrop, spawn_waking};
 use benches_model::workspace::Project;
 
@@ -359,10 +359,10 @@ pub(crate) mod tests {
     use super::*;
     use crate::commands::run_effects;
     use crate::palette::{found_folders, palette_rows, visible_rows};
+    use crate::palette_state::palette_actions;
     use crate::test_support::*;
     use benches_model::contributions::*;
     use benches_model::keymap::Command;
-    use benches_model::palette_state::palette_actions;
     use benches_model::workspace::Workspace;
     use benches_plugin::{Effect, RowIcon};
 
@@ -1263,7 +1263,7 @@ printf '{{"id":%s,"subjects":[{{"folder":{{"path":"/dev"}}}},{{"folder":{{"path"
         std::fs::write(user.join("broken/plugin.toml"), "name = ").unwrap();
         let mut state = workspace_state();
         state.paths = Some(paths.clone());
-        let launch = benches_model::state::load_config(Some(&paths));
+        let launch = benches_model::config::load_config(Some(&paths));
         crate::windows::start_config(&mut state, launch);
         let mut runtime = runtime_with(state);
         frame_until(&mut runtime, "plugins to load", |runtime| {

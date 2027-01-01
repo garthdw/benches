@@ -9,11 +9,11 @@ use rune::{
     Cursor, Cx, DragPayload, El, PayloadDragOutcome, PayloadHover, PointerEvent, Spring, Tx, tok,
 };
 
+use crate::state::{Arriving, Dragging, Item, Place, State};
 use crate::windows::{
     move_tab_to_new_window, move_to_new_window, send_project, send_tab, tab_strays, torn_off,
 };
 use benches_model::fleet::Destination;
-use benches_model::state::{Arriving, Dragging, Item, Place, State};
 use benches_model::workspace::Slot;
 use benches_widgets::reorder::{List, Reorder, Span};
 use benches_widgets::split::Edge;
