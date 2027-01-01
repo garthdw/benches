@@ -12,11 +12,12 @@ To build Benches, install what [Build from source](../installation.md#build-from
 Before you send a change, run the checks that CI runs:
 
 ```sh
+.github/check-import-cycles
 cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test
 scripts/docs      # when the change touches the docs
 ```
 
-With [just](https://just.systems) installed, `just check` runs the first line and `just docs` the second. `just` lists the other recipes, such as `just snap` and `just schemas`.
+With [just](https://just.systems) installed, `just check` runs the first two lines and `just docs` the third. `just` lists the other recipes, such as `just snap` and `just schemas`.
 
 To run `just check` before each push, turn on the repository's Git hooks once per clone:
 

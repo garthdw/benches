@@ -14,6 +14,7 @@ setup-docs:
 
 # Run what CI runs on the code
 check:
+    .github/check-import-cycles
     cargo fmt --check
     cargo clippy --all-targets -- -D warnings
     cargo test
