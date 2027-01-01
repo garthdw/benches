@@ -40,8 +40,8 @@ pub(crate) fn run_command(state: &mut State, command: Command, tx: &mut Tx) {
                 move_tab_to_new_window(state, session, None);
             }
         }
-        Command::MoveToNewWindow => move_to_new_window(state, state.workspace.active, None),
-        Command::MoveToMainWindow => move_to_main_window(state, state.workspace.active),
+        Command::MoveToNewWindow => move_to_new_window(state, state.workspace.active_index(), None),
+        Command::MoveToMainWindow => move_to_main_window(state, state.workspace.active_index()),
         Command::MergeIntoMain => tx.close_window(),
         Command::Palette => open_palette(state, tx),
         Command::Find => open_find(state, tx),
@@ -99,11 +99,11 @@ pub(crate) fn run_shortcut(state: &mut State, event: &KeyEvent, tx: &mut Tx) -> 
     }) {
         run_command(state, spec.command, tx);
     } else if let Some(digit) = digit(PROJECT_DIGIT) {
-        let last = state.workspace.projects.len().saturating_sub(1);
+        let last = state.workspace.projects().len().saturating_sub(1);
         state.workspace.select_project((digit - 1).min(last));
     } else if let Some(digit) = digit(TAB_DIGIT) {
         if let Some(project) = state.workspace.project() {
-            let last = project.tabs.len().saturating_sub(1);
+            let last = project.tabs().len().saturating_sub(1);
             state.workspace.select_tab((digit - 1).min(last));
         }
     } else {

@@ -283,8 +283,8 @@ fn spawn_call<T: Send + 'static>(
 
 pub(crate) fn project_info(project: &Project) -> ProjectInfo {
     ProjectInfo {
-        root: project.root.clone(),
-        name: project.name.clone(),
+        root: project.root().to_owned(),
+        name: project.name().to_owned(),
     }
 }
 
@@ -294,7 +294,12 @@ pub(crate) fn context(state: &State) -> Context {
         cwd: state.session().and_then(Session::cwd),
         working_directory: state.config.working_directory.clone(),
         platform: std::env::consts::OS.to_owned(),
-        projects: state.workspace.projects.iter().map(project_info).collect(),
+        projects: state
+            .workspace
+            .projects()
+            .iter()
+            .map(project_info)
+            .collect(),
         // Each plugin's own go in as its request is sent.
         ..Context::default()
     }
@@ -649,7 +654,7 @@ esac"#;
         press(&mut runtime, Key::Enter, Mods::default());
         let workspace = &runtime.state.workspace;
         assert_eq!(
-            workspace.projects.last().unwrap().root,
+            workspace.projects().last().unwrap().root(),
             Path::new("/dev/main")
         );
         assert!(!runtime.state.palette.open);
@@ -664,7 +669,7 @@ esac"#;
         wait_for_answer(&mut runtime);
         let workspace = &runtime.state.workspace;
         assert_eq!(
-            workspace.projects.last().unwrap().root,
+            workspace.projects().last().unwrap().root(),
             Path::new("/dev/feature")
         );
         let request = last_request(&dir);
@@ -714,7 +719,7 @@ esac"#;
         wait_for_answer(&mut runtime);
         let workspace = &runtime.state.workspace;
         assert_eq!(
-            workspace.projects.last().unwrap().root,
+            workspace.projects().last().unwrap().root(),
             Path::new("/dev/feature")
         );
         let pids = std::fs::read_to_string(dir.path().join("stub/pids")).unwrap();
@@ -932,17 +937,17 @@ printf '{{"id":%s,"subjects":[{{"folder":{{"path":"/dev"}}}},{{"folder":{{"path"
     #[test]
     fn command_enter_runs_a_rows_alternative_which_moves_the_project() {
         let (_dir, mut runtime) = plugin_runtime();
-        let projects = runtime.state.workspace.projects.len();
+        let projects = runtime.state.workspace.projects().len();
         type_and_enter(&mut runtime, "stub feature");
         wait_for_answer(&mut runtime);
         runtime.frame(1000.0);
         assert!(runtime.find("palette-alternative").is_some());
         press(&mut runtime, Key::Enter, command());
         let workspace = &runtime.state.workspace;
-        assert_eq!(workspace.projects.len(), projects);
+        assert_eq!(workspace.projects().len(), projects);
         let project = workspace.project().unwrap();
-        assert_eq!(project.root, Path::new("/dev/feature"));
-        assert_eq!(project.name, "feature");
+        assert_eq!(project.root(), Path::new("/dev/feature"));
+        assert_eq!(project.name(), "feature");
         assert!(!runtime.state.palette.open);
     }
 
@@ -1038,9 +1043,9 @@ printf '{{"id":%s,"subjects":[{{"folder":{{"path":"/dev"}}}},{{"folder":{{"path"
         assert!(row.matched(&shown, query).is_empty());
         press(&mut runtime, Key::Enter, Mods::default());
         assert!(!runtime.state.palette.open);
-        let tray = &runtime.state.workspace.project().unwrap().tray;
+        let tray = runtime.state.workspace.project().unwrap().tray();
         assert_eq!(
-            tray.last().and_then(|tab| tab.command.as_deref()),
+            tray.last().and_then(|tab| tab.command()),
             Some(query),
             "inserted as typed, for the shell to read"
         );

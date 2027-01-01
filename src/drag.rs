@@ -54,11 +54,11 @@ impl DropAreas {
                 .filter_map(|session| pane(session.id(), "terminal"))
                 .collect(),
         };
-        let tabs = state.workspace.project().map_or(0, |it| it.tabs.len());
+        let tabs = state.workspace.project().map_or(0, |it| it.tabs().len());
         Self {
             sidebar_width,
             strip: cx.layout("tab-strip").unwrap_or_default(),
-            projects: List::Projects.spans(cx, state.workspace.projects.len()),
+            projects: List::Projects.spans(cx, state.workspace.projects().len()),
             tabs: List::Tabs.spans(cx, tabs),
             new_project: (sidebar_width > 0.0)
                 .then(|| new_project_folder(state, cx))
@@ -310,7 +310,9 @@ fn apply_reorder(state: &mut State, reorder: Reorder, tx: &mut Tx) {
 fn joined_root(state: &State, carried: &Carried, place: Place) -> Option<PathBuf> {
     match place {
         Place::Split(..) | Place::Strip => state.active_root(),
-        Place::Project(index) => (state.workspace.projects.get(index)).map(|it| it.root.clone()),
+        Place::Project(index) => {
+            (state.workspace.projects().get(index)).map(|it| it.root().to_owned())
+        }
         Place::NewProject => carried.folder.clone(),
         Place::Reorder(_) | Place::Window | Place::NewWindow => None,
     }

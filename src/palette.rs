@@ -107,8 +107,8 @@ fn move_rows(state: &State) -> Vec<Action> {
         return Vec::new();
     };
     (found_folders(state).into_iter())
-        .filter(|folder| *folder != project.root)
-        .map(|folder| match project.tabs.len() {
+        .filter(|folder| *folder != project.root())
+        .map(|folder| match project.tabs().len() {
             0 | 1 => Action::MoveProject(folder.to_owned()),
             _ => Action::MoveTab(folder.to_owned()),
         })
@@ -737,7 +737,7 @@ mod tests {
     use benches_model::contributions::{Here, ProjectFiles};
     use benches_model::jump;
     use benches_model::keymap::Command;
-    use benches_model::workspace::Workspace;
+    use benches_model::workspace::{Tab, Workspace};
     use benches_plugin::Effect;
     use rune::{Mods, Runtime, TextEdit};
 
@@ -778,7 +778,7 @@ mod tests {
             &mut runtime,
             &format!("{}2", benches_model::keymap::TAB_DIGIT.here()),
         );
-        assert_eq!(runtime.state.workspace.projects[0].active_tab, 1);
+        assert_eq!(runtime.state.workspace.projects()[0].active_index(), 1);
         assert_eq!(runtime.state.palette.edit.text, "");
     }
 
@@ -801,10 +801,10 @@ mod tests {
         let mut runtime = palette_runtime();
         press(&mut runtime, Key::Text("x".into()), Mods::default());
         press(&mut runtime, Key::Enter, command());
-        let project = &runtime.state.workspace.projects[0];
-        let tray: Vec<_> = project.tray.iter().map(|tab| tab.title.as_str()).collect();
+        let project = &runtime.state.workspace.projects()[0];
+        let tray: Vec<_> = project.tray().iter().map(Tab::title).collect();
         assert_eq!(tray, ["x"]);
-        assert_eq!(project.tabs.len(), 3);
+        assert_eq!(project.tabs().len(), 3);
         assert!(!runtime.state.palette.open);
     }
 
@@ -851,7 +851,7 @@ mod tests {
         press(&mut runtime, Key::Text("sidebar".into()), Mods::default());
         press(&mut runtime, Key::Enter, command());
         assert!(!runtime.state.sidebar_hidden);
-        assert!(runtime.state.workspace.projects[0].tray.is_empty());
+        assert!(runtime.state.workspace.projects()[0].tray().is_empty());
         assert!(runtime.state.palette.open);
     }
 
@@ -928,9 +928,9 @@ mod tests {
     fn command_enter_with_no_query_does_nothing() {
         let mut runtime = palette_runtime();
         press(&mut runtime, Key::Enter, command());
-        let project = &runtime.state.workspace.projects[0];
-        assert!(project.tray.is_empty());
-        assert_eq!(project.tabs.len(), 3);
+        let project = &runtime.state.workspace.projects()[0];
+        assert!(project.tray().is_empty());
+        assert_eq!(project.tabs().len(), 3);
     }
 
     #[test]
@@ -1060,8 +1060,8 @@ mod tests {
         runtime.state.palette.folders.found = Some(vec![PathBuf::from("/dev/site")]);
         press(&mut runtime, Key::Enter, Mods::default());
         let workspace = &runtime.state.workspace;
-        assert_eq!(workspace.projects.len(), 2);
-        assert_eq!(workspace.projects[1].root, Path::new("/dev/site"));
+        assert_eq!(workspace.projects().len(), 2);
+        assert_eq!(workspace.projects()[1].root(), Path::new("/dev/site"));
         assert!(!runtime.state.palette.open);
     }
 
@@ -1083,7 +1083,7 @@ mod tests {
         assert_eq!(rows, [Action::Jump(PathBuf::from("/dev/other"))]);
         press(&mut runtime, Key::Enter, Mods::default());
         let project = runtime.state.workspace.project().unwrap();
-        assert_eq!(project.root, Path::new("/dev/other"));
+        assert_eq!(project.root(), Path::new("/dev/other"));
 
         let mut runtime = palette_runtime();
         press(&mut runtime, Key::Text("j site".into()), Mods::default());
@@ -1100,11 +1100,11 @@ mod tests {
         let session = runtime.state.session().unwrap().id();
         press(&mut runtime, Key::Enter, Mods::default());
         let workspace = &runtime.state.workspace;
-        assert_eq!(workspace.projects.len(), 3);
-        assert_eq!(workspace.projects[0].tabs.len(), 2);
+        assert_eq!(workspace.projects().len(), 3);
+        assert_eq!(workspace.projects()[0].tabs().len(), 2);
         let project = workspace.project().unwrap();
-        assert_eq!(project.root, Path::new("/dev/other"));
-        assert_eq!((project.name.as_str(), project.tabs.len()), ("other", 1));
+        assert_eq!(project.root(), Path::new("/dev/other"));
+        assert_eq!((project.name(), project.tabs().len()), ("other", 1));
         assert_eq!(runtime.state.session().unwrap().id(), session);
         assert!(!runtime.state.palette.open);
     }
@@ -1114,7 +1114,7 @@ mod tests {
         let mut runtime = folder_runtime("m site", "/dev/site");
         let session = runtime.state.session().unwrap().id();
         press(&mut runtime, Key::Enter, Mods::default());
-        let tabs = |index: usize| runtime.state.workspace.projects[index].tabs.len();
+        let tabs = |index: usize| runtime.state.workspace.projects()[index].tabs().len();
         assert_eq!((tabs(0), tabs(1)), (2, 3));
         assert_eq!(runtime.state.session().unwrap().id(), session);
     }
@@ -1124,17 +1124,20 @@ mod tests {
         let mut runtime = folder_runtime("m other", "/dev/other");
         press(&mut runtime, Key::Enter, command());
         let workspace = &runtime.state.workspace;
-        assert_eq!((workspace.projects.len(), workspace.active), (2, 0));
-        assert_eq!(workspace.projects[0].root, Path::new("/dev/other"));
-        assert_eq!(workspace.projects[0].tabs.len(), 3);
+        assert_eq!(
+            (workspace.projects().len(), workspace.active_index()),
+            (2, 0)
+        );
+        assert_eq!(workspace.projects()[0].root(), Path::new("/dev/other"));
+        assert_eq!(workspace.projects()[0].tabs().len(), 3);
 
         let mut runtime = folder_runtime("m site", "/dev/site");
         let session = runtime.state.session().unwrap().id();
         press(&mut runtime, Key::Enter, command());
         let workspace = &runtime.state.workspace;
-        assert_eq!(workspace.projects.len(), 1);
-        assert_eq!(workspace.projects[0].root, Path::new("/dev/site"));
-        assert_eq!(workspace.projects[0].tabs.len(), 5);
+        assert_eq!(workspace.projects().len(), 1);
+        assert_eq!(workspace.projects()[0].root(), Path::new("/dev/site"));
+        assert_eq!(workspace.projects()[0].tabs().len(), 5);
         assert_eq!(runtime.state.session().unwrap().id(), session);
     }
 
@@ -1142,13 +1145,17 @@ mod tests {
     fn m_moves_the_project_with_its_only_tab() {
         for mods in [Mods::default(), command()] {
             let mut runtime = folder_runtime("m other", "/dev/other");
-            runtime.state.workspace.projects[0].tabs.truncate(1);
+            runtime.state.workspace.take_tab(2);
+            runtime.state.workspace.take_tab(1);
             let rows = palette_rows(&runtime.state, false).actions;
             assert_eq!(rows, [Action::MoveProject(PathBuf::from("/dev/other"))]);
             press(&mut runtime, Key::Enter, mods);
             let workspace = &runtime.state.workspace;
-            assert_eq!((workspace.projects.len(), workspace.active), (2, 0));
-            assert_eq!(workspace.projects[0].root, Path::new("/dev/other"));
+            assert_eq!(
+                (workspace.projects().len(), workspace.active_index()),
+                (2, 0)
+            );
+            assert_eq!(workspace.projects()[0].root(), Path::new("/dev/other"));
         }
     }
 
@@ -1161,7 +1168,7 @@ mod tests {
         assert!(palette_rows(&runtime.state, false).actions.is_empty());
         press(&mut runtime, Key::Enter, Mods::default());
         assert!(runtime.state.palette.open);
-        assert_eq!(runtime.state.workspace.projects[0].tabs.len(), 3);
+        assert_eq!(runtime.state.workspace.projects()[0].tabs().len(), 3);
         // The project's own folder is nowhere to move to.
         let runtime = folder_runtime("m benches", "/dev/benches");
         assert!(palette_rows(&runtime.state, false).actions.is_empty());
@@ -1279,7 +1286,7 @@ mod tests {
             "site",
             Action::SwitchProject(1, "site".to_owned()),
         );
-        assert_eq!(runtime.state.workspace.active, 1);
+        assert_eq!(runtime.state.workspace.active_index(), 1);
         assert!(!runtime.state.palette.open);
     }
 
@@ -1291,16 +1298,16 @@ mod tests {
             "lazygit",
             Action::SwitchTab(0, 2, "lazygit (benches)".to_owned()),
         );
-        assert_eq!(runtime.state.workspace.active, 0);
-        assert_eq!(runtime.state.workspace.projects[0].active_tab, 2);
+        assert_eq!(runtime.state.workspace.active_index(), 0);
+        assert_eq!(runtime.state.workspace.projects()[0].active_index(), 2);
         let mut runtime = palette_runtime();
         enter_on_switch_row(
             &mut runtime,
             "shell",
             Action::SwitchTab(1, 1, "shell (site)".to_owned()),
         );
-        assert_eq!(runtime.state.workspace.active, 1);
-        assert_eq!(runtime.state.workspace.projects[1].active_tab, 1);
+        assert_eq!(runtime.state.workspace.active_index(), 1);
+        assert_eq!(runtime.state.workspace.projects()[1].active_index(), 1);
     }
 
     #[test]
@@ -1308,8 +1315,8 @@ mod tests {
         let mut runtime = palette_runtime();
         press(&mut runtime, Key::Text("site".into()), Mods::default());
         press(&mut runtime, Key::Enter, Mods::default());
-        assert_eq!(runtime.state.workspace.active, 0);
-        assert_eq!(runtime.state.workspace.projects[0].tabs.len(), 4);
+        assert_eq!(runtime.state.workspace.active_index(), 0);
+        assert_eq!(runtime.state.workspace.projects()[0].tabs().len(), 4);
     }
 
     /// A row opening the folder at `path`, as the worktrunk plugin answers.
@@ -1385,17 +1392,20 @@ mod tests {
         press(&mut runtime, Key::Text("feat".into()), Mods::default());
         press(&mut runtime, Key::Enter, Mods::default());
         let workspace = &runtime.state.workspace;
-        assert_eq!(workspace.projects.len(), 3);
-        assert_eq!(workspace.projects[2].root, Path::new("/dev/site.feature"));
+        assert_eq!(workspace.projects().len(), 3);
+        assert_eq!(
+            workspace.projects()[2].root(),
+            Path::new("/dev/site.feature")
+        );
         assert!(!runtime.state.palette.open);
 
         let mut runtime = jump_runtime();
-        let root = runtime.state.workspace.projects[1].root.clone();
+        let root = runtime.state.workspace.projects()[1].root().to_owned();
         let open = folder_row("(detached)", root.to_str().unwrap());
         runtime.state.palette.page = Some(Page::loaded(vec![open]));
         press(&mut runtime, Key::Enter, Mods::default());
-        assert_eq!(runtime.state.workspace.projects.len(), 2);
-        assert_eq!(runtime.state.workspace.active, 1);
+        assert_eq!(runtime.state.workspace.projects().len(), 2);
+        assert_eq!(runtime.state.workspace.active_index(), 1);
         assert!(!runtime.state.palette.open);
     }
 
@@ -1414,7 +1424,10 @@ mod tests {
         }
         press(&mut runtime, Key::Enter, Mods::default());
         let workspace = &runtime.state.workspace;
-        assert_eq!(workspace.projects[2].root, Path::new("/dev/site.redesign"));
+        assert_eq!(
+            workspace.projects()[2].root(),
+            Path::new("/dev/site.redesign")
+        );
     }
 
     #[test]
@@ -1504,7 +1517,7 @@ mod tests {
         press(&mut runtime, Key::Text("zzz".into()), Mods::default());
         press(&mut runtime, Key::Enter, Mods::default());
         assert!(runtime.state.palette.open);
-        assert_eq!(runtime.state.workspace.projects.len(), 2);
+        assert_eq!(runtime.state.workspace.projects().len(), 2);
     }
 
     #[test]
@@ -1539,7 +1552,7 @@ mod tests {
         let open = Action::Jump(PathBuf::from("/dev/elsewhere"));
         sender.send(Ok(Outcome::Run(open))).ok();
         poll_page(&mut runtime.state, &mut Tx::default());
-        assert_eq!(runtime.state.workspace.projects.len(), 2);
+        assert_eq!(runtime.state.workspace.projects().len(), 2);
     }
 
     #[test]
@@ -1558,7 +1571,7 @@ mod tests {
         press(&mut runtime, Key::Down, Mods::default());
         press(&mut runtime, Key::Enter, command());
         assert!(runtime.state.palette.page.is_none());
-        assert_eq!(runtime.state.workspace.projects[0].tray.len(), 1);
+        assert_eq!(runtime.state.workspace.projects()[0].tray().len(), 1);
     }
 
     #[test]
@@ -1702,9 +1715,9 @@ mod tests {
         assert_eq!(rows(&runtime), []);
         press(&mut runtime, Key::Enter, command());
         press(&mut runtime, Key::Enter, Mods::default());
-        let project = &runtime.state.workspace.projects[0];
-        assert!(project.tray.is_empty());
-        assert_eq!(project.tabs.len(), 3);
+        let project = &runtime.state.workspace.projects()[0];
+        assert!(project.tray().is_empty());
+        assert_eq!(project.tabs().len(), 3);
     }
 
     #[test]
@@ -1795,10 +1808,10 @@ mod tests {
         let mut runtime = history_runtime();
         press(&mut runtime, Key::Text("!make".into()), Mods::default());
         press(&mut runtime, Key::Enter, Mods::default());
-        let project = &runtime.state.workspace.projects[0];
-        assert_eq!(project.tabs.len(), 4);
-        assert_eq!(project.tabs[3].title, "make");
-        assert!(project.tray.is_empty());
+        let project = &runtime.state.workspace.projects()[0];
+        assert_eq!(project.tabs().len(), 4);
+        assert_eq!(project.tabs()[3].title(), "make");
+        assert!(project.tray().is_empty());
         assert!(!runtime.state.palette.open);
     }
 
@@ -1809,10 +1822,10 @@ mod tests {
         press(&mut runtime, Key::Down, Mods::default());
         press(&mut runtime, Key::Down, Mods::default());
         press(&mut runtime, Key::Enter, command());
-        let project = &runtime.state.workspace.projects[0];
-        let tray: Vec<_> = project.tray.iter().map(|tab| tab.title.as_str()).collect();
+        let project = &runtime.state.workspace.projects()[0];
+        let tray: Vec<_> = project.tray().iter().map(Tab::title).collect();
         assert_eq!(tray, ["git push"]);
-        assert_eq!(project.tabs.len(), 3);
+        assert_eq!(project.tabs().len(), 3);
     }
 
     #[test]
@@ -1927,9 +1940,9 @@ mod tests {
         );
         press(&mut runtime, Key::Down, Mods::default());
         press(&mut runtime, Key::Enter, Mods::default());
-        let tab = &runtime.state.workspace.projects[0].tabs[3];
-        assert_eq!(tab.command.as_deref(), Some(original));
-        assert_eq!(tab.title, "for x in a b; do ⏎ echo $x ⏎ done");
+        let tab = &runtime.state.workspace.projects()[0].tabs()[3];
+        assert_eq!(tab.command(), Some(original));
+        assert_eq!(tab.title(), "for x in a b; do ⏎ echo $x ⏎ done");
     }
 
     #[test]

@@ -32,12 +32,21 @@ impl PanelToggle {
 /// A project's open panels, one of which shows.
 #[derive(Default)]
 pub struct Dock {
-    pub panels: Vec<OpenPanel>,
+    panels: Vec<OpenPanel>,
     /// Always a panel's index, unless there are none.
-    pub shown: usize,
+    shown: usize,
 }
 
 impl Dock {
+    pub fn panels(&self) -> &[OpenPanel] {
+        &self.panels
+    }
+
+    /// The shown panel's index, unless there are none.
+    pub fn shown_index(&self) -> usize {
+        self.shown
+    }
+
     pub(crate) fn is_empty(&self) -> bool {
         self.panels.is_empty()
     }

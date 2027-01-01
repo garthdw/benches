@@ -25,27 +25,27 @@ pub enum Status {
 
 pub struct Tab {
     /// What the tab runs, shown until the program sets a title of its own.
-    pub title: String,
-    pub program_title: Option<String>,
-    pub progress: Option<Progress>,
-    pub program_state: Option<ProgramState>,
+    title: String,
+    program_title: Option<String>,
+    progress: Option<Progress>,
+    program_state: Option<ProgramState>,
     /// When the program last reported another state, so that the change animates once.
-    pub state_changed: Option<Instant>,
+    state_changed: Option<Instant>,
     /// What a restart runs; `None` is the launch shell.
-    pub command: Option<String>,
+    command: Option<String>,
     /// Where the process started, so a restart runs there again.
-    pub cwd: Option<PathBuf>,
-    pub session: Session,
+    cwd: Option<PathBuf>,
+    session: Session,
     /// Absent for placeholders and fixtures, which have no process to wake the window.
-    pub retarget: Option<Retarget>,
-    pub status: Status,
+    retarget: Option<Retarget>,
+    status: Status,
     /// Respawn once the stopped process has exited, so the new one can take its port.
-    pub restart: bool,
+    restart: bool,
     /// The last command the shell reported finishing exited non-zero.
-    pub command_failed: bool,
+    command_failed: bool,
     /// For an editor showing a clicked file, the session it was clicked in, which is shown again
     /// once the editor exits and its tab closes.
-    pub opened_from: Option<u64>,
+    opened_from: Option<u64>,
     stopping: bool,
 }
 
@@ -67,6 +67,56 @@ impl Tab {
             opened_from: None,
             stopping: false,
         }
+    }
+
+    /// What the tab runs, shown until the program sets a title of its own.
+    pub fn title(&self) -> &str {
+        &self.title
+    }
+
+    pub fn program_title(&self) -> Option<&str> {
+        self.program_title.as_deref()
+    }
+
+    pub fn progress(&self) -> Option<Progress> {
+        self.progress
+    }
+
+    pub fn program_state(&self) -> Option<ProgramState> {
+        self.program_state
+    }
+
+    pub fn state_changed(&self) -> Option<Instant> {
+        self.state_changed
+    }
+
+    pub fn command(&self) -> Option<&str> {
+        self.command.as_deref()
+    }
+
+    pub fn cwd(&self) -> Option<&Path> {
+        self.cwd.as_deref()
+    }
+
+    pub fn session(&self) -> &Session {
+        &self.session
+    }
+
+    pub fn status(&self) -> &Status {
+        &self.status
+    }
+
+    /// Whether to start it again now that it has exited.
+    pub fn awaits_restart(&self) -> bool {
+        self.restart
+    }
+
+    pub fn command_failed(&self) -> bool {
+        self.command_failed
+    }
+
+    pub fn opened_from(&self) -> Option<u64> {
+        self.opened_from
     }
 
     /// Has the tab run `command`, or the launch shell without one, when it starts again.
@@ -163,25 +213,25 @@ impl Tab {
 }
 
 pub struct Project {
-    pub name: String,
-    pub root: PathBuf,
-    pub tabs: Vec<Tab>,
-    pub active_tab: usize,
+    name: String,
+    root: PathBuf,
+    tabs: Vec<Tab>,
+    active_tab: usize,
     /// Tabs shown together, by session, while one of them is active. A tab is in one at most.
-    pub splits: Vec<Layout<u64>>,
+    splits: Vec<Layout<u64>>,
     /// Background processes without a tab.
-    pub tray: Vec<Tab>,
+    tray: Vec<Tab>,
     /// The tray process the drawer shows, kept while it is closed.
-    pub drawer: usize,
-    pub drawer_open: bool,
-    pub drawer_focused: bool,
+    drawer: usize,
+    drawer_open: bool,
+    drawer_focused: bool,
     /// A floating process above the project's terminals, kept while hidden. Not saved.
-    pub overlay: Option<Tab>,
-    pub overlay_open: bool,
+    overlay: Option<Tab>,
+    overlay_open: bool,
     /// False for a restored project until it is first shown, when its tabs start.
-    pub launched: bool,
+    launched: bool,
     /// Its plugin panels, which close with it.
-    pub dock: Dock,
+    dock: Dock,
 }
 
 impl Project {
@@ -202,6 +252,68 @@ impl Project {
             launched: true,
             dock: Dock::default(),
         }
+    }
+
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+
+    pub fn tabs(&self) -> &[Tab] {
+        &self.tabs
+    }
+
+    pub fn tabs_mut(&mut self) -> &mut [Tab] {
+        &mut self.tabs
+    }
+
+    pub fn active_index(&self) -> usize {
+        self.active_tab
+    }
+
+    pub fn splits(&self) -> &[Layout<u64>] {
+        &self.splits
+    }
+
+    pub fn tray(&self) -> &[Tab] {
+        &self.tray
+    }
+
+    pub fn tray_mut(&mut self) -> &mut [Tab] {
+        &mut self.tray
+    }
+
+    /// The tray process the drawer shows, or showed last.
+    pub fn drawer_index(&self) -> usize {
+        self.drawer
+    }
+
+    pub fn drawer_focused(&self) -> bool {
+        self.drawer_focused
+    }
+
+    /// The overlay's process, also while it is hidden.
+    pub fn overlay(&self) -> Option<&Tab> {
+        self.overlay.as_ref()
+    }
+
+    pub fn overlay_open(&self) -> bool {
+        self.overlay_open
+    }
+
+    pub fn launched(&self) -> bool {
+        self.launched
+    }
+
+    pub fn dock(&self) -> &Dock {
+        &self.dock
+    }
+
+    pub fn dock_mut(&mut self) -> &mut Dock {
+        &mut self.dock
     }
 
     /// Marks a restored project as shown, and answers which of its tabs have yet to start, if it
@@ -227,17 +339,18 @@ impl Project {
     /// in the folder it had.
     pub fn move_to(&mut self, root: PathBuf) {
         let old = std::mem::replace(&mut self.root, root);
-        for tab in self.tabs_mut() {
+        for tab in self.all_tabs_mut() {
             tab.cwd.get_or_insert_with(|| old.clone());
         }
         self.name = Self::name_of(&self.root);
     }
 
-    pub fn tabs(&self) -> impl Iterator<Item = &Tab> {
+    /// Its tabs, its tray processes and its overlay.
+    pub fn all_tabs(&self) -> impl Iterator<Item = &Tab> {
         self.tabs.iter().chain(&self.tray).chain(&self.overlay)
     }
 
-    pub fn tabs_mut(&mut self) -> impl Iterator<Item = &mut Tab> {
+    fn all_tabs_mut(&mut self) -> impl Iterator<Item = &mut Tab> {
         self.tabs
             .iter_mut()
             .chain(&mut self.tray)
@@ -246,7 +359,7 @@ impl Project {
 
     /// Has the project's tabs and panels wake the window `waker` wakes.
     pub fn retarget(&self, waker: &rune::Waker) {
-        for retarget in self.tabs().filter_map(|tab| tab.retarget.as_ref()) {
+        for retarget in self.all_tabs().filter_map(|tab| tab.retarget.as_ref()) {
             retarget.set(waker.clone());
         }
         self.dock.retarget(waker);
@@ -356,7 +469,7 @@ impl Project {
             .tray
             .iter()
             .any(|tab| matches!(tab.status, Status::Failed(_)));
-        let sessions = self.tabs().map(|tab| tab.session.attention()).max();
+        let sessions = self.all_tabs().map(|tab| tab.session.attention()).max();
         sessions.unwrap_or_default().max(if failed {
             Attention::Alert
         } else {
@@ -381,9 +494,9 @@ struct ClosedTab {
 /// Every selection change goes through here, so only the shown session publishes and has focus.
 #[derive(Default)]
 pub struct Workspace {
-    pub projects: Vec<Project>,
-    pub active: usize,
-    pub window_focused: bool,
+    projects: Vec<Project>,
+    active: usize,
+    window_focused: bool,
     /// Whether an element of the window, such as the command centre's field, has the keys
     /// rather than a terminal.
     keys_elsewhere: bool,
@@ -392,6 +505,22 @@ pub struct Workspace {
 }
 
 impl Workspace {
+    pub fn projects(&self) -> &[Project] {
+        &self.projects
+    }
+
+    pub fn projects_mut(&mut self) -> &mut [Project] {
+        &mut self.projects
+    }
+
+    pub fn active_index(&self) -> usize {
+        self.active
+    }
+
+    pub fn window_focused(&self) -> bool {
+        self.window_focused
+    }
+
     pub fn project(&self) -> Option<&Project> {
         self.projects.get(self.active)
     }
@@ -466,14 +595,14 @@ impl Workspace {
     }
 
     /// Closed tabs that can be reopened too, as their processes still run.
-    pub fn tabs_mut(&mut self) -> impl Iterator<Item = &mut Tab> {
+    pub fn all_tabs_mut(&mut self) -> impl Iterator<Item = &mut Tab> {
         let closed = self
             .closed_tabs
             .iter_mut()
             .map(|closed| &mut closed.project);
         (self.projects.iter_mut())
             .chain(closed)
-            .flat_map(Project::tabs_mut)
+            .flat_map(Project::all_tabs_mut)
     }
 
     /// Names each tab and tray process that runs a program, with its project.
@@ -612,7 +741,7 @@ impl Workspace {
         let Some(project) = self.detach_tab(session) else {
             return;
         };
-        for tab in project.tabs() {
+        for tab in project.all_tabs() {
             tab.session.set_visibility(Visibility::Hidden);
             tab.session.focus(false);
         }
@@ -967,7 +1096,10 @@ impl Workspace {
 
     /// Ends every process, waiting up to `timeout` in all for them to go.
     pub fn shutdown(&mut self, timeout: std::time::Duration) {
-        let finished: Vec<_> = self.tabs_mut().map(|tab| tab.session.finished()).collect();
+        let finished: Vec<_> = self
+            .all_tabs_mut()
+            .map(|tab| tab.session.finished())
+            .collect();
         self.projects.clear();
         self.closed_tabs.clear();
         let deadline = std::time::Instant::now() + timeout;

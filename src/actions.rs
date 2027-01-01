@@ -69,7 +69,7 @@ pub(crate) fn open_file(state: &mut State, session: u64, path: PathBuf, line: Op
 /// Closes the tab of an editor that `open_file` started, going back to where the file was clicked
 /// if the editor was still in view.
 pub(crate) fn close_editor(state: &mut State, index: usize, opened_from: u64) {
-    let shown = (state.workspace.project()).is_some_and(|project| project.active_tab == index);
+    let shown = (state.workspace.project()).is_some_and(|project| project.active_index() == index);
     state.workspace.take_tab(index);
     if shown {
         state.workspace.reveal(opened_from);
@@ -115,7 +115,7 @@ fn move_waiting_shell(state: &State, tab: &Tab, root: &Path) {
         // Ctrl+U clears what was typed, and the leading space keeps the line out of the history
         // of shells that skip such lines.
         let line = format!("\x15 cd {}\r", quote(&state.config.shell, root));
-        tab.session.key(crate::input::raw_text(line));
+        tab.session().key(crate::input::raw_text(line));
     }
 }
 
@@ -141,20 +141,20 @@ pub(crate) fn restart_tray(state: &mut State, index: usize) {
     if tab.is_running() {
         tab.stop_to_restart();
     } else {
-        respawn(state, state.workspace.active, Slot::Tray(index));
+        respawn(state, state.workspace.active_index(), Slot::Tray(index));
     }
 }
 
 /// Starts the tab or tray process at `slot` afresh, with the command and folder it had.
 pub(crate) fn respawn(state: &mut State, project: usize, slot: Slot) {
-    let Some(project_ref) = state.workspace.projects.get(project) else {
+    let Some(project_ref) = state.workspace.projects().get(project) else {
         return;
     };
     let Some(old) = project_ref.tab(slot) else {
         return;
     };
-    let cwd = old.cwd.clone().unwrap_or_else(|| project_ref.root.clone());
-    let tab = state.spawn_tab(&old.title, old.command.as_deref(), &cwd);
+    let cwd = old.cwd().unwrap_or_else(|| project_ref.root());
+    let tab = state.spawn_tab(old.title(), old.command(), cwd);
     state.workspace.replace(project, slot, tab);
 }
 
@@ -162,7 +162,7 @@ pub(crate) fn respawn(state: &mut State, project: usize, slot: Slot) {
 pub(crate) fn launch_active(state: &mut State) {
     let waiting = (state.workspace.project_mut()).map_or_else(Vec::new, Project::launch);
     for index in waiting {
-        respawn(state, state.workspace.active, Slot::Tab(index));
+        respawn(state, state.workspace.active_index(), Slot::Tab(index));
     }
 }
 
@@ -252,8 +252,8 @@ pub(crate) fn request_close(state: &mut State) {
         return;
     };
     if tab.runs_program() {
-        let session = tab.session.id();
-        let program = tab.session.program_name();
+        let session = tab.session().id();
+        let program = tab.session().program_name();
         push_confirm(&mut state.confirms, Confirm::Close { session, program });
     } else {
         close_focused(state);
@@ -263,9 +263,9 @@ pub(crate) fn request_close(state: &mut State) {
 /// Closes the tab running `session`, leaving the shown tab as it is unless a program is running
 /// in the closing one, which then shows to ask first.
 pub(crate) fn request_close_tab(state: &mut State, session: u64) {
-    let Some(tab) = (state.workspace.projects.iter())
-        .flat_map(|project| &project.tabs)
-        .find(|tab| tab.session.id() == session)
+    let Some(tab) = (state.workspace.projects().iter())
+        .flat_map(Project::tabs)
+        .find(|tab| tab.session().id() == session)
     else {
         return;
     };
@@ -280,12 +280,12 @@ pub(crate) fn request_close_tab(state: &mut State, session: u64) {
 fn close_focused(state: &mut State) {
     match state.workspace.focused_tab() {
         Some((Slot::Tab(_), tab)) => {
-            let session = tab.session.id();
+            let session = tab.session().id();
             (state.workspace).close_tab(session, state.config.close_tab_focus);
         }
         Some((Slot::Tray(index), _)) => state.workspace.remove_tray(index),
         Some((Slot::Overlay, tab)) => {
-            let session = tab.session.id();
+            let session = tab.session().id();
             state.workspace.drop_overlay(session);
         }
         None => {}
@@ -294,14 +294,14 @@ fn close_focused(state: &mut State) {
 
 /// Closes project `index`, first asking if a program is running in any of its processes.
 pub(crate) fn request_close_project(state: &mut State, index: usize) {
-    let Some(project) = state.workspace.projects.get(index) else {
+    let Some(project) = state.workspace.projects().get(index) else {
         return;
     };
     let running = project.running_names();
     if running.is_empty() {
         state.workspace.close_project(index);
     } else {
-        let root = project.root.clone();
+        let root = project.root().to_owned();
         push_confirm(&mut state.confirms, Confirm::CloseProject { root, running });
     }
 }
@@ -470,18 +470,20 @@ pub(crate) fn toggle_git(state: &mut State) {
     else {
         return;
     };
-    if project.overlay_open {
+    if project.overlay_open() {
         state.workspace.hide_overlay();
         return;
     }
-    let running = project.overlay.as_ref().is_some_and(Tab::is_running);
-    let tab = (!running).then(|| state.spawn_tab("git", Some(command), &project.root));
+    let running = project.overlay().is_some_and(Tab::is_running);
+    let tab = (!running).then(|| state.spawn_tab("git", Some(command), project.root()));
     state.workspace.show_overlay(tab);
 }
 
 pub(crate) fn toggle_last_drawer(state: &mut State) {
     if let Some(project) = state.workspace.project() {
-        let index = project.drawer.min(project.tray.len().saturating_sub(1));
+        let index = project
+            .drawer_index()
+            .min(project.tray().len().saturating_sub(1));
         state.workspace.toggle_drawer(index);
     }
 }

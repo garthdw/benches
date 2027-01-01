@@ -137,7 +137,7 @@ pub const COMMANDS: &[CommandSpec] = &[
         ..spec(Command::MoveTabToNewWindow, "Move tab to new window", None)
     },
     default(CommandSpec {
-        enabled: |workspace, _, _| workspace.projects.len() > 1,
+        enabled: |workspace, _, _| workspace.projects().len() > 1,
         ..spec(Command::MoveToNewWindow, "Move project to new window", None)
     }),
     default(CommandSpec {
@@ -177,7 +177,7 @@ pub const COMMANDS: &[CommandSpec] = &[
     ),
     CommandSpec {
         enabled: |workspace, _, _| {
-            (workspace.project()).is_some_and(|project| !project.dock.is_empty())
+            (workspace.project()).is_some_and(|project| !project.dock().is_empty())
         },
         ..spec(
             Command::FocusPanel,
