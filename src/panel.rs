@@ -22,7 +22,7 @@ use crate::palette::show_error;
 use crate::plugins::{context, run_effects};
 use crate::state::State;
 use crate::ui::{danger, reactive, success, tab_pill, warning};
-use crate::view::{TAB_MAX_WIDTH, TAB_STRIP_HEIGHT, resize_grip, scrolling_tabs, sidebar_metrics};
+use crate::view::{TAB_MAX_WIDTH, TAB_STRIP_HEIGHT, resize_grip, scrolling_tabs};
 use crate::work::{spawn_waking, try_answer};
 use benches_core::session::Retarget;
 
@@ -611,7 +611,7 @@ pub(crate) fn clamp_dock(width: f32) -> f32 {
 pub(crate) fn dock(state: &State, cx: &Cx<State>, theme: &tok::Theme) -> Option<El> {
     let project = state.workspace.project()?;
     let panel = project.dock.shown()?;
-    let (_, sidebar_width, _) = sidebar_metrics(state);
+    let (_, sidebar_width, _) = state.sidebar_metrics();
     let room = cx.window_size().0 - sidebar_width - TERMINALS_MIN_WIDTH;
     let width = state.dock_width.min(room).max(DOCK_WIDTHS.0);
     let status = match &panel.view {

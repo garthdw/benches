@@ -679,11 +679,12 @@ mod tests {
     use crate::reorder::List;
     use crate::scenes::*;
     use crate::split::DIVIDER;
-    use crate::state::{MAX_FONT_SIZE, MIN_FONT_SIZE, WINDOW_SIZE, default_config};
-    use crate::test_support::*;
-    use crate::view::{
-        DRAWER_HEIGHT, DRAWER_MARK, OVERLAY_MARK, RAIL_WIDTH, SIDEBAR_WIDTH, TERMINAL_MARK,
+    use crate::state::{
+        DRAWER_MARK, MAX_FONT_SIZE, MIN_FONT_SIZE, OVERLAY_MARK, RAIL_WIDTH, SIDEBAR_WIDTH,
+        TERMINAL_MARK, WINDOW_SIZE, default_config,
     };
+    use crate::test_support::*;
+    use crate::view::DRAWER_HEIGHT;
     use crate::workspace::{self, SavedWorkspace, Tab, Workspace};
     use benches_core::clipboard::{ClipboardLocation, ClipboardRequest, Terminator};
     use benches_core::config::{OptionAsAlt, Side};

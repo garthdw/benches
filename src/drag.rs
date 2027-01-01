@@ -5,27 +5,19 @@
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-use rune::{Cursor, Cx, DragPayload, El, PayloadDragOutcome, PayloadHover, PointerEvent, Tx, tok};
+use rune::{
+    Cursor, Cx, DragPayload, El, PayloadDragOutcome, PayloadHover, PointerEvent, Spring, Tx, tok,
+};
 
 use crate::fleet::Destination;
 use crate::reorder::{List, Reorder, Span};
 use crate::split::Edge;
-use crate::state::State;
+use crate::state::{Arriving, Dragging, Item, Place, State};
 use crate::ui::{pane_key, pill};
 use crate::windows::{
     move_tab_to_new_window, move_to_new_window, send_project, send_tab, tab_strays, torn_off,
 };
 use crate::workspace::Slot;
-
-#[derive(Clone)]
-pub(crate) enum Item {
-    /// By its folder.
-    Project(PathBuf),
-    /// By its session.
-    Tab(u64),
-    /// A tab held by the grip on its pane in a split.
-    Pane(u64),
-}
 
 /// What a drag carries between windows.
 #[derive(Clone)]
@@ -34,38 +26,6 @@ pub(crate) struct Carried {
     pub(crate) label: String,
     /// The folder a tab's shell was in when the drag began.
     folder: Option<PathBuf>,
-}
-
-/// A drag that started in this window.
-pub(crate) struct Dragging {
-    item: Item,
-    /// Where in the item it was grabbed.
-    grab: [f32; 2],
-}
-
-/// What dropping the dragged item now would do in this window.
-#[derive(Clone, Copy, PartialEq)]
-pub(crate) enum Place {
-    Reorder(Reorder),
-    /// Splits the pane showing this session, taking this side.
-    Split(u64, Edge),
-    /// Shows the tab alone in the shown project.
-    Strip,
-    /// Moves the tab to the project at this place in the sidebar.
-    Project(usize),
-    /// Opens a project for the tab's folder.
-    NewProject,
-    /// Takes the project in.
-    Window,
-    /// Gives the project a window of its own.
-    NewWindow,
-}
-
-/// A tab on its way from another window, to split `pane` once it is here.
-pub(crate) struct Arriving {
-    pub(crate) session: u64,
-    pub(crate) pane: u64,
-    pub(crate) edge: Edge,
 }
 
 /// Where this window's drop targets are.
@@ -293,7 +253,7 @@ fn drop_item(
         return;
     }
     match (place, &carried.item) {
-        (Place::Reorder(reorder), _) => reorder.drop(state, tx),
+        (Place::Reorder(reorder), _) => apply_reorder(state, reorder, tx),
         (Place::NewWindow, Item::Project(root)) => {
             if let Some(index) = state.workspace.project_index(root) {
                 move_to_new_window(state, index, state.desktop_point(point));
@@ -322,6 +282,28 @@ fn drop_item(
         }
         _ => {}
     }
+}
+
+fn apply_reorder(state: &mut State, reorder: Reorder, tx: &mut Tx) {
+    let Reorder {
+        list,
+        index,
+        target,
+        ..
+    } = reorder;
+    if target == index {
+        return;
+    }
+    match list {
+        List::Projects => {
+            state.workspace.move_project(index, target);
+            state.hovered_project = None;
+        }
+        List::Tabs => state.workspace.move_tab(index, target),
+    }
+    // Keys follow places, so animating would slide and fade each place's old item.
+    tx.instant();
+    tx.color_motion(Spring::NONE);
 }
 
 /// The folder of the project that a tab dropped at `place` joins.

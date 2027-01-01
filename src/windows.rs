@@ -4,13 +4,12 @@ use rune::{CloseResponse, QuitReason, QuitResponse, Tx, WakeKey, WindowSpec};
 
 use crate::actions::{dismiss_confirms, push_confirm, save_layout};
 use crate::app::window_app;
-use crate::drag::Arriving;
 use crate::fleet::{Destination, MAIN_WINDOW, WindowId};
 use crate::keymap::check_keys;
 use crate::plugins::load_plugins;
 use crate::render::TerminalCompositor;
 use crate::settings::settings_app;
-use crate::state::{Confirm, State, WINDOW_SIZE, default_config};
+use crate::state::{Arriving, Confirm, ReloadToast, State, WINDOW_SIZE, default_config};
 use crate::ui::match_color_scheme;
 use crate::workspace::{Project, Slot};
 use benches_core::LogErr;
@@ -243,17 +242,6 @@ pub(crate) const RELOADED_TOAST_SECONDS: f64 = 2.0;
 // Unique in the window: the palette's lookups take 1 to 3.
 const RELOADED_TOAST: WakeKey = WakeKey::new(4);
 
-/// The toast saying a reload applied, which waits for the plugins the reload rescans.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub(crate) enum ReloadToast {
-    #[default]
-    Hidden,
-    LoadingPlugins,
-    Shown {
-        until: f64,
-    },
-}
-
 /// Rereads the config for every window. A config.toml that fails to parse changes nothing, and
 /// this window says why; one that applies, this window says so with a toast.
 pub(crate) fn reload_config(state: &mut State, tx: &mut Tx) {
@@ -358,9 +346,8 @@ mod tests {
     use crate::keymap::Command;
     use crate::render::TerminalSource;
     use crate::scenes::fixture_tab;
-    use crate::state::load_config;
+    use crate::state::{SIDEBAR_WIDTH, TERMINAL_MARK, load_config};
     use crate::test_support::*;
-    use crate::view::{SIDEBAR_WIDTH, TERMINAL_MARK};
     use benches_core::clipboard::{ClipboardLocation, ClipboardRequest, Terminator};
     use benches_core::config::Paths;
     use benches_core::plugins;

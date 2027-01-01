@@ -86,7 +86,7 @@ flowchart TB
 - **`workspace.rs`** holds projects (folders), each with tabs and a tray (the drawer's processes), each with its own `Session`. Selection hides the outgoing session and shows the incoming one. A hidden session keeps reading its PTY, but doesn't publish grids or wake the UI, so a flood in a background tab costs nothing on the UI thread.
 - The compositor resizes every session to the terminal area, so hidden tabs are already the right size when shown. It keys its quad cache by session id, because generations restart for each session.
 - **Splits** (`split.rs`): a project's tabs stay one flat list, and `Project::splits` holds `Layout` trees over their session ids, so the active tab is also the focused pane. `TERMINAL_MARK` is the whole terminal area, whose size sizes every tab, panes of hidden splits included. In a split, the panes draw into `PANE_MARK` and up, in layout order.
-- **`app.rs`** holds `State`, `window_app` (the `AppSpec` and hooks), `poll`, `on_key`, and the tab, layout and close-confirm logic. `main.rs` is only the entry point, and `cli.rs` runs the `config` and `plugin` commands.
+- **`state.rs`** holds `State`, one window's state, and the types of its fields. **`actions.rs`** holds the tab, layout and close-confirm logic that changes it. **`app.rs`** holds `window_app` (the `AppSpec` and hooks), `poll` and `on_key`. `main.rs` is only the entry point, and `cli.rs` runs the `config` and `plugin` commands.
 
 ### Windows and drags
 
