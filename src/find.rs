@@ -1,7 +1,7 @@
 use std::time::Duration;
 
 use rune::tok;
-use rune::{El, Key, KeyEvent, TextEdit, Tx, row, text, text_input};
+use rune::{El, Key, KeyEvent, Tx, row, text, text_input};
 
 use crate::app::field_shortcut;
 use crate::state::State;
@@ -9,17 +9,6 @@ use crate::ui::pill;
 use benches_core::session::Session;
 
 const FIND_WIDTH: f32 = 180.0;
-
-/// The find bar over the focused terminal. The actor searches; this only holds the query.
-#[derive(Default)]
-pub(crate) struct Find {
-    pub(crate) edit: TextEdit,
-    pub(crate) open: bool,
-    /// The session searching, which stops when keys move to another.
-    pub(crate) session: u64,
-    /// The query the session has, so a poll sends only changes.
-    sent: String,
-}
 
 impl State {
     fn find_session(&self) -> Option<&Session> {

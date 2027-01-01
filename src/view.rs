@@ -15,23 +15,24 @@ use crate::actions::{
     resolve_confirm, tray_action,
 };
 use crate::app::run_command;
-use crate::drag::{self, DropAreas, Item, Place, draggable};
+use crate::drag::{self, DropAreas, draggable};
 use crate::find;
-use crate::input::{self, focus_on_press, pointer_phase, send_pointer};
+use crate::input::{self, pointer_phase, send_pointer};
 use crate::keymap::{Command, chord_hint};
 use crate::palette::{self, open_palette};
 use crate::panel;
 use crate::render;
 use crate::reorder::List;
 use crate::split::{Axis, DIVIDER, Layout};
-use crate::state::{Confirm, State};
+use crate::state::{
+    Confirm, DRAWER_MARK, Item, OVERLAY_MARK, PANE_MARK, Place, ReloadToast, State, TERMINAL_MARK,
+    clamp_sidebar,
+};
 use crate::ui::{
     PILL_PADDING, PILL_RADIUS, button, chrome_theme, danger, keycap, keycap_in, pane_key, pill,
     reactive, success, tab_pill, warning,
 };
-use crate::windows::{
-    ReloadToast, move_tab_to_new_window, move_to_main_window, move_to_new_window,
-};
+use crate::windows::{move_tab_to_new_window, move_to_main_window, move_to_new_window};
 use crate::workspace::{Project, Slot, Status, Tab, Workspace};
 use benches_core::config::{OptionAsAlt, Side};
 use benches_core::grid::Surface;
@@ -40,11 +41,6 @@ use benches_core::session::{Attention, Session};
 use benches_core::terminal_input::{Hover, PointerPhase, WheelInput};
 use benches_plugin::abbreviate_home;
 
-pub(crate) const TERMINAL_MARK: u32 = 1;
-pub(crate) const DRAWER_MARK: u32 = 2;
-pub(crate) const OVERLAY_MARK: u32 = 3;
-/// A split's first pane, with the rest after it. `TERMINAL_MARK` is then the area they share.
-pub(crate) const PANE_MARK: u32 = 4;
 const TRAY_BAR_HEIGHT: f32 = 34.0;
 /// Fixed, so the drawer's terminal keeps its size while the drawer slides.
 pub(crate) const DRAWER_HEIGHT: f32 = 300.0;
@@ -58,9 +54,6 @@ const OVERLAY_INSET: f32 = 40.0;
 const OVERLAY_PADDING: f32 = 6.0;
 const OVERLAY_BLUR: f32 = 16.0;
 const DOT: f32 = 7.0;
-/// Wider than the traffic lights, which sit over the sidebar.
-pub(crate) const SIDEBAR_WIDTH: f32 = 200.0;
-const SIDEBAR_WIDTHS: (f32, f32) = (140.0, 480.0);
 /// How wide the strip along an edge is that resizes what it borders.
 const RESIZE_GRIP: f32 = 6.0;
 /// The sidebar's top padding too, so the traffic lights clear the first project.
@@ -68,8 +61,6 @@ pub(crate) const TAB_STRIP_HEIGHT: f32 = 36.0;
 pub(crate) const TAB_MAX_WIDTH: f32 = 220.0;
 const CONFIRM_MAX_WIDTH: f32 = 360.0;
 const CONFIRM_MAX_NAMES: usize = 6;
-/// The collapsed sidebar: narrower than the traffic lights, which sit above its tabs.
-pub(crate) const RAIL_WIDTH: f32 = 44.0;
 const RAIL_TAB: f32 = 32.0;
 static SIDEBAR_ICON: Icon = Icon {
     name: "sidebar",
@@ -101,7 +92,7 @@ fn dot(color: Color) -> El {
 
 /// A terminal on screen.
 #[derive(Clone, Copy)]
-pub(crate) enum Pane {
+enum Pane {
     /// The active tab, when it isn't split.
     Tab,
     /// The tab running this session, in the shown split.
@@ -111,7 +102,7 @@ pub(crate) enum Pane {
 }
 
 impl Pane {
-    pub(crate) fn session(self, workspace: &Workspace) -> Option<&Session> {
+    fn session(self, workspace: &Workspace) -> Option<&Session> {
         match self {
             Pane::Tab => workspace.active_session(),
             Pane::Split(session) => workspace.session_by_id(session),
@@ -257,8 +248,26 @@ fn terminal_surface(mark: u32, key: &str, state: &State, pane: Pane) -> El {
     })
 }
 
+/// Pressing a terminal that doesn't have the keys gives it them. Answers whether it did.
+fn focus_on_press(state: &mut State, pane: Pane, phase: PointerPhase, tx: &mut Tx) -> bool {
+    let pressed = pane
+        .session(&state.workspace)
+        .map(Session::id)
+        .filter(|_| phase == PointerPhase::Press);
+    match pressed {
+        Some(session) if state.session().map(Session::id) != Some(session) => {
+            state.workspace.reveal(session);
+            true
+        }
+        _ => {
+            pointer_used(state, tx);
+            false
+        }
+    }
+}
+
 /// Shows the pointer that typing hid, or else leaves the view as it is.
-pub(crate) fn pointer_used(state: &mut State, tx: &mut Tx) {
+fn pointer_used(state: &mut State, tx: &mut Tx) {
     if !std::mem::take(&mut state.pointer_hidden) {
         tx.live_only();
     }
@@ -662,16 +671,6 @@ fn status_dot(theme: &tok::Theme, tab: &Tab) -> El {
     })
 }
 
-/// Whether the sidebar shows as the rail, its width and its side padding.
-pub(crate) fn sidebar_metrics(state: &State) -> (bool, f32, f32) {
-    let rail = state.sidebar_hidden && state.workspace.projects.len() > 1;
-    match (state.sidebar_hidden, rail) {
-        (false, _) => (rail, state.sidebar_width, 8.0),
-        (true, true) => (rail, RAIL_WIDTH, 6.0),
-        (true, false) => (rail, 0.0, 0.0),
-    }
-}
-
 fn sidebar(
     state: &State,
     cx: &Cx<State>,
@@ -679,7 +678,7 @@ fn sidebar(
     accent: Color,
     areas: &DropAreas,
 ) -> El {
-    let (rail, sidebar_width, sidebar_padding) = sidebar_metrics(state);
+    let (rail, sidebar_width, sidebar_padding) = state.sidebar_metrics();
     let projects = state
         .workspace
         .projects
@@ -736,8 +735,13 @@ fn sidebar(
                     drag::drop_highlight(state, cx, Place::Project(index))
                         .map(|highlight| highlight.radius(sidebar_radius(rail))),
                 );
-            let project_tab =
-                List::Projects.place(project_tab, state, theme, index, &areas.projects);
+            let project_tab = List::Projects.place(
+                project_tab,
+                state.reordering(),
+                theme,
+                index,
+                &areas.projects,
+            );
             let item = Item::Project(project.root.clone());
             draggable(project_tab, item, &project.name)
                 .on_hover_change(move |state: &mut State, hovered, _: &mut Tx| {
@@ -909,10 +913,6 @@ pub(crate) fn resize_grip(key: &str, width: f32, resize: fn(&mut State, f32, f32
         })
 }
 
-pub(crate) fn clamp_sidebar(width: f32) -> f32 {
-    width.clamp(SIDEBAR_WIDTHS.0, SIDEBAR_WIDTHS.1)
-}
-
 fn tab_menu(state: &State, index: usize) -> Option<PopupMenu> {
     let project = state.workspace.project()?;
     let session = project.tabs.get(index)?.session.id();
@@ -957,7 +957,7 @@ fn tab_strip(
     accent: Color,
     areas: &DropAreas,
 ) -> El {
-    let (_, sidebar_width, _) = sidebar_metrics(state);
+    let (_, sidebar_width, _) = state.sidebar_metrics();
     let tabs = state.workspace.project().map_or_else(Vec::new, |project| {
         let split = project.shown_split();
         project
@@ -995,7 +995,7 @@ fn tab_strip(
                 } else {
                     pill
                 };
-                let tab = List::Tabs.place(tab, state, theme, index, &areas.tabs);
+                let tab = List::Tabs.place(tab, state.reordering(), theme, index, &areas.tabs);
                 draggable(tab, Item::Tab(session), label)
                     .on_press(move |state: &mut State| state.workspace.select_tab(index))
                     .on_middle_press(move |state: &mut State| request_close_tab(state, session))
@@ -1707,7 +1707,7 @@ pub(crate) fn view(state: &State, cx: &mut Cx<State>) -> El {
     }
     let theme = chrome_theme(state.theme().background);
     let accent = cx.accent();
-    let areas = Rc::new(DropAreas::new(state, cx, sidebar_metrics(state).1));
+    let areas = Rc::new(DropAreas::new(state, cx, state.sidebar_metrics().1));
     let mut overlays = Vec::new();
     if state.workspace.projects.is_empty() {
         overlays.push(
@@ -1849,6 +1849,7 @@ pub(crate) fn window_title(workspace: &Workspace) -> String {
 mod tests {
     use super::*;
     use crate::scenes::add_scene_tray;
+    use crate::state::{RAIL_WIDTH, SIDEBAR_WIDTH};
     use crate::test_support::{
         click, crowded_runtime, press_command, runtime_with, settle, workspace_runtime,
         workspace_state,

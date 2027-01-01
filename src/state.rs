@@ -11,26 +11,34 @@ use benches_core::config::{self, Config, OptionAsAlt, Paths, Side};
 use benches_core::grid::{Grid, Metrics, Surface};
 use benches_core::session::{Retarget, Session};
 use benches_platform::Link;
-use rune::{ColorScheme, KeyPlatform, Live, Waker, WindowPlacement};
+use rune::{ColorScheme, KeyPlatform, Live, TextEdit, Waker, WindowPlacement};
 
-use crate::drag::{Arriving, Dragging, Place};
-use crate::find::Find;
 use crate::fleet::{Fleet, MAIN_WINDOW, WindowId};
 use crate::keymap::{ShortcutHint, check_keys};
 use crate::palette::Palette;
 use crate::panel::DOCK_WIDTH;
 use crate::render::TerminalSource;
-use crate::reorder::List;
+use crate::reorder::{List, Reorder};
 use crate::secure_input::SecureInput;
-use crate::split::{DIVIDER, Layout};
-use crate::view::{DRAWER_MARK, OVERLAY_MARK, PANE_MARK, SIDEBAR_WIDTH, TERMINAL_MARK};
-use crate::windows::ReloadToast;
+use crate::split::{DIVIDER, Edge, Layout};
 use crate::workspace::{Status, Tab, Workspace};
 
 /// A new window's size in points, unless `--window-size` sets the main window's.
 pub(crate) const WINDOW_SIZE: (f32, f32) = (960.0, 640.0);
 pub(crate) const MIN_FONT_SIZE: f64 = 6.0;
 pub(crate) const MAX_FONT_SIZE: f64 = 72.0;
+
+pub(crate) const TERMINAL_MARK: u32 = 1;
+pub(crate) const DRAWER_MARK: u32 = 2;
+pub(crate) const OVERLAY_MARK: u32 = 3;
+/// A split's first pane, with the rest after it. `TERMINAL_MARK` is then the area they share.
+pub(crate) const PANE_MARK: u32 = 4;
+
+/// Wider than the traffic lights, which sit over the sidebar.
+pub(crate) const SIDEBAR_WIDTH: f32 = 200.0;
+const SIDEBAR_WIDTHS: (f32, f32) = (140.0, 480.0);
+/// The collapsed sidebar: narrower than the traffic lights, which sit above its tabs.
+pub(crate) const RAIL_WIDTH: f32 = 44.0;
 
 /// Asks for a frame without a new view: terminal output only changes the effect slot's pixels.
 #[derive(Clone)]
@@ -58,6 +66,71 @@ impl Repaint {
             wake();
         })
     }
+}
+
+/// What can be dragged.
+#[derive(Clone)]
+pub(crate) enum Item {
+    /// By its folder.
+    Project(PathBuf),
+    /// By its session.
+    Tab(u64),
+    /// A tab held by the grip on its pane in a split.
+    Pane(u64),
+}
+
+/// A drag that started in this window.
+pub(crate) struct Dragging {
+    pub(crate) item: Item,
+    /// Where in the item it was grabbed.
+    pub(crate) grab: [f32; 2],
+}
+
+/// What dropping the dragged item now would do in this window.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum Place {
+    Reorder(Reorder),
+    /// Splits the pane showing this session, taking this side.
+    Split(u64, Edge),
+    /// Shows the tab alone in the shown project.
+    Strip,
+    /// Moves the tab to the project at this place in the sidebar.
+    Project(usize),
+    /// Opens a project for the tab's folder.
+    NewProject,
+    /// Takes the project in.
+    Window,
+    /// Gives the project a window of its own.
+    NewWindow,
+}
+
+/// A tab on its way from another window, to split `pane` once it is here.
+pub(crate) struct Arriving {
+    pub(crate) session: u64,
+    pub(crate) pane: u64,
+    pub(crate) edge: Edge,
+}
+
+/// The find bar over the focused terminal. The actor searches; this only holds the query.
+#[derive(Default)]
+pub(crate) struct Find {
+    pub(crate) edit: TextEdit,
+    pub(crate) open: bool,
+    /// The session searching, which stops when keys move to another.
+    pub(crate) session: u64,
+    /// The query the session has, so a poll sends only changes.
+    pub(crate) sent: String,
+}
+
+/// The toast saying a reload applied, which waits for the plugins the reload rescans.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) enum ReloadToast {
+    #[default]
+    Hidden,
+    LoadingPlugins,
+    Shown {
+        until: f64,
+    },
 }
 
 pub(crate) struct State {
@@ -195,6 +268,10 @@ impl Default for State {
     }
 }
 
+pub(crate) fn clamp_sidebar(width: f32) -> f32 {
+    width.clamp(SIDEBAR_WIDTHS.0, SIDEBAR_WIDTHS.1)
+}
+
 /// `Config::default`, except that tests must not start the developer's own shell and rc files,
 /// and needn't wait for stale progress to drop.
 pub(crate) fn default_config() -> Config {
@@ -238,6 +315,14 @@ impl State {
         Some((left + pixels(x), top + pixels(y)))
     }
 
+    /// The move along its list that dropping the dragged item now would make.
+    pub(crate) fn reordering(&self) -> Option<Reorder> {
+        match self.drop_place {
+            Some(Place::Reorder(reorder)) => Some(reorder),
+            _ => None,
+        }
+    }
+
     /// Whether the held Option picks the character a key types, rather than acting as Alt.
     pub(crate) fn option_types(&self) -> bool {
         KeyPlatform::current() == KeyPlatform::Mac
@@ -275,6 +360,16 @@ impl State {
 
     pub(crate) fn shown_split(&self) -> Option<&Layout<u64>> {
         self.workspace.project()?.shown_split()
+    }
+
+    /// Whether the sidebar shows as the rail, its width and its side padding.
+    pub(crate) fn sidebar_metrics(&self) -> (bool, f32, f32) {
+        let rail = self.sidebar_hidden && self.workspace.projects.len() > 1;
+        match (self.sidebar_hidden, rail) {
+            (false, _) => (rail, self.sidebar_width, 8.0),
+            (true, true) => (rail, RAIL_WIDTH, 6.0),
+            (true, false) => (rail, 0.0, 0.0),
+        }
     }
 
     /// The theme the window shows.

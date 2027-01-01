@@ -16,8 +16,7 @@ use benches_platform::Link;
 use rune::{ClipboardOffer, ClipboardReadOptions, FileDialogOptions, Tx};
 
 use crate::panel::{DOCK_WIDTH, clamp_dock};
-use crate::state::{Confirm, State};
-use crate::view::{SIDEBAR_WIDTH, clamp_sidebar};
+use crate::state::{Confirm, SIDEBAR_WIDTH, State, clamp_sidebar};
 use crate::workspace::{Project, SavedWorkspace, Slot, Status, Tab, Workspace};
 
 /// Opens a tab in the active project, running in `cwd`, else the project's folder.

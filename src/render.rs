@@ -1846,7 +1846,7 @@ mod tests {
 
     use crate::scenes::show_scene;
     use crate::state::State;
-    use crate::view::TERMINAL_MARK;
+    use crate::state::TERMINAL_MARK;
 
     /// Headless runs never draw partial frames, so this checks what they rely on.
     #[test]

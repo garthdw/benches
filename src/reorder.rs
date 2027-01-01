@@ -2,10 +2,7 @@
 
 use std::rc::Rc;
 
-use rune::{Anim, Cursor, Cx, El, Spring, Tx, tok};
-
-use crate::drag::Place;
-use crate::state::State;
+use rune::{Anim, Cursor, Cx, El, tok};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum List {
@@ -16,10 +13,10 @@ pub(crate) enum List {
 /// An item on its way along its list.
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) struct Reorder {
-    list: List,
-    index: usize,
+    pub(crate) list: List,
+    pub(crate) index: usize,
     travel: f32,
-    target: usize,
+    pub(crate) target: usize,
 }
 
 impl Reorder {
@@ -32,22 +29,6 @@ impl Reorder {
             travel,
             target: target(spans, index, travel),
         })
-    }
-
-    pub(crate) fn drop(self, state: &mut State, tx: &mut Tx) {
-        if self.target == self.index {
-            return;
-        }
-        match self.list {
-            List::Projects => {
-                state.workspace.move_project(self.index, self.target);
-                state.hovered_project = None;
-            }
-            List::Tabs => state.workspace.move_tab(self.index, self.target),
-        }
-        // Keys follow places, so animating would slide and fade each place's old item.
-        tx.instant();
-        tx.color_motion(Spring::NONE);
     }
 }
 
@@ -77,7 +58,7 @@ impl List {
     }
 
     /// Empty until every item has been laid out.
-    pub(crate) fn spans(self, cx: &Cx<State>, count: usize) -> Rc<[Span]> {
+    pub(crate) fn spans<S>(self, cx: &Cx<S>, count: usize) -> Rc<[Span]> {
         // Every item is read before any missing one gives up: Rune re-runs the view only for the
         // layouts it read, and only a few times a frame.
         let layouts: Vec<_> = (0..count)
@@ -96,18 +77,17 @@ impl List {
             .unwrap_or_default()
     }
 
-    /// Draws item `index` where a drag in this list has it.
+    /// Draws item `index` where `reorder`, if it is in this list, has it.
     pub(crate) fn place(
         self,
         item: El,
-        state: &State,
+        reorder: Option<Reorder>,
         theme: &tok::Theme,
         index: usize,
         spans: &[Span],
     ) -> El {
-        let dragged = match state.drop_place {
-            Some(Place::Reorder(reorder)) if reorder.list == self => reorder,
-            _ => return item.cursor(Cursor::Default),
+        let Some(dragged) = reorder.filter(|reorder| reorder.list == self) else {
+            return item.cursor(Cursor::Default);
         };
         let offset = offset(spans, dragged.index, dragged.travel, index);
         let item = match self {

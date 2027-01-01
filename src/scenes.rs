@@ -3,12 +3,11 @@ use std::path::PathBuf;
 use benches_core::clipboard::ClipboardLocation;
 use rune::TextEdit;
 
-use crate::state::{Confirm, State};
+use crate::state::{Confirm, ReloadToast, State};
 use anyhow::Context;
 
 use crate::palette::{Action, Page, PageRow, RowAction};
 use crate::split::Edge;
-use crate::windows::ReloadToast;
 use crate::workspace::{Project, Status, Tab};
 use benches_core::clipboard::{ClipboardRequest, Terminator};
 use benches_core::glyph_protocol::receive;

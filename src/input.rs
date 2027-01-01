@@ -1,11 +1,7 @@
 use benches_core::terminal_input::key::{Key as Vt, Mods as VtMods};
 use benches_core::terminal_input::mouse;
-use rune::{
-    Key, KeyEvent, KeyModifierState, KeyPlatform, Mods, Phase, PhysicalKeyCode as Code, Tx,
-};
+use rune::{Key, KeyEvent, KeyModifierState, KeyPlatform, Mods, Phase, PhysicalKeyCode as Code};
 
-use crate::state::State;
-use crate::view::{Pane, pointer_used};
 use benches_core::grid::Grid;
 use benches_core::session::Session;
 use benches_core::terminal_input::{KeyInput, PointerInput, PointerPhase};
@@ -218,29 +214,6 @@ pub(crate) fn pointer_phase(phase: Phase) -> PointerPhase {
         Phase::Down => PointerPhase::Press,
         Phase::Move => PointerPhase::Drag,
         Phase::Up => PointerPhase::Release,
-    }
-}
-
-/// Pressing a terminal that doesn't have the keys gives it them. Answers whether it did.
-pub(crate) fn focus_on_press(
-    state: &mut State,
-    pane: Pane,
-    phase: PointerPhase,
-    tx: &mut Tx,
-) -> bool {
-    let pressed = pane
-        .session(&state.workspace)
-        .map(Session::id)
-        .filter(|_| phase == PointerPhase::Press);
-    match pressed {
-        Some(session) if state.session().map(Session::id) != Some(session) => {
-            state.workspace.reveal(session);
-            true
-        }
-        _ => {
-            pointer_used(state, tx);
-            false
-        }
     }
 }
 
