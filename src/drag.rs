@@ -70,7 +70,7 @@ impl DropAreas {
 
     fn place(&self, state: &State, carried: &Carried, point: [f32; 2]) -> Option<Place> {
         let item = &carried.item;
-        let grab = state.dragging.as_ref().map(|dragging| dragging.grab);
+        let grab = state.drag.dragging.as_ref().map(|dragging| dragging.grab);
         match (item, grab) {
             (Item::Project(_), None) => Some(Place::Window),
             (Item::Project(_), Some(_)) if torn_off(point, self.sidebar_width) => {
@@ -159,7 +159,7 @@ pub(crate) fn draggable(source: El, item: Item, label: &str) -> El {
         .drag_preview_opacity(0.0)
         .on_payload_drag_start(|state: &mut State, payload: &DragPayload, tx: &mut Tx| {
             let grab = tx.active_app_drag().map(|drag| drag.grab_offset());
-            state.dragging = payload.downcast_ref::<Carried>().map(|carried| Dragging {
+            state.drag.dragging = payload.downcast_ref::<Carried>().map(|carried| Dragging {
                 item: carried.item.clone(),
                 grab: grab.unwrap_or_default(),
             });
@@ -180,7 +180,7 @@ pub(crate) fn drop_target(
         .on_payload_hover(
             move |state: &mut State, hover: &PayloadHover, tx: &mut Tx| {
                 let carried = hover.payload().downcast_ref::<Carried>();
-                state.drop_place = carried.zip(hover.point()).and_then(|(carried, point)| {
+                state.drag.place = carried.zip(hover.point()).and_then(|(carried, point)| {
                     hover_areas.place(state, carried, [point.window_x, point.window_y])
                 });
                 tx.animated();
@@ -211,7 +211,7 @@ fn new_project_folder(state: &State, cx: &Cx<State>) -> Option<PathBuf> {
 
 /// Covers what would take the dragged item, if that is `place`.
 pub(crate) fn drop_highlight(state: &State, cx: &Cx<State>, place: Place) -> Option<El> {
-    (state.drop_place == Some(place)).then(|| {
+    (state.drag.place == Some(place)).then(|| {
         rune::el()
             .key("drop-highlight")
             .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
@@ -222,7 +222,7 @@ pub(crate) fn drop_highlight(state: &State, cx: &Cx<State>, place: Place) -> Opt
 /// The dragged item's name by the pointer, unless the item itself slides along its list.
 fn dragged_label(state: &State, cx: &Cx<State>, theme: &tok::Theme) -> Option<El> {
     const FROM_POINTER: f32 = 10.0;
-    if matches!(state.drop_place, Some(Place::Reorder(_))) {
+    if matches!(state.drag.place, Some(Place::Reorder(_))) {
         return None;
     }
     let drag = cx.active_app_drag()?;
@@ -248,7 +248,7 @@ fn drop_item(
     let Some(place) = areas.place(state, carried, point) else {
         return;
     };
-    if state.dragging.is_none() {
+    if state.drag.dragging.is_none() {
         take_in(state, carried, place);
         return;
     }
@@ -297,7 +297,7 @@ fn apply_reorder(state: &mut State, reorder: Reorder, tx: &mut Tx) {
     match list {
         List::Projects => {
             state.workspace.move_project(index, target);
-            state.hovered_project = None;
+            state.pointer.hovered_project = None;
         }
         List::Tabs => state.workspace.move_tab(index, target),
     }
@@ -323,7 +323,7 @@ fn take_in(state: &mut State, carried: &Carried, place: Place) {
     if let (Place::Split(pane, edge), Item::Tab(session) | Item::Pane(session)) =
         (place, &carried.item)
     {
-        state.arriving = Some(Arriving {
+        state.drag.arriving = Some(Arriving {
             session: *session,
             pane,
             edge,
@@ -337,9 +337,9 @@ fn take_in(state: &mut State, carried: &Carried, place: Place) {
 
 /// Ends a drag from this window, wherever it was let go.
 fn finish(state: &mut State, outcome: PayloadDragOutcome, _: &mut Tx) {
-    state.drop_place = None;
+    state.drag.place = None;
     let destination = state.fleet.drag.take_destination();
-    let Some(Dragging { item, .. }) = state.dragging.take() else {
+    let Some(Dragging { item, .. }) = state.drag.dragging.take() else {
         return;
     };
     match (outcome, destination) {

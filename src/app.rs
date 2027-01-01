@@ -60,9 +60,9 @@ pub(crate) fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     let mut changed = adopt_projects(state) | adopt_config(state, tx);
     changed |= poll_appearance(state, tx);
     let project_name = state.workspace.project().map(Project::name);
-    if state.titled.as_ref().map(Option::as_deref) != Some(project_name) {
+    if state.last_drawn.title.as_ref().map(Option::as_deref) != Some(project_name) {
         tx.set_title(window_title(&state.workspace));
-        state.titled = Some(project_name.map(str::to_owned));
+        state.last_drawn.title = Some(project_name.map(str::to_owned));
     }
     if state.is_torn_off() && state.workspace.projects().is_empty() {
         tx.close_window();
@@ -110,7 +110,9 @@ pub(crate) fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
                 }
                 Event::ContextMenu { selected } => {
                     let session = tab.session().id();
-                    if let Some((_, at)) = state.pending_menu.take_if(|(id, _)| *id == session) {
+                    if let Some((_, at)) =
+                        state.pointer.pending_menu.take_if(|(id, _)| *id == session)
+                    {
                         open_terminal_menu(tx, session, at, selected);
                     }
                 }
@@ -231,9 +233,9 @@ pub(crate) fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     // Kept while the cursor is scrolled out of view, as dropping the caret cancels a composition.
     let grid = state.session().map_or_else(Arc::default, Session::grid);
     if let Some([x, y, width, height]) = caret_rect(&grid) {
-        state.caret.set([x, y]);
+        state.caret.position.set([x, y]);
         let size = [width, height];
-        changed |= state.caret_size.replace(size) != Some(size);
+        changed |= state.caret.size.replace(size) != Some(size);
     }
     if let Some(metrics) = (state.workspace.active_session())
         .map(|session| session.grid().metrics)
@@ -257,8 +259,8 @@ pub(crate) fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     .chain((panes.into_iter()).map(|pane| state.workspace.session_by_id(pane)))
     .map(drawn)
     .collect();
-    changed |= drawn != state.drawn;
-    state.drawn = drawn;
+    changed |= drawn != state.last_drawn.sessions;
+    state.last_drawn.sessions = drawn;
     let alerting = || {
         state
             .workspace
@@ -266,16 +268,19 @@ pub(crate) fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
             .filter(|session| session.attention() == Attention::Alert)
             .map(Session::id)
     };
-    if !alerting().eq(state.alerting.iter().copied()) {
-        state.alerting = alerting().collect();
+    if !alerting().eq(state.last_drawn.alerting.iter().copied()) {
+        state.last_drawn.alerting = alerting().collect();
         changed = true;
     }
     let shown = shown_items(state);
-    if shown != state.revealed {
-        for item in shown.iter().filter(|item| !state.revealed.contains(item)) {
+    if shown != state.last_drawn.revealed {
+        for item in shown
+            .iter()
+            .filter(|item| !state.last_drawn.revealed.contains(item))
+        {
             tx.scroll_into_view(item.0.clone());
         }
-        state.revealed = shown;
+        state.last_drawn.revealed = shown;
         changed = true;
     }
     changed | state.sync_secure_input()
@@ -300,8 +305,8 @@ pub(crate) fn modifiers_changed(state: &mut State, mods: Mods) -> bool {
         session.modifiers(crate::input::vt_mods(mods));
     }
     let digits = digit_list(mods);
-    let command_changed = std::mem::replace(&mut state.command_held, mods.cmd) != mods.cmd;
-    let digits_changed = std::mem::replace(&mut state.digits_shown, digits) != digits;
+    let command_changed = std::mem::replace(&mut state.keyboard.command_held, mods.cmd) != mods.cmd;
+    let digits_changed = std::mem::replace(&mut state.keyboard.digits_shown, digits) != digits;
     let plugin_labels = if state.config.keys.keys().any(|id| is_plugin_command(id)) {
         benches_model::contributions::command_actions(&state.fleet.plugins.plugins(), state.here())
             .into_iter()
@@ -317,8 +322,8 @@ pub(crate) fn modifiers_changed(state: &mut State, mods: Mods) -> bool {
         mods,
         plugin_labels,
     );
-    let hints_changed = state.shortcut_hints != hints;
-    state.shortcut_hints = hints;
+    let hints_changed = state.keyboard.shortcut_hints != hints;
+    state.keyboard.shortcut_hints = hints;
     command_changed || digits_changed || hints_changed
 }
 
@@ -358,14 +363,14 @@ fn open_terminal_menu(tx: &mut Tx, session: u64, at: (f32, f32), selected: bool)
 pub(crate) fn on_key(state: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     if let Key::Modifier { modifier, pressed } = event.key {
         match modifier {
-            Modifier::AltLeft => state.options_held.left = pressed,
-            Modifier::AltRight => state.options_held.right = pressed,
+            Modifier::AltLeft => state.keyboard.options_held.left = pressed,
+            Modifier::AltRight => state.keyboard.options_held.right = pressed,
             _ => {}
         }
         tx.live_only();
         return false;
     }
-    let hints_dismissed = !std::mem::take(&mut state.shortcut_hints).is_empty();
+    let hints_dismissed = !std::mem::take(&mut state.keyboard.shortcut_hints).is_empty();
     if !state.confirms.is_empty() && matches!(event.key, Key::Enter | Key::Escape) {
         resolve_confirm(state, state.confirms.len() - 1, event.key == Key::Enter, tx);
         return true;
@@ -414,8 +419,8 @@ pub(crate) fn on_key(state: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
             }
             session.key(key);
             tx.hold_frame(ECHO_WAIT);
-            if types && state.config.hide_pointer_while_typing && !state.pointer_hidden {
-                state.pointer_hidden = true;
+            if types && state.config.hide_pointer_while_typing && !state.pointer.hidden {
+                state.pointer.hidden = true;
             } else if !hints_dismissed {
                 tx.live_only();
             }
@@ -428,11 +433,11 @@ pub(crate) fn on_key(state: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
 pub(crate) fn on_ime(state: &mut State, ime: &Ime, tx: &mut Tx) -> bool {
     match ime {
         Ime::Preedit(preedit, ..) => {
-            state.preedit.clone_from(preedit);
+            state.keyboard.preedit.clone_from(preedit);
             true
         }
         Ime::Commit(committed) => {
-            state.preedit.clear();
+            state.keyboard.preedit.clear();
             // Rune commits an open composition when the window goes inactive; in a terminal
             // that would type unfinished text into the program, so drop it.
             if !state.workspace.window_focused() {
@@ -695,12 +700,18 @@ mod tests {
         let mut runtime = runtime_with(state);
         runtime.frame(1.0 / 60.0);
         assert!(runtime.state.dark);
-        assert_eq!(runtime.state.color_scheme, Some(ColorScheme::Dark));
+        assert_eq!(
+            runtime.state.last_drawn.color_scheme,
+            Some(ColorScheme::Dark)
+        );
         runtime.set_system_dark(false);
         runtime.frame(2.0 / 60.0);
         runtime.frame(3.0 / 60.0);
         assert!(!runtime.state.dark);
-        assert_eq!(runtime.state.color_scheme, Some(ColorScheme::Light));
+        assert_eq!(
+            runtime.state.last_drawn.color_scheme,
+            Some(ColorScheme::Light)
+        );
     }
 
     #[test]
@@ -1106,7 +1117,7 @@ mod tests {
         );
         state.workspace.set_window_focused(false);
         on_ime(&mut state, &Ime::Commit("leaked".to_owned()), &mut tx);
-        assert_eq!(state.preedit, "");
+        assert_eq!(state.keyboard.preedit, "");
         state.workspace.set_window_focused(true);
         on_ime(&mut state, &Ime::Commit("ok".to_owned()), &mut tx);
         let session = state.session().unwrap();
@@ -1734,7 +1745,7 @@ mod tests {
             let tab = crate::scenes::fixture_tab("shell", b"");
             state.workspace.add_tab(tab);
         }
-        state.digits_shown = Some(List::Tabs);
+        state.keyboard.digits_shown = Some(List::Tabs);
         let runtime = runtime_with(state);
         assert!(runtime.find("tab-8-digit").is_some());
         assert!(runtime.find("tab-9").is_some() && runtime.find("tab-9-digit").is_none());
@@ -2010,7 +2021,7 @@ mod tests {
         runtime.pointer_up(x, y);
         runtime.frame(3.0 / 60.0);
         assert_eq!(runtime.cursor(), Cursor::Default);
-        assert!(runtime.state.dragging.is_none());
+        assert!(runtime.state.drag.dragging.is_none());
     }
 
     #[test]
@@ -3380,7 +3391,7 @@ mod tests {
         runtime.pointer_up(900.0, y);
         runtime.frame(2.0 / 60.0);
         assert_eq!(order(&runtime), before);
-        assert!(runtime.state.dragging.is_none());
+        assert!(runtime.state.drag.dragging.is_none());
 
         drag_item(&mut runtime, "tab-0", (900.0, y));
         let mut after = before;
@@ -3567,8 +3578,8 @@ mod tests {
         assert_eq!(second.state.session().map(Session::id), Some(before[1]));
         let moved = second.state.workspace.active_tab().unwrap();
         assert_eq!(moved.cwd(), root.as_deref(), "it restarts where it was");
-        assert!(main.state.dragging.is_none());
-        assert!(second.state.drop_place.is_none());
+        assert!(main.state.drag.dragging.is_none());
+        assert!(second.state.drag.place.is_none());
     }
 
     #[test]
@@ -3812,7 +3823,7 @@ mod tests {
         main.frame(3.0 / 60.0);
         assert_eq!(sessions(&main), before);
         assert_eq!(sessions(&second).len(), 1);
-        assert!(main.state.dragging.is_none());
+        assert!(main.state.drag.dragging.is_none());
         assert!(second.find("drop-highlight").is_none());
     }
 
@@ -3896,7 +3907,7 @@ mod tests {
             panic!("three tabs");
         };
         drag_grip(&mut runtime, second, STRIP);
-        assert_eq!(runtime.state.grip_shown, None);
+        assert_eq!(runtime.state.pointer.grip_shown, None);
         assert!(runtime.state.shown_split().is_none(), "shown alone");
         assert_eq!(shown(&runtime), [second]);
         assert_eq!(sessions(&runtime), [first, second, third]);

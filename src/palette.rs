@@ -369,7 +369,7 @@ fn open_page_row(state: &mut State, index: usize, alternative: bool, tx: &mut Tx
 fn palette_key(state: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     // A key's own modifiers win should `on_modifiers` miss a change, which would leave every
     // run row in the tray.
-    state.command_held = event.mods.cmd;
+    state.keyboard.command_held = event.mods.cmd;
     if matches!(event.key, Key::Modifier { .. }) {
         return false;
     }
@@ -542,7 +542,7 @@ pub(crate) fn view(state: &State, theme: &tok::Theme, accent: Color) -> Option<E
         pill_spans(theme, key, label, false, marker, spans).child(spacer())
     };
     state.palette.open.then(|| {
-        let rows = palette_rows(state, state.command_held);
+        let rows = palette_rows(state, state.keyboard.command_held);
         let plugins = state.fleet.plugins.plugins();
         let (return_key, command_return) = (chord_hint("enter"), chord_hint("mod+enter"));
         let elements: Vec<El> = if let Some(busy) = &state.palette.busy {
@@ -558,7 +558,7 @@ pub(crate) fn view(state: &State, theme: &tok::Theme, accent: Color) -> Option<E
                 let label_len = visible.row.label.len();
                 let spans = highlight(theme, accent, &visible.shown, label_len, &visible.positions);
                 let alternative = visible.row.alternative.as_ref();
-                let enter = if state.command_held && alternative.is_some() {
+                let enter = if state.keyboard.command_held && alternative.is_some() {
                     &command_return
                 } else {
                     &return_key
@@ -572,7 +572,7 @@ pub(crate) fn view(state: &State, theme: &tok::Theme, accent: Color) -> Option<E
                 )
                 .children(enter_hint(theme, is_selected.then_some(enter.as_str())));
                 let hint = alternative
-                    .filter(|_| is_selected && !state.command_held)
+                    .filter(|_| is_selected && !state.keyboard.command_held)
                     .map(|row_action| format!("{command_return} {}", row_action.hint));
                 palette_row(theme, index, is_selected, label, hint).on_press(
                     move |state: &mut State, tx: &mut Tx| {
@@ -598,7 +598,7 @@ pub(crate) fn view(state: &State, theme: &tok::Theme, accent: Color) -> Option<E
                             .find(|(offered, _)| offered == action)
                             .map(|(_, hint)| hint.clone()),
                     };
-                    let alternative = (is_selected && !state.command_held)
+                    let alternative = (is_selected && !state.keyboard.command_held)
                         .then(|| match action {
                             Action::Run(_) => Some("in the tray".to_owned()),
                             Action::MoveTab(_) => Some("move the whole project".to_owned()),
@@ -608,7 +608,7 @@ pub(crate) fn view(state: &State, theme: &tok::Theme, accent: Color) -> Option<E
                         })
                         .flatten()
                         .map(|hint| format!("{command_return} {hint}"));
-                    let enter = match (is_selected, state.command_held) {
+                    let enter = match (is_selected, state.keyboard.command_held) {
                         (false, _) => None,
                         (true, false) => Some(return_key.as_str()),
                         (true, true) => action
@@ -814,7 +814,7 @@ mod tests {
         press(&mut runtime, Key::Text("x".into()), Mods::default());
         runtime.frame(0.0);
         assert!(runtime.find("palette-alternative").is_some());
-        runtime.state.command_held = true;
+        runtime.state.keyboard.command_held = true;
         runtime.invalidate();
         runtime.frame(1.0 / 60.0);
         assert!(runtime.find("palette-alternative").is_none());
@@ -859,7 +859,7 @@ mod tests {
     fn holding_command_hints_enter_only_where_command_enter_applies() {
         let mut runtime = palette_runtime();
         press(&mut runtime, Key::Text("sidebar".into()), Mods::default());
-        runtime.state.command_held = true;
+        runtime.state.keyboard.command_held = true;
         runtime.invalidate();
         runtime.frame(2.0 / 60.0);
         assert!(runtime.find("palette-enter").is_none());
@@ -886,16 +886,16 @@ mod tests {
     #[test]
     fn a_key_without_command_clears_a_command_release_that_went_unheard() {
         let mut runtime = history_runtime();
-        runtime.state.command_held = true;
+        runtime.state.keyboard.command_held = true;
         press(&mut runtime, Key::Text("!ls".into()), Mods::default());
-        assert!(!runtime.state.command_held);
+        assert!(!runtime.state.keyboard.command_held);
     }
 
     #[test]
     fn a_click_without_command_runs_the_row_despite_an_unheard_command_release() {
         let mut runtime = palette_runtime();
         press(&mut runtime, Key::Text("sidebar".into()), Mods::default());
-        runtime.state.command_held = true;
+        runtime.state.keyboard.command_held = true;
         runtime.invalidate();
         runtime.frame(2.0 / 60.0);
         click(&mut runtime, "palette-0");
@@ -908,20 +908,20 @@ mod tests {
         press(&mut runtime, Key::Text("x".into()), Mods::default());
         runtime.update_if(|state, _| crate::app::modifiers_changed(state, command()));
         runtime.frame(3.0 / 60.0);
-        assert!(runtime.state.command_held);
+        assert!(runtime.state.keyboard.command_held);
         assert!(runtime.find("palette-alternative").is_none());
         runtime.update_if(|state, _| crate::app::modifiers_changed(state, Mods::default()));
         runtime.frame(4.0 / 60.0);
-        assert!(!runtime.state.command_held);
+        assert!(!runtime.state.keyboard.command_held);
         assert!(runtime.find("palette-alternative").is_some());
     }
 
     #[test]
     fn leaving_the_window_lets_go_of_command() {
         let mut runtime = palette_runtime();
-        runtime.state.command_held = true;
+        runtime.state.keyboard.command_held = true;
         runtime.update(|state, tx| crate::app::on_window_focus(state, false, tx));
-        assert!(!runtime.state.command_held);
+        assert!(!runtime.state.keyboard.command_held);
     }
 
     #[test]

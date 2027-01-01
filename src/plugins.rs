@@ -32,8 +32,8 @@ pub(crate) fn load_plugins(state: &mut State) {
 /// Whether the plugins or why some were left out changed since this window last showed them.
 pub(crate) fn poll_plugins(state: &mut State) -> bool {
     let generation = state.fleet.plugins.poll_plugins();
-    let changed = generation != state.plugins_shown;
-    state.plugins_shown = generation;
+    let changed = generation != state.last_drawn.plugins;
+    state.last_drawn.plugins = generation;
     changed
 }
 

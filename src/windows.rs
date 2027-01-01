@@ -302,7 +302,7 @@ pub(crate) fn poll_appearance(state: &mut State, tx: &mut Tx) -> bool {
         }
     }
     let background = state.theme().background;
-    match_color_scheme(&mut state.color_scheme, background, tx);
+    match_color_scheme(&mut state.last_drawn.color_scheme, background, tx);
     flipped
 }
 
@@ -313,7 +313,7 @@ pub(crate) fn adopt_projects(state: &mut State) -> bool {
     for project in projects {
         project.retarget(&state.window_waker());
         let arrived =
-            (state.arriving).take_if(|arriving| project.position(arriving.session).is_some());
+            (state.drag.arriving).take_if(|arriving| project.position(arriving.session).is_some());
         state.workspace.adopt_project(project);
         if let Some(Arriving {
             session,
