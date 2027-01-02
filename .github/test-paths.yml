@@ -40,10 +40,9 @@ macos:
   - src/state.rs
   - src/test_support.rs
   # Their tests run on CoreText, Metal and macOS's processes and shell.
-  - src/cell.wgsl
-  - src/render.rs
   - crates/benches-core/src/session.rs
   - crates/benches-font/assets/**
+  - crates/benches-render/src/**
   - .github/test-paths.yml
   - .github/workflows/ci.yml
   - rust-toolchain.toml

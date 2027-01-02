@@ -24,7 +24,6 @@ use crate::palette::{
 };
 use crate::panel::poll_panels;
 use crate::plugins::poll_plugins;
-use crate::render::TerminalCompositor;
 use crate::split::Layout;
 use crate::state::{Confirm, State, WINDOW_SIZE};
 use crate::view::{shown_items, view, window_title};
@@ -39,6 +38,7 @@ use benches_core::grid::ECHO_WAIT;
 use benches_core::protocol::{Event, Visibility};
 use benches_core::session::{Attention, Session};
 use benches_platform::notify::{self, Notification};
+use benches_render::TerminalCompositor;
 
 const CLOSED_TABS: WakeKey = WakeKey::new(6);
 
@@ -631,7 +631,6 @@ mod tests {
     };
     use crate::fleet::MAIN_WINDOW;
     use crate::keymap::{PROJECT_DIGIT, TAB_DIGIT};
-    use crate::render::TerminalSource;
     use crate::reorder::List;
     use crate::scenes::*;
     use crate::split::DIVIDER;
@@ -650,6 +649,7 @@ mod tests {
     use benches_core::terminal_input::{Hover, LinkPreview};
     use benches_core::test_support::TEST_SURFACE;
     use benches_platform::Link;
+    use benches_render::TerminalSource;
     use rune::{
         Cursor, Env, KeyFallback, KeyModifierState, KeyPlatform, PhysicalInput, PhysicalKeyCode,
         PointerButton, Runtime, WheelEvent, WindowPlacement,

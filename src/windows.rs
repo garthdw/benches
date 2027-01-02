@@ -332,7 +332,6 @@ mod tests {
     use crate::actions::open_tab;
     use crate::fleet::Fleet;
     use crate::keymap::Command;
-    use crate::render::TerminalSource;
     use crate::scenes::fixture_tab;
     use crate::state::{SIDEBAR_WIDTH, TERMINAL_MARK, load_config};
     use crate::test_support::*;
@@ -341,6 +340,7 @@ mod tests {
     use benches_core::plugins;
     use benches_core::protocol::Visibility;
     use benches_core::session::Session;
+    use benches_render::TerminalSource;
     use rune::{Key, Mods, Runtime};
     use std::cell::{Cell, RefCell};
     use std::rc::Rc;
