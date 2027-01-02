@@ -162,9 +162,18 @@ fn follow(state: &mut State, polled: Polled, tx: &mut Tx) -> bool {
     true
 }
 
+/// Runs the row that showed `action`, unless it has gone since. `command_shown` is whether the rows
+/// then showed what ⌘↵ does.
+fn click_row(state: &mut State, action: &Action, command_shown: bool, tx: &mut Tx) {
+    let shown = palette_rows(state, command_shown).actions;
+    if let Some(index) = shown.iter().position(|offered| offered == action) {
+        run_palette(state, index, tx.mods().cmd, tx);
+    }
+}
+
 fn run_palette(state: &mut State, index: usize, tray: bool, tx: &mut Tx) {
     let actions = palette_rows(state, tray).actions;
-    let Some(action) = actions.get(index.min(actions.len().saturating_sub(1))) else {
+    let Some(action) = actions.get(index) else {
         return;
     };
     match action.row_action(&state.fleet.plugins.plugins()) {
@@ -225,7 +234,7 @@ pub(crate) fn poll_folders(state: &mut State, now: f64, tx: &mut Tx) -> bool {
 fn page_key(state: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     let count = state.palette.page_rows().len();
     match event.key {
-        Key::Escape => state.palette.close(),
+        Key::Escape => state.palette.dismiss(),
         Key::Up => state.palette.select_previous(count),
         Key::Down => state.palette.select_next(count),
         Key::Enter => {
@@ -257,7 +266,7 @@ fn palette_key(state: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     }
     if state.palette.busy_label().is_some() {
         if event.key == Key::Escape {
-            state.palette.close();
+            state.palette.dismiss();
         }
         return true;
     }
@@ -271,7 +280,7 @@ fn palette_key(state: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     let count = rows.actions.len();
     let edit = state.palette.edit();
     match (&event.key, state.palette.query()) {
-        (Key::Escape, _) => state.palette.close(),
+        (Key::Escape, _) => state.palette.dismiss(),
         (Key::Up, _) => state.palette.select_previous(count),
         (Key::Down, _) => state.palette.select_next(count),
         (Key::Tab | Key::Right, Query::Shell(_))
@@ -368,7 +377,8 @@ pub(crate) fn view(state: &State, theme: &tok::Theme, accent: Color) -> Option<E
         pill_spans(theme, key, label, false, marker, spans).child(spacer())
     };
     state.palette.is_open().then(|| {
-        let rows = palette_rows(state, state.keyboard.command_held);
+        let command_held = state.keyboard.command_held;
+        let rows = palette_rows(state, command_held);
         let plugins = state.fleet.plugins.plugins();
         let (return_key, command_return) = (chord_hint("enter"), chord_hint("mod+enter"));
         let elements: Vec<El> = if let Some(label) = state.palette.busy_label() {
@@ -384,7 +394,7 @@ pub(crate) fn view(state: &State, theme: &tok::Theme, accent: Color) -> Option<E
                 let label_len = visible.row.label.len();
                 let spans = highlight(theme, accent, &visible.shown, label_len, &visible.positions);
                 let alternative = visible.row.alternative.as_ref();
-                let enter = if state.keyboard.command_held && alternative.is_some() {
+                let enter = if command_held && alternative.is_some() {
                     &command_return
                 } else {
                     &return_key
@@ -398,7 +408,7 @@ pub(crate) fn view(state: &State, theme: &tok::Theme, accent: Color) -> Option<E
                 )
                 .children(enter_hint(theme, is_selected.then_some(enter.as_str())));
                 let hint = alternative
-                    .filter(|_| is_selected && !state.keyboard.command_held)
+                    .filter(|_| is_selected && !command_held)
                     .map(|row_action| format!("{command_return} {}", row_action.hint));
                 palette_row(theme, index, is_selected, label, hint).on_press(
                     move |state: &mut State, tx: &mut Tx| {
@@ -421,7 +431,7 @@ pub(crate) fn view(state: &State, theme: &tok::Theme, accent: Color) -> Option<E
                             .find(|(offered, _)| offered == action)
                             .map(|(_, hint)| hint.clone()),
                     };
-                    let alternative = (is_selected && !state.keyboard.command_held)
+                    let alternative = (is_selected && !command_held)
                         .then(|| match action {
                             Action::Run(_) => Some("in the tray".to_owned()),
                             Action::MoveTab(_) => Some("move the whole project".to_owned()),
@@ -431,7 +441,7 @@ pub(crate) fn view(state: &State, theme: &tok::Theme, accent: Color) -> Option<E
                         })
                         .flatten()
                         .map(|hint| format!("{command_return} {hint}"));
-                    let enter = match (is_selected, state.keyboard.command_held) {
+                    let enter = match (is_selected, command_held) {
                         (false, _) => None,
                         (true, false) => Some(return_key.as_str()),
                         (true, true) => action
@@ -453,9 +463,10 @@ pub(crate) fn view(state: &State, theme: &tok::Theme, accent: Color) -> Option<E
                         spans,
                     )
                     .child(shortcuts);
+                    let action = action.clone();
                     palette_row(theme, index, is_selected, label, alternative).on_press(
                         move |state: &mut State, tx: &mut Tx| {
-                            run_palette(state, index, tx.mods().cmd, tx)
+                            click_row(state, &action, command_held, tx)
                         },
                     )
                 })
@@ -466,7 +477,7 @@ pub(crate) fn view(state: &State, theme: &tok::Theme, accent: Color) -> Option<E
             .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
             .items_center()
             .pt(PALETTE_TOP)
-            .on_press(|state: &mut State| state.palette.close())
+            .on_press(|state: &mut State| state.palette.dismiss())
             .child(
                 col()
                     .key("palette")
@@ -724,6 +735,25 @@ mod tests {
         runtime.frame(2.0 / 60.0);
         click(&mut runtime, "palette-0");
         assert!(runtime.state.sidebar_hidden);
+    }
+
+    #[test]
+    fn a_click_runs_the_row_it_was_on_or_nothing_once_that_is_gone() {
+        for (row, opened) in [("palette-0", None), ("palette-1", Some("/dev/second"))] {
+            let mut runtime = folder_runtime("j d", "/dev/first");
+            let folders = ["/dev/first", "/dev/second"].map(PathBuf::from);
+            runtime.state.palette.set_folders("d", folders.to_vec());
+            runtime.invalidate();
+            runtime.frame(2.0 / 60.0);
+            let open = runtime.state.workspace.projects().len();
+            // The first goes before the view hears of it.
+            let left = vec![PathBuf::from("/dev/second")];
+            runtime.state.palette.set_folders("d", left);
+            click(&mut runtime, row);
+            let projects = runtime.state.workspace.projects();
+            let added = projects.get(open).map(|project| project.root());
+            assert_eq!(added, opened.map(Path::new), "{row}");
+        }
     }
 
     #[test]
@@ -1423,6 +1453,22 @@ mod tests {
         press(&mut runtime, Key::Escape, Mods::default());
         assert!(!runtime.state.palette.is_open());
         press_command(&mut runtime, Command::Palette);
+        assert!(runtime.state.palette.page().is_none());
+    }
+
+    #[test]
+    fn a_dismissed_page_stays_away_when_something_else_fails() {
+        let mut runtime = palette_runtime();
+        show_page(&mut runtime, Page::loaded(vec![page_row("main", &[])]));
+        let escape = KeyEvent {
+            key: Key::Escape,
+            mods: Mods::default(),
+        };
+        // Without the poll that a frame brings, which would drop the page too.
+        palette_key(&mut runtime.state, &escape, &mut Tx::default());
+        assert!(!runtime.state.palette.is_open());
+        let error = anyhow::anyhow!("a file failed to open");
+        runtime.state.palette.show_error(&error);
         assert!(runtime.state.palette.page().is_none());
     }
 

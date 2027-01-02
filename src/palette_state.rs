@@ -111,7 +111,13 @@ impl Palette {
         tx.focus(INPUT_KEY, false);
     }
 
-    /// Ends the action that keeps it busy, whose answer would otherwise still run.
+    /// Closes it for good, ending the action that keeps it busy, whose answer would otherwise
+    /// still run.
+    pub(crate) fn dismiss(&mut self) {
+        self.mode = Mode::Closed(None);
+    }
+
+    /// Closes it for an action, keeping the page in case that fails.
     pub(crate) fn close(&mut self) {
         self.mode = Mode::Closed(self.take_page());
     }
