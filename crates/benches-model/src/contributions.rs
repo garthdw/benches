@@ -62,11 +62,11 @@ impl Here<'_> {
             Some(When::Project) => self.workspace.project().is_some(),
             Some(When::TornOff) => self.torn_off,
             Some(When::NotTornOff) => !self.torn_off,
-            Some(When::SeveralProjects) => self.workspace.projects.len() > 1,
+            Some(When::SeveralProjects) => self.workspace.projects().len() > 1,
         };
         when && (files.is_empty()
             || (self.workspace.project())
-                .is_some_and(|project| self.files.holds_any(&project.root, files)))
+                .is_some_and(|project| self.files.holds_any(project.root(), files)))
     }
 }
 
@@ -135,7 +135,7 @@ pub fn dynamic_prefix(query: &str, plugins: &[Plugin], here: Here) -> Option<Plu
 /// The rows of the prefixes `query` starts with, each with whether it is dynamic. The manifest
 /// check keeps a prefix with `tray`, which needs no plugin, from being dynamic.
 fn prefix_rows(query: &str, plugins: &[Plugin], here: Here) -> Vec<(bool, Action)> {
-    let project = (here.workspace.project()).map_or("", |project| &project.name);
+    let project = (here.workspace.project()).map_or("", |project| project.name());
     let mut rows = Vec::new();
     for plugin in plugins {
         for (prefix, arg) in plugin.prefixes(query) {

@@ -32,12 +32,9 @@ const PADDING: f32 = 12.0;
 pub(crate) fn poll_panels(state: &mut State, tx: &mut Tx) -> bool {
     let mut changed = reopen_stale(state);
     let mut effects = Vec::new();
-    let active = state.workspace.active;
-    for (index, project) in state.workspace.projects.iter_mut().enumerate() {
-        let shown = project.dock.shown;
-        for (at, panel) in project.dock.panels.iter_mut().enumerate() {
-            changed |= panel.poll(&mut effects) && (index, at) == (active, shown);
-        }
+    let active = state.workspace.active_index();
+    for (index, project) in state.workspace.projects_mut().iter_mut().enumerate() {
+        changed |= project.dock_mut().poll(&mut effects) && index == active;
     }
     changed |= !effects.is_empty();
     run_effects(state, &effects, tx);
@@ -135,7 +132,7 @@ fn on_key(state: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
 /// The active project's dock, to the right of the terminals, if it has any panels.
 pub(crate) fn dock(state: &State, cx: &Cx<State>, theme: &tok::Theme) -> Option<El> {
     let project = state.workspace.project()?;
-    let panel = project.dock.shown()?;
+    let panel = project.dock().shown()?;
     let (_, sidebar_width, _) = state.sidebar_metrics();
     let room = cx.window_size().0 - sidebar_width - TERMINALS_MIN_WIDTH;
     let width = state.dock_width.min(room).max(DOCK_WIDTHS.0);
@@ -175,7 +172,7 @@ pub(crate) fn dock(state: &State, cx: &Cx<State>, theme: &tok::Theme) -> Option<
         .virtual_rows_version((panel.id, panel.lines_version));
     Some(
         col()
-            .key(dock_key(&project.root))
+            .key(dock_key(project.root()))
             .w(width)
             .h_full()
             .min_h(0.0)
@@ -187,7 +184,7 @@ pub(crate) fn dock(state: &State, cx: &Cx<State>, theme: &tok::Theme) -> Option<
             .on_focus_within_change(|state: &mut State, focused, _: &mut Tx| {
                 state.dock_focused = focused;
             })
-            .child(header(state, theme, &project.dock))
+            .child(header(state, theme, project.dock()))
             .children(status)
             .children(error)
             .children(ended)
@@ -217,7 +214,7 @@ pub(crate) fn dock(state: &State, cx: &Cx<State>, theme: &tok::Theme) -> Option<
 
 /// The shown panel's title, or with several panels a tab for each, and a button that closes it.
 fn header(state: &State, theme: &tok::Theme, dock: &Dock) -> El {
-    let titles = match dock.panels.as_slice() {
+    let titles = match dock.panels() {
         [panel] => text(panel.toggle.title.clone())
             .color(if state.dock_focused {
                 theme.text
@@ -227,7 +224,7 @@ fn header(state: &State, theme: &tok::Theme, dock: &Dock) -> El {
             .truncate(),
         panels => {
             let tabs = panels.iter().enumerate().map(|(index, panel)| {
-                let shown = index == dock.shown;
+                let shown = index == dock.shown_index();
                 let title = &panel.toggle.title;
                 let tab = tab_pill(theme, tab_key(index), title, shown, None)
                     .max_w(TAB_MAX_WIDTH)
@@ -246,7 +243,11 @@ fn header(state: &State, theme: &tok::Theme, dock: &Dock) -> El {
         .window_drag()
         .w_full()
         .h(TAB_STRIP_HEIGHT)
-        .pl(if dock.panels.len() > 1 { 8.0 } else { PADDING })
+        .pl(if dock.panels().len() > 1 {
+            8.0
+        } else {
+            PADDING
+        })
         .pr(8.0)
         .items_center()
         .gap(4.0)
@@ -504,7 +505,7 @@ done"#;
     }
 
     fn dock_width(runtime: &Runtime<State>) -> Option<f32> {
-        let root = &runtime.state.workspace.project()?.root;
+        let root = runtime.state.workspace.project()?.root();
         Some(runtime.presented(&dock_key(root))?.0[2])
     }
 
@@ -568,13 +569,14 @@ done"#;
     #[test]
     fn enter_presses_the_row_rather_than_start_an_exited_tab_again() {
         let (dir, mut runtime) = open_runtime();
-        let project = &mut runtime.state.workspace.projects[0];
-        project.tabs[project.active_tab].status = Status::Exited;
+        let project = &mut runtime.state.workspace.projects_mut()[0];
+        let active = project.active_index();
+        project.tabs_mut()[active].exited(std::process::ExitStatus::default());
         press_key(&mut runtime, Key::Down);
         press_key(&mut runtime, Key::Enter);
         wait_for_requests(&dir, "invokes", 1);
         let tab = runtime.state.workspace.active_tab().unwrap();
-        assert_eq!(tab.status, Status::Exited);
+        assert_eq!(*tab.status(), Status::Exited);
     }
 
     #[test]
@@ -747,8 +749,11 @@ done"#;
         let roots: Vec<_> = (opens.iter())
             .map(|open| open.context.project.as_ref().unwrap().root.clone())
             .collect();
-        let projects = &runtime.state.workspace.projects;
-        assert_eq!(roots, [projects[0].root.clone(), projects[1].root.clone()]);
+        let projects = runtime.state.workspace.projects();
+        assert_eq!(
+            roots,
+            [projects[0].root().to_owned(), projects[1].root().to_owned()]
+        );
     }
 
     #[test]
@@ -767,7 +772,7 @@ done"#;
     fn panels_move_with_their_project_and_join_those_of_one_for_the_same_folder() {
         let (dir, mut runtime) = two_panels();
         let project = runtime.state.workspace.take_project(0).unwrap();
-        let root = project.root.clone();
+        let root = project.root().to_owned();
         let mut second = second_window(&runtime.state.fleet, 1);
         second
             .state

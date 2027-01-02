@@ -1,4 +1,6 @@
+use std::os::unix::process::ExitStatusExt;
 use std::path::PathBuf;
+use std::process::ExitStatus;
 
 use benches_core::clipboard::ClipboardLocation;
 use rune::TextEdit;
@@ -15,7 +17,7 @@ use benches_core::search::Searcher;
 use benches_core::session::Session;
 use benches_core::terminal_input::LinkPreview;
 use benches_model::action::{Action, PageRow, RowAction};
-use benches_model::workspace::{Project, Status, Tab};
+use benches_model::workspace::{Project, Tab};
 use benches_plugin::{Effect, RowIcon};
 use benches_widgets::split::Edge;
 
@@ -132,7 +134,7 @@ fn show_find_scene(state: &mut State) {
     let grid = searched_grid(lines.as_bytes(), "error")
         .unwrap_or_else(|error| Grid::message(&format!("failed to build fixture: {error:#}")));
     let tab = Tab::new("shell", Session::fixture(grid));
-    let session = tab.session.id();
+    let session = tab.session().id();
     show_tab(state, tab);
     state.find.edit = TextEdit::new("error");
     state.find.open = true;
@@ -173,7 +175,7 @@ pub(crate) fn scrollback_tab(hovered: bool) -> Tab {
 pub(crate) fn show_workspace_scene(state: &mut State) {
     isolate_scene(state);
     let mut titled = fixture_tab("shell", b"$ ");
-    titled.program_title = Some("vim ~/dev/benches/src/workspace.rs and a long tail".to_owned());
+    titled.set_program_title("vim ~/dev/benches/src/workspace.rs and a long tail".to_owned());
     let tabs = vec![
         fixture_tab("claude", SCENE_FIXTURE),
         titled,
@@ -194,10 +196,9 @@ pub(crate) fn show_crowded_scene(state: &mut State) {
     show_workspace_scene(state);
     add_scene_tray(state);
     for index in 0..12 {
-        let project = &mut state.workspace.projects[0];
-        project
-            .tabs
-            .push(fixture_tab(&format!("shell {index}"), b"$ "));
+        state
+            .workspace
+            .add_tab(fixture_tab(&format!("shell {index}"), b"$ "));
         state
             .workspace
             .add_tray(fixture_tab(&format!("watch {index}"), b""));
@@ -209,8 +210,8 @@ pub(crate) fn show_crowded_scene(state: &mut State) {
             .add_project(Project::new(root, vec![fixture_tab("shell", b"$ ")]));
     }
     state.workspace.select_project(0);
-    state.workspace.projects[0].tabs[4].session.alert();
-    let last = state.workspace.projects[0].tabs.len() - 1;
+    state.workspace.projects()[0].tabs()[4].session().alert();
+    let last = state.workspace.projects()[0].tabs().len() - 1;
     state.workspace.select_tab(last);
 }
 
@@ -218,11 +219,12 @@ const SCENE_DEV_SERVER: &[u8] = b"\x1b[1;32m  VITE\x1b[0m ready in 412 ms\r\n\r\
 
 pub(crate) fn add_scene_tray(state: &mut State) {
     let mut failed = fixture_tab("test:watch", b"FAIL src/app.test.ts\r\n");
-    failed.status = Status::Failed("exit 1".to_owned());
+    failed.exited(ExitStatus::from_raw(1 << 8));
     let mut stopped = fixture_tab("storybook", b"");
-    stopped.status = Status::Stopped;
+    stopped.stop();
+    stopped.exited(ExitStatus::default());
     let mut dev = fixture_tab("pnpm dev", SCENE_DEV_SERVER);
-    dev.command_failed = true;
+    dev.command_finished(true);
     for tab in [dev, failed, stopped] {
         state.workspace.add_tray(tab);
     }
@@ -231,8 +233,8 @@ pub(crate) fn add_scene_tray(state: &mut State) {
 /// The first tab beside the other two, one above the other.
 pub(crate) fn show_split_scene(state: &mut State) {
     show_workspace_scene(state);
-    let tabs = &state.workspace.projects[0].tabs;
-    let [first, second, third] = [0, 1, 2].map(|index| tabs[index].session.id());
+    let tabs = state.workspace.projects()[0].tabs();
+    let [first, second, third] = [0, 1, 2].map(|index| tabs[index].session().id());
     state.workspace.split_tab(second, first, Edge::Right);
     state.workspace.split_tab(third, second, Edge::Bottom);
     state.workspace.set_window_focused(true);
@@ -241,7 +243,7 @@ pub(crate) fn show_split_scene(state: &mut State) {
 fn show_tray_scene(state: &mut State) {
     show_workspace_scene(state);
     add_scene_tray(state);
-    state.workspace.projects[0].tabs[1].session.alert();
+    state.workspace.projects()[0].tabs()[1].session().alert();
     state.workspace.toggle_drawer(0);
 }
 
@@ -249,16 +251,16 @@ fn show_progress_scene(state: &mut State) {
     show_workspace_scene(state);
     add_scene_tray(state);
     let progress = |kind, percent| Some(Progress { kind, percent });
-    let project = &mut state.workspace.projects[0];
-    project.tabs[0].progress = progress(ProgressKind::Normal, 62);
-    project.tabs[1].progress = progress(ProgressKind::Error, 30);
-    project.tabs[2].progress = progress(ProgressKind::Indeterminate, 0);
-    project.tray[0].progress = progress(ProgressKind::Paused, 80);
-    project.tabs[0].program_state = Some(ProgramState::Done);
-    project.tabs[1].program_state = Some(ProgramState::Error);
-    project.tabs[2].program_state = Some(ProgramState::Working);
-    project.tray[0].program_state = Some(ProgramState::Blocked);
-    project.tabs[1].session.alert();
+    let project = &mut state.workspace.projects_mut()[0];
+    project.tabs_mut()[0].set_progress(progress(ProgressKind::Normal, 62));
+    project.tabs_mut()[1].set_progress(progress(ProgressKind::Error, 30));
+    project.tabs_mut()[2].set_progress(progress(ProgressKind::Indeterminate, 0));
+    project.tray_mut()[0].set_progress(progress(ProgressKind::Paused, 80));
+    project.tabs_mut()[0].set_program_state(Some(ProgramState::Done), None);
+    project.tabs_mut()[1].set_program_state(Some(ProgramState::Error), None);
+    project.tabs_mut()[2].set_program_state(Some(ProgramState::Working), None);
+    project.tray_mut()[0].set_program_state(Some(ProgramState::Blocked), None);
+    project.tabs()[1].session().alert();
 }
 
 const SCENE_LAZYGIT: &[u8] = b"\x1b[1mStatus\x1b[0m\r\n\x1b[32m\xe2\x9c\x93\x1b[0m benches -> lazygit-overlay\r\n\r\n\x1b[1mFiles\x1b[0m\r\n\x1b[32m M\x1b[0m src/main.rs\r\n\x1b[32m M\x1b[0m src/workspace.rs\r\n\x1b[31m??\x1b[0m notes.txt\r\n";
@@ -272,8 +274,8 @@ fn show_lazygit_scene(state: &mut State) {
 
 fn show_waiting_scene(state: &mut State) {
     show_workspace_scene(state);
-    for tab in &mut state.workspace.projects[0].tabs[1..] {
-        tab.program_state = Some(ProgramState::Blocked);
+    for tab in &mut state.workspace.projects_mut()[0].tabs_mut()[1..] {
+        tab.set_program_state(Some(ProgramState::Blocked), None);
     }
 }
 
@@ -438,12 +440,13 @@ pub(crate) const SCENES: &[Scene] = &[
     }),
     ("quit-confirm", |state| {
         show_workspace_scene(state);
-        for tab in state.workspace.tabs_mut() {
-            tab.command = Some(tab.title.clone());
+        for tab in state.workspace.all_tabs_mut() {
+            let title = tab.title().to_owned();
+            tab.set_command(Some(&title));
         }
         for name in ["pnpm dev", "cargo watch"] {
             let mut tab = fixture_tab(name, b"");
-            tab.command = Some(name.to_owned());
+            tab.set_command(Some(name));
             state.workspace.add_tray(tab);
         }
         let running = state.workspace.running_names();

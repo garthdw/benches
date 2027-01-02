@@ -32,12 +32,21 @@ impl PanelToggle {
 /// A project's open panels, one of which shows.
 #[derive(Default)]
 pub struct Dock {
-    pub panels: Vec<OpenPanel>,
+    panels: Vec<OpenPanel>,
     /// Always a panel's index, unless there are none.
-    pub shown: usize,
+    shown: usize,
 }
 
 impl Dock {
+    pub fn panels(&self) -> &[OpenPanel] {
+        &self.panels
+    }
+
+    /// The shown panel's index, unless there are none.
+    pub fn shown_index(&self) -> usize {
+        self.shown
+    }
+
     pub(crate) fn is_empty(&self) -> bool {
         self.panels.is_empty()
     }
@@ -57,6 +66,39 @@ impl Dock {
 
     pub fn position(&self, toggle: &PanelToggle) -> Option<usize> {
         self.panels.iter().position(|panel| panel.toggle.is(toggle))
+    }
+
+    /// Shows the panel at `index`, and answers whether there is one.
+    pub fn show(&mut self, index: usize) -> bool {
+        let exists = index < self.panels.len();
+        if exists {
+            self.shown = index;
+        }
+        exists
+    }
+
+    /// Adds `panel` after the others and shows it.
+    pub fn add(&mut self, panel: OpenPanel) {
+        self.shown = self.panels.len();
+        self.panels.push(panel);
+    }
+
+    /// Puts `panel` in place of the one at `index`, whose selected row it takes over.
+    pub fn replace(&mut self, index: usize, mut panel: OpenPanel) {
+        if let Some(old) = self.panels.get_mut(index) {
+            panel.selected = old.selected.take();
+            panel.selected_at = old.selected_at;
+            *old = panel;
+        }
+    }
+
+    /// Polls every panel, and answers whether the one that shows looks different.
+    pub fn poll(&mut self, effects: &mut Vec<Effect>) -> bool {
+        let mut changed = false;
+        for (index, panel) in self.panels.iter_mut().enumerate() {
+            changed |= panel.poll(effects) && index == self.shown;
+        }
+        changed
     }
 
     pub fn close(&mut self, index: usize) {
@@ -190,7 +232,7 @@ impl OpenPanel {
 
     /// Takes what the plugin answered and pushed, adding the effects it asked for to `effects`.
     /// Whether the panel looks different.
-    pub fn poll(&mut self, effects: &mut Vec<Effect>) -> bool {
+    fn poll(&mut self, effects: &mut Vec<Effect>) -> bool {
         let mut changed = false;
         if let Some(answer) = self.opening.as_ref().and_then(try_answer) {
             self.opening = None;

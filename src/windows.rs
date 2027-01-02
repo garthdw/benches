@@ -84,7 +84,7 @@ pub(crate) fn on_quit(state: &mut State, _: &mut Tx) {
 /// Hands project `index` to a new window, with its processes still running. A window's last
 /// project stays, as it would leave that window empty.
 pub(crate) fn move_to_new_window(state: &mut State, index: usize, position: Option<(i32, i32)>) {
-    if state.workspace.projects.len() < 2 {
+    if state.workspace.projects().len() < 2 {
         return;
     }
     if let Some(project) = release_project(state, index) {
@@ -164,7 +164,7 @@ pub(crate) fn send_tab(state: &mut State, session: u64, destination: Destination
 
 /// Sends `project`, still running, to `window` and brings that window forward on it.
 fn hand_to(state: &State, window: WindowId, project: Project) {
-    let session = project.active_tab().map(|tab| tab.session.id());
+    let session = project.active_tab().map(|tab| tab.session().id());
     state.fleet.windows.send(window, project);
     if let Some(session) = session {
         state.fleet.windows.reveal(session);
@@ -176,7 +176,7 @@ fn release_tab(state: &mut State, session: u64) -> Option<Project> {
     let (index, Slot::Tab(_)) = state.workspace.locate(session)? else {
         return None;
     };
-    if state.workspace.projects.get(index)?.tabs.len() == 1 {
+    if state.workspace.projects().get(index)?.tabs().len() == 1 {
         return release_project(state, index);
     }
     release_confirms(state, &[session]);
@@ -185,8 +185,8 @@ fn release_tab(state: &mut State, session: u64) -> Option<Project> {
 
 /// Takes project `index` out of this window.
 fn release_project(state: &mut State, index: usize) -> Option<Project> {
-    let project = state.workspace.projects.get(index)?;
-    let sessions: Vec<u64> = project.tabs().map(|tab| tab.session.id()).collect();
+    let project = state.workspace.projects().get(index)?;
+    let sessions: Vec<u64> = project.all_tabs().map(|tab| tab.session().id()).collect();
     release_confirms(state, &sessions);
     state.workspace.take_project(index)
 }
@@ -282,8 +282,8 @@ pub(crate) fn adopt_config(state: &mut State, tx: &mut Tx) -> bool {
 
 /// Running sessions take the theme and the like; the shell, tabs and folder apply to new tabs.
 fn apply_config(state: &mut State, config: Config, tx: &mut Tx) {
-    for tab in state.workspace.tabs_mut() {
-        tab.session.configure(&config, state.dark);
+    for tab in state.workspace.all_tabs_mut() {
+        tab.session().configure(&config, state.dark);
     }
     tx.set_window_transparent(config.background_opacity < 1.0);
     state.fleet.config.configured(state.window, &config);
@@ -297,8 +297,8 @@ pub(crate) fn poll_appearance(state: &mut State, tx: &mut Tx) -> bool {
     let flipped = dark != state.dark && state.config.themes.light != state.config.themes.dark;
     state.dark = dark;
     if flipped {
-        for tab in state.workspace.tabs_mut() {
-            tab.session.configure(&state.config, dark);
+        for tab in state.workspace.all_tabs_mut() {
+            tab.session().configure(&state.config, dark);
         }
     }
     let background = state.theme().background;
@@ -441,7 +441,7 @@ mod tests {
             .workspace
             .add_project(Project::new("/tmp".into(), vec![]));
         move_to_new_window(&mut state, 0, None);
-        assert_eq!(state.workspace.projects.len(), 1);
+        assert_eq!(state.workspace.projects().len(), 1);
         assert!(state.fleet.windows.take(1).is_empty());
     }
 
@@ -529,8 +529,8 @@ mod tests {
             let mut runtime = runtime_with(state);
             runtime.state.workspace.set_window_focused(focused);
             frame_until(&mut runtime, "the title", |runtime| {
-                let tab = &runtime.state.workspace.projects[0].tabs[0];
-                tab.program_title.as_deref() == Some("rang")
+                let tab = &runtime.state.workspace.projects()[0].tabs()[0];
+                tab.program_title() == Some("rang")
             });
             flashes.get()
         };
@@ -702,7 +702,7 @@ mod tests {
             .windows
             .register(1, std::sync::Arc::new(|| {}));
         let mut second = runtime_with(second_state);
-        assert_eq!(second.state.workspace.projects.len(), 1);
+        assert_eq!(second.state.workspace.projects().len(), 1);
         let before = first_wakes.load(Ordering::Relaxed);
 
         frame_until(&mut second, "the moved tab's output", |second| {
@@ -746,10 +746,10 @@ mod tests {
         );
         let session = second.workspace.active_session().map(Session::id);
         merge_into_main(&mut second);
-        assert!(second.workspace.projects.is_empty());
+        assert!(second.workspace.projects().is_empty());
 
         assert!(adopt_projects(&mut main));
-        assert_eq!(main.workspace.projects.len(), 2);
+        assert_eq!(main.workspace.projects().len(), 2);
         assert_eq!(main.workspace.active_session().map(Session::id), session);
         assert_eq!(
             main.workspace.active_session().map(Session::visibility),
@@ -767,7 +767,7 @@ mod tests {
     }
 
     fn run_program(state: &mut State) {
-        state.workspace.projects[1].tabs[0].command = Some("claude".to_owned());
+        state.workspace.projects_mut()[1].tabs_mut()[0].set_command(Some("claude"));
     }
 
     #[test]

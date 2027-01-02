@@ -16,7 +16,7 @@ use benches_model::action::{
 use benches_model::contributions::{self, Here, ProjectFiles};
 use benches_model::keymap::COMMANDS;
 use benches_model::work::{CancelOnDrop, Lookup};
-use benches_model::workspace::{Status, Workspace};
+use benches_model::workspace::{Project, Workspace};
 
 /// What a page that loads no rows says.
 pub(crate) const NOTHING_FOUND: &str = "Nothing found";
@@ -203,15 +203,15 @@ fn letters_in_order(label: &str, query: &str) -> bool {
 /// it.
 fn switch_actions(query: &str, folders: &[&Path], workspace: &Workspace) -> Vec<(String, Action)> {
     let mut found = Vec::new();
-    for (index, project) in workspace.projects.iter().enumerate() {
-        if !folders.contains(&project.root.as_path()) {
+    for (index, project) in workspace.projects().iter().enumerate() {
+        if !folders.contains(&project.root()) {
             found.push((
-                project.name.clone(),
-                Action::SwitchProject(index, project.name.clone()),
+                project.name().to_owned(),
+                Action::SwitchProject(index, project.name().to_owned()),
             ));
         }
-        for (tab_index, tab) in project.tabs.iter().enumerate() {
-            let name = format!("{} ({})", tab.label(), project.name);
+        for (tab_index, tab) in project.tabs().iter().enumerate() {
+            let name = format!("{} ({})", tab.label(), project.name());
             found.push((
                 tab.label().to_owned(),
                 Action::SwitchTab(index, tab_index, name),
@@ -306,11 +306,11 @@ pub(crate) fn palette_actions(
             .chain(partial_switches)
             .map(|(_, action)| action),
     );
-    let tray = workspace.project().map_or(&[][..], |project| &project.tray);
+    let tray = workspace.project().map_or(&[][..], Project::tray);
     for (index, tab) in tray.iter().enumerate() {
         let restart = Action::RestartTray(index, tab.label().to_owned());
         let stop = Action::StopTray(index, tab.label().to_owned());
-        let stoppable = tab.status == Status::Running;
+        let stoppable = tab.is_running();
         actions.extend(
             [Some(restart), stoppable.then_some(stop)]
                 .into_iter()

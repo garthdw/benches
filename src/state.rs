@@ -22,7 +22,7 @@ use benches_model::contributions::Here;
 use benches_model::dock::DOCK_WIDTH;
 use benches_model::fleet::{Fleet, MAIN_WINDOW, WindowId};
 use benches_model::keymap::ShortcutHint;
-use benches_model::workspace::{Status, Tab, Workspace};
+use benches_model::workspace::{Tab, Workspace};
 
 /// A new window's size in points, unless `--window-size` sets the main window's.
 pub(crate) const WINDOW_SIZE: (f32, f32) = (960.0, 640.0);
@@ -322,7 +322,7 @@ impl State {
     /// Secure input is on for the user's choice or a password prompt, only while this window has focus.
     pub(crate) fn secure_input_wanted(&self) -> bool {
         let password_prompt = self.config.auto_secure_input && self.password_prompt();
-        self.workspace.window_focused && (self.secure_input.manual || password_prompt)
+        self.workspace.window_focused() && (self.secure_input.manual || password_prompt)
     }
 
     pub(crate) fn sync_secure_input(&mut self) -> bool {
@@ -336,7 +336,7 @@ impl State {
 
     /// Whether the sidebar shows as the rail, its width and its side padding.
     pub(crate) fn sidebar_metrics(&self) -> (bool, f32, f32) {
-        let rail = self.sidebar_hidden && self.workspace.projects.len() > 1;
+        let rail = self.sidebar_hidden && self.workspace.projects().len() > 1;
         match (self.sidebar_hidden, rail) {
             (false, _) => (rail, self.sidebar_width, 8.0),
             (true, true) => (rail, RAIL_WIDTH, 6.0),
@@ -373,23 +373,25 @@ impl State {
         {
             Ok(session) => {
                 let mut tab = Tab::new(title, session);
-                tab.retarget = Some(retarget);
+                tab.set_retarget(retarget);
                 tab
             }
             Err(error) => {
                 let message = format!("failed to start {title}: {error:#}");
                 let mut tab = Tab::new(title, Session::fixture(Grid::message(&message)));
-                tab.status = Status::Failed(format!("{error:#}"));
+                tab.failed_to_start(format!("{error:#}"));
                 tab
             }
         };
-        tab.command = command.map(str::to_owned);
-        tab.cwd = Some(cwd.to_owned());
+        tab.set_command(command);
+        tab.set_cwd(cwd);
         tab
     }
 
     pub(crate) fn active_root(&self) -> Option<PathBuf> {
-        self.workspace.project().map(|project| project.root.clone())
+        self.workspace
+            .project()
+            .map(|project| project.root().to_owned())
     }
 }
 
@@ -410,8 +412,8 @@ impl TerminalSource for State {
                 .tray_sessions()
                 .for_each(|session| session.resize(surface)),
             TERMINAL_MARK => {
-                for project in &workspace.projects {
-                    for session in project.tabs.iter().map(|tab| &tab.session) {
+                for project in workspace.projects() {
+                    for session in project.tabs().iter().map(Tab::session) {
                         let id = session.id();
                         let pane = project
                             .split_of(id)
@@ -455,8 +457,8 @@ impl TerminalSource for State {
             DRAWER_MARK => workspace
                 .project()
                 // Not `drawer_session`, which is gone once closing starts, so the drawer slides out showing its process.
-                .and_then(|project| project.tray.get(project.drawer))
-                .map(|tab| &tab.session),
+                .and_then(|project| project.tray().get(project.drawer_index()))
+                .map(Tab::session),
             TERMINAL_MARK => workspace
                 .active_session()
                 .filter(|_| self.shown_split().is_none()),

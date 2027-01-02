@@ -427,8 +427,8 @@ fn hidden_attention(
         return Vec::new();
     };
     let (mut before, mut after) = (false, false);
-    for (tab, span) in project.tabs.iter().zip(areas.tabs.iter()) {
-        if tab.session.attention() == Attention::Alert {
+    for (tab, span) in project.tabs().iter().zip(areas.tabs.iter()) {
+        if tab.session().attention() == Attention::Alert {
             let dot_start = span.start + PILL_PADDING;
             before |= dot_start < left;
             after |= dot_start + DOT > left + width;
@@ -453,11 +453,12 @@ pub(crate) fn shown_items(state: &State) -> Vec<(String, Option<u64>)> {
     let Some(project) = state.workspace.project() else {
         return Vec::new();
     };
-    let session = |tab: &Tab| Some(tab.session.id());
-    let tab = (project.active_tab()).map(|tab| (List::Tabs.key(project.active_tab), session(tab)));
-    let chip = (project.drawer_tab()).map(|tab| (chip_key(project.drawer), session(tab)));
-    let panel = project.dock.shown_tab().map(|key| (key, None));
-    let project = Some((List::Projects.key(state.workspace.active), None));
+    let session = |tab: &Tab| Some(tab.session().id());
+    let tab =
+        (project.active_tab()).map(|tab| (List::Tabs.key(project.active_index()), session(tab)));
+    let chip = (project.drawer_tab()).map(|tab| (chip_key(project.drawer_index()), session(tab)));
+    let panel = project.dock().shown_tab().map(|key| (key, None));
+    let project = Some((List::Projects.key(state.workspace.active_index()), None));
     [project, tab, chip, panel].into_iter().flatten().collect()
 }
 
@@ -470,11 +471,11 @@ const PROGRESS_WIDTH: f32 = 28.0;
 const PROGRESS_SEGMENT_WIDTH: f32 = 10.0;
 
 fn progress_bar(theme: &tok::Theme, accent: Color, tab: &Tab) -> Option<El> {
-    let working = (tab.program_state == Some(ProgramState::Working)).then_some(Progress {
+    let working = (tab.program_state() == Some(ProgramState::Working)).then_some(Progress {
         kind: ProgressKind::Indeterminate,
         percent: 0,
     });
-    let progress = tab.progress.or(working)?;
+    let progress = tab.progress().or(working)?;
     let filled = |color| {
         el().w(PROGRESS_WIDTH * f32::from(progress.percent) / 100.0)
             .fill(color)
@@ -528,12 +529,12 @@ const SHAKE: &[Beat] = &[
 const FLASH: &[Beat] = &[Beat::new(0.0), Beat::new(0.8).opacity(0.0)];
 
 fn just_changed(tab: &Tab) -> bool {
-    tab.state_changed
+    tab.state_changed()
         .is_some_and(|changed| changed.elapsed() < STATE_CHANGE)
 }
 
 fn in_background(tab: &Tab) -> bool {
-    tab.session.visibility() != Visibility::Shown
+    tab.session().visibility() != Visibility::Shown
 }
 
 /// What the tab's program says it is doing, unless it is working, which `progress_bar` shows.
@@ -545,7 +546,7 @@ fn program_state_icon(theme: &tok::Theme, tab: &Tab) -> Option<El> {
             .key(key)
             .color(color)
     };
-    Some(match tab.program_state? {
+    Some(match tab.program_state()? {
         ProgramState::Working => return None,
         ProgramState::Idle => symbol("state-idle", theme.text),
         ProgramState::Done => {
@@ -571,7 +572,7 @@ fn program_state_icon(theme: &tok::Theme, tab: &Tab) -> Option<El> {
 /// Draws the eye to a tab whose program has just finished or failed, behind its label.
 fn state_change_backdrop(accent: Color, tab: &Tab) -> Option<El> {
     let light = |key, color: Color| el().key(key).w_full().h_full().fill(color.alpha(0.35));
-    let light = match tab.program_state? {
+    let light = match tab.program_state()? {
         _ if !just_changed(tab) => return None,
         ProgramState::Done if in_background(tab) => light("done-sweep", accent)
             .looping(LoopSpec::slide(0.7, [-1.0, 0.0], [1.0, 0.0]))
@@ -598,7 +599,7 @@ const RUNNER_SECONDS: f64 = 1.8;
 
 /// A light that runs round a background tab whose program waits for the user.
 fn waiting_border(cx: &Cx<State>, tab: &Tab) -> Option<El> {
-    if tab.program_state != Some(ProgramState::Blocked) || !in_background(tab) {
+    if tab.program_state() != Some(ProgramState::Blocked) || !in_background(tab) {
         return None;
     }
     let ring = |alpha| {
@@ -627,8 +628,8 @@ fn waiting_border(cx: &Cx<State>, tab: &Tab) -> Option<El> {
 }
 
 fn status_dot(theme: &tok::Theme, tab: &Tab) -> El {
-    dot(match &tab.status {
-        Status::Running if tab.command_failed => danger(),
+    dot(match tab.status() {
+        Status::Running if tab.command_failed() => danger(),
         Status::Running => success(),
         Status::Failed(_) => danger(),
         Status::Stopped | Status::Exited => theme.text_secondary,
@@ -645,17 +646,17 @@ fn sidebar(
     let (rail, sidebar_width, sidebar_padding) = state.sidebar_metrics();
     let projects = state
         .workspace
-        .projects
+        .projects()
         .iter()
         .enumerate()
         .filter(|_| sidebar_width > 0.0)
         .map(|(index, project)| {
             let key = List::Projects.key(index);
             let menu_key = key.clone();
-            let active = index == state.workspace.active;
+            let active = index == state.workspace.active_index();
             let shows_close = active || state.hovered_project == Some(index);
             let project_tab = if rail {
-                let mut initials = project.name.chars();
+                let mut initials = project.name().chars();
                 let initials: String = initials
                     .next()
                     .into_iter()
@@ -664,7 +665,7 @@ fn sidebar(
                     .collect();
                 let marker = attention_dot(accent, project.attention())
                     .map(|marker| marker.absolute(RAIL_TAB - DOT - 3.0, 3.0));
-                reactive(theme, button(theme, key, &project.name, active))
+                reactive(theme, button(theme, key, project.name(), active))
                     .size(RAIL_TAB, RAIL_TAB)
                     .center()
                     .radius(sidebar_radius(rail))
@@ -674,7 +675,7 @@ fn sidebar(
                 pill(
                     theme,
                     key,
-                    &project.name,
+                    project.name(),
                     active,
                     attention_dot(accent, project.attention()),
                 )
@@ -692,8 +693,8 @@ fn sidebar(
                 }))
             };
             let project_tab = project_tab
-                .help(&project.name)
-                .help_row(abbreviate_home(&project.root))
+                .help(project.name())
+                .help_row(abbreviate_home(project.root()))
                 .children(digit_hint(state, theme, List::Projects, index))
                 .children(
                     drag::drop_highlight(state, cx, Place::Project(index))
@@ -706,8 +707,8 @@ fn sidebar(
                 index,
                 &areas.projects,
             );
-            let item = Item::Project(project.root.clone());
-            draggable(project_tab, item, &project.name)
+            let item = Item::Project(project.root().to_owned());
+            draggable(project_tab, item, project.name())
                 .on_hover_change(move |state: &mut State, hovered, _: &mut Tx| {
                     if hovered {
                         state.hovered_project = Some(index);
@@ -721,17 +722,17 @@ fn sidebar(
                     let to_main = state
                         .is_torn_off()
                         .then(|| PopupItem::new("main", "Move to main window"));
-                    let to_new = (state.workspace.projects.len() > 1)
+                    let to_new = (state.workspace.projects().len() > 1)
                         .then(|| PopupItem::new("move", "Move to new window"));
                     let items: Vec<_> = to_new.into_iter().chain(to_main).collect();
                     if items.is_empty() {
                         return;
                     }
                     let menu = PopupMenu::new().items(items);
-                    let Some(project) = state.workspace.projects.get(index) else {
+                    let Some(project) = state.workspace.projects().get(index) else {
                         return;
                     };
-                    let root = project.root.clone();
+                    let root = project.root().to_owned();
                     tx.popup_menu(menu, &menu_key, move |state: &mut State, picked, _| {
                         let Some(index) = state.workspace.project_index(&root) else {
                             return;
@@ -780,8 +781,11 @@ fn sidebar(
                 .children(toggle_in_sidebar(sidebar_width).then(|| sidebar_toggle(state, theme))),
         )
         .child(
-            reveal_shown::<State>(list, Some(List::Projects.key(state.workspace.active)))
-                .children(projects),
+            reveal_shown::<State>(
+                list,
+                Some(List::Projects.key(state.workspace.active_index())),
+            )
+            .children(projects),
         )
         .children(new_project.map(|zone| el().w_full().px(sidebar_padding).child(zone)))
         .children((!state.sidebar_hidden).then(|| {
@@ -869,7 +873,7 @@ fn new_project_zone(
 
 fn tab_menu(state: &State, index: usize) -> Option<PopupMenu> {
     let project = state.workspace.project()?;
-    let session = project.tabs.get(index)?.session.id();
+    let session = project.tabs().get(index)?.session().id();
     let split = (project.split_of(session)).map(|_| PopupItem::new("unsplit", "Remove from split"));
     let to_new =
         (state.workspace.can_move_tab()).then(|| PopupItem::new("move", "Move to new window"));
@@ -880,7 +884,7 @@ fn tab_menu(state: &State, index: usize) -> Option<PopupMenu> {
 /// The progress bar, or the close button on the tab under the pointer. Every tab keeps the room, so
 /// neither changes its width or covers its title.
 fn tab_end(theme: &tok::Theme, accent: Color, tab: &Tab, index: usize) -> El {
-    let session = tab.session.id();
+    let session = tab.session().id();
     row()
         .w(PROGRESS_WIDTH)
         .justify_end()
@@ -915,12 +919,12 @@ fn tab_strip(
     let tabs = state.workspace.project().map_or_else(Vec::new, |project| {
         let split = project.shown_split();
         project
-            .tabs
+            .tabs()
             .iter()
             .enumerate()
             .map(|(index, tab)| {
-                let session = tab.session.id();
-                let active = index == project.active_tab;
+                let session = tab.session().id();
+                let active = index == project.active_index();
                 let key = List::Tabs.key(index);
                 let label = tab.label();
                 let pill = tab_pill(
@@ -931,8 +935,8 @@ fn tab_strip(
                     [
                         state_change_backdrop(accent, tab),
                         // The border round a program that waits already asks for attention.
-                        attention_dot(accent, tab.session.attention())
-                            .filter(|_| tab.program_state != Some(ProgramState::Blocked)),
+                        attention_dot(accent, tab.session().attention())
+                            .filter(|_| tab.program_state() != Some(ProgramState::Blocked)),
                         program_state_icon(theme, tab),
                     ]
                     .into_iter()
@@ -974,7 +978,7 @@ fn tab_strip(
             })
             .collect()
     });
-    let shown = (state.workspace.project()).map(|project| List::Tabs.key(project.active_tab));
+    let shown = (state.workspace.project()).map(|project| List::Tabs.key(project.active_index()));
     let hidden_attention = (state.workspace.project()).map_or_else(Vec::new, |project| {
         hidden_attention(project, cx, accent, areas)
     });
@@ -1062,8 +1066,8 @@ fn confirm_card(state: &State, theme: &tok::Theme) -> Option<El> {
             let name = state
                 .workspace
                 .project_index(root)
-                .and_then(|index| state.workspace.projects.get(index))
-                .map_or("this project", |project| &project.name);
+                .and_then(|index| state.workspace.projects().get(index))
+                .map_or("this project", Project::name);
             (
                 "close-confirm",
                 format!("Close {name}?"),
@@ -1254,7 +1258,7 @@ fn focus_overlays(state: &State, theme: &tok::Theme) -> Vec<El> {
     }
     overlays.extend(find::view(state, theme));
     if let Some((_, tab)) = state.workspace.focused_tab()
-        && tab.status != Status::Running
+        && !tab.is_running()
     {
         overlays.push(
             row()
@@ -1265,7 +1269,7 @@ fn focus_overlays(state: &State, theme: &tok::Theme) -> Vec<El> {
                 .radius(6.0)
                 .fill(theme.card)
                 .child(
-                    text(format!("{} · Enter restarts", status_text(&tab.status)))
+                    text(format!("{} · Enter restarts", status_text(tab.status())))
                         .color(theme.text),
                 ),
         );
@@ -1281,11 +1285,11 @@ fn tray_bar(
     accent: Color,
     opacity: f32,
 ) -> Option<El> {
-    (!project.tray.is_empty()).then(|| {
-        let chips = project.tray.iter().enumerate().map(|(index, tab)| {
+    (!project.tray().is_empty()).then(|| {
+        let chips = project.tray().iter().enumerate().map(|(index, tab)| {
             let key = chip_key(index);
             let open = project.drawer_shows(index);
-            let session = tab.session.id();
+            let session = tab.session().id();
             tab_pill(
                 theme,
                 key.clone(),
@@ -1305,7 +1309,7 @@ fn tray_bar(
             .on_secondary_press(move |_: &mut State, _, tx: &mut Tx| {
                 tx.popup_menu(tray_menu(), &key, move |state: &mut State, picked, _| {
                     let index = (state.workspace.project()).and_then(|project| {
-                        (project.tray.iter()).position(|tab| tab.session.id() == session)
+                        (project.tray().iter()).position(|tab| tab.session().id() == session)
                     });
                     if let Some(index) = index {
                         tray_action(state, index, picked);
@@ -1313,7 +1317,9 @@ fn tray_bar(
                 });
             })
         });
-        let shown = project.drawer_tab().map(|_| chip_key(project.drawer));
+        let shown = project
+            .drawer_tab()
+            .map(|_| chip_key(project.drawer_index()));
         row()
             .key("tray-bar")
             .w_full()
@@ -1343,12 +1349,12 @@ fn drawer(
     overlays: Vec<El>,
 ) -> El {
     let open = project.drawer_tab().is_some();
-    let header = project.tray.get(project.drawer).map(|tab| {
-        let index = project.drawer;
+    let header = project.tray().get(project.drawer_index()).map(|tab| {
+        let index = project.drawer_index();
         let action = |button: El, picked: &'static str| {
             button.on_press(move |state: &mut State| tray_action(state, index, Some(picked)))
         };
-        let stop = if tab.status == Status::Running {
+        let stop = if tab.is_running() {
             danger_button
         } else {
             bar_button
@@ -1361,7 +1367,7 @@ fn drawer(
             .items_center()
             .child(status_dot(theme, tab))
             .child(text(tab.label().to_owned()).color(theme.text).truncate())
-            .child(text(status_text(&tab.status).to_owned()).color(theme.text_secondary))
+            .child(text(status_text(tab.status()).to_owned()).color(theme.text_secondary))
             .child(el().grow(1.0))
             .child(action(
                 bar_button(theme, "drawer-restart", "Restart"),
@@ -1564,7 +1570,7 @@ impl SplitView<'_> {
     /// the pane's top. It sits in the padding above the text.
     fn grip(&self, session: u64) -> Option<El> {
         let project = self.state.workspace.project()?;
-        let tab = project.tabs.get(project.position(session)?)?;
+        let tab = project.tabs().get(project.position(session)?)?;
         let bar = el()
             .size(24.0, 3.0)
             .radius(1.5)
@@ -1663,7 +1669,7 @@ pub(crate) fn view(state: &State, cx: &mut Cx<State>) -> El {
     let accent = cx.accent();
     let areas = Rc::new(DropAreas::new(state, cx, state.sidebar_metrics().1));
     let mut overlays = Vec::new();
-    if state.workspace.projects.is_empty() {
+    if state.workspace.projects().is_empty() {
         overlays.push(
             col()
                 .key("empty-hint")
@@ -1725,11 +1731,11 @@ pub(crate) fn view(state: &State, cx: &mut Cx<State>) -> El {
     }
     let focus_overlays = focus_overlays(state, &theme);
     let project = state.workspace.project();
-    let drawer_focused = project.is_some_and(|project| project.drawer_focused);
+    let drawer_focused = project.is_some_and(Project::drawer_focused);
     let mut tab_overlays = Vec::new();
     let mut drawer_overlays = Vec::new();
     let mut overlay_overlays = Vec::new();
-    if project.is_some_and(|project| project.overlay_open) {
+    if project.is_some_and(Project::overlay_open) {
         overlay_overlays = focus_overlays;
     } else if drawer_focused {
         drawer_overlays = focus_overlays;
@@ -1795,7 +1801,7 @@ pub(crate) fn view(state: &State, cx: &mut Cx<State>) -> El {
 pub(crate) fn window_title(workspace: &Workspace) -> String {
     workspace.project().map_or_else(
         || "Benches".to_owned(),
-        |project| format!("{} — Benches", project.name),
+        |project| format!("{} — Benches", project.name()),
     )
 }
 
@@ -1898,10 +1904,10 @@ mod tests {
     }
 
     fn assert_names_projects(runtime: &Runtime<State>) {
-        for (index, project) in runtime.state.workspace.projects.iter().enumerate() {
+        for (index, project) in runtime.state.workspace.projects().iter().enumerate() {
             let help = help_by_key(runtime, &List::Projects.key(index)).unwrap_or_default();
-            assert!(help.starts_with(&project.name), "{help:?}");
-            assert!(help.ends_with(&abbreviate_home(&project.root)), "{help:?}");
+            assert!(help.starts_with(project.name()), "{help:?}");
+            assert!(help.ends_with(&abbreviate_home(project.root())), "{help:?}");
         }
     }
 
@@ -1918,7 +1924,7 @@ mod tests {
     fn a_project_name_has_no_tooltip_of_its_own() {
         let long = "a project with a name far too long for the sidebar";
         let mut state = workspace_state();
-        state.workspace.projects[1].name = long.to_owned();
+        state.workspace.projects_mut()[1].move_to(Path::new("/dev").join(long));
         let runtime = runtime_with(state);
         assert_eq!(help_by_text(&runtime, long), None);
     }
@@ -1929,16 +1935,16 @@ mod tests {
         for (title, help) in [("short", None), (long, Some(long.to_owned()))] {
             let mut state = workspace_state();
             add_scene_tray(&mut state);
-            let project = &mut state.workspace.projects[0];
-            project.tabs[2].program_title = Some(title.to_owned());
+            let project = &mut state.workspace.projects_mut()[0];
+            project.tabs_mut()[2].set_program_title(title.to_owned());
             let mut runtime = runtime_with(state);
             settle(&mut runtime);
             assert_eq!(help_by_text(&runtime, title), help);
 
             runtime.update(|state, _| {
-                let project = &mut state.workspace.projects[0];
-                project.tabs[2].program_title = None;
-                project.tray[0].program_title = Some(title.to_owned());
+                let project = &mut state.workspace.projects_mut()[0];
+                project.tabs_mut()[2].set_program_title(String::new());
+                project.tray_mut()[0].set_program_title(title.to_owned());
             });
             settle(&mut runtime);
             assert_eq!(help_by_text(&runtime, title), help);
@@ -1948,10 +1954,10 @@ mod tests {
     #[test]
     fn progress_of_unknown_length_slides_along_its_bar() {
         let mut state = workspace_state();
-        state.workspace.projects[0].tabs[0].progress = Some(Progress {
+        state.workspace.projects_mut()[0].tabs_mut()[0].set_progress(Some(Progress {
             kind: ProgressKind::Indeterminate,
             percent: 0,
-        });
+        }));
         let mut runtime = runtime_with(state);
         runtime.frame(0.3);
         let before = drawn(&runtime, "progress-segment");
@@ -1968,7 +1974,9 @@ mod tests {
             (Some(ProgramState::Working), [true, false]),
             (Some(ProgramState::Done), [false, true]),
         ] {
-            runtime.update(|app, _| app.workspace.projects[0].tabs[0].program_state = state);
+            runtime.update(|app, _| {
+                app.workspace.projects_mut()[0].tabs_mut()[0].set_program_state(state, None)
+            });
             settle(&mut runtime);
             let drawn =
                 ["progress-segment", "state-done"].map(|key| runtime.presented(key).is_some());
@@ -1984,9 +1992,9 @@ mod tests {
             (Some(ProgramState::Blocked), [false, true]),
         ] {
             runtime.update(|app, _| {
-                let tab = &mut app.workspace.projects[0].tabs[1];
-                tab.program_state = state;
-                tab.session.alert();
+                let tab = &mut app.workspace.projects_mut()[0].tabs_mut()[1];
+                tab.set_program_state(state, None);
+                tab.session().alert();
             });
             settle(&mut runtime);
             let tab = List::Tabs.key(1);
@@ -2000,12 +2008,12 @@ mod tests {
     fn a_border_runs_round_a_waiting_tab_only_in_the_background() {
         let mut runtime = workspace_runtime();
         runtime.update(|app, _| {
-            for (tab, state) in (app.workspace.projects[0].tabs.iter_mut()).zip([
+            for (tab, state) in (app.workspace.projects_mut()[0].tabs_mut().iter_mut()).zip([
                 ProgramState::Blocked,
                 ProgramState::Blocked,
                 ProgramState::Done,
             ]) {
-                tab.program_state = Some(state);
+                tab.set_program_state(Some(state), None);
             }
         });
         settle(&mut runtime);
@@ -2032,9 +2040,8 @@ mod tests {
         let shown = |state, background: bool, changed: Option<Instant>| {
             let mut runtime = workspace_runtime();
             runtime.update(|app, _| {
-                let tab = &mut app.workspace.projects[0].tabs[usize::from(background)];
-                tab.program_state = Some(state);
-                tab.state_changed = changed;
+                let tab = &mut app.workspace.projects_mut()[0].tabs_mut()[usize::from(background)];
+                tab.set_program_state(Some(state), changed);
             });
             runtime.frame(0.1);
             ["done-sweep", "error-flash"].map(|key| runtime.presented(key).is_some())
@@ -2067,17 +2074,17 @@ mod tests {
         for title in ["short", &"far longer than any tab is wide ".repeat(9)] {
             let mut runtime = workspace_runtime();
             runtime.update(|state, _| {
-                state.workspace.projects[0].tabs[2].program_title = Some(title.to_owned());
+                state.workspace.projects_mut()[0].tabs_mut()[2].set_program_title(title.to_owned());
             });
             settle(&mut runtime);
             let idle = drawn(&runtime, "tab-2");
             assert!(idle[2] <= TAB_MAX_WIDTH);
 
             runtime.update(|state, _| {
-                state.workspace.projects[0].tabs[2].progress = Some(Progress {
+                state.workspace.projects_mut()[0].tabs_mut()[2].set_progress(Some(Progress {
                     kind: ProgressKind::Normal,
                     percent: 50,
-                });
+                }));
             });
             settle(&mut runtime);
             assert_eq!(drawn(&runtime, "tab-2"), idle);
@@ -2142,8 +2149,8 @@ mod tests {
         settle(&mut runtime);
         runtime.pointer_up(left, y);
         settle(&mut runtime);
-        let first = &runtime.state.workspace.projects[0].tabs[0];
-        assert_eq!(Some(first.session.id()), dragged);
+        let first = &runtime.state.workspace.projects()[0].tabs()[0];
+        assert_eq!(Some(first.session().id()), dragged);
         assert!(in_view(&runtime, "tabs", "tab-0"));
     }
 
@@ -2165,8 +2172,8 @@ mod tests {
         let mut runtime = crowded_runtime(NARROW);
         let dragged = runtime.state.session().map(Session::id);
         drag_onto(&mut runtime, "tab-14", "tab-13");
-        let beside = &runtime.state.workspace.projects[0].tabs[13];
-        assert_eq!(Some(beside.session.id()), dragged);
+        let beside = &runtime.state.workspace.projects()[0].tabs()[13];
+        assert_eq!(Some(beside.session().id()), dragged);
     }
 
     #[test]
@@ -2175,9 +2182,9 @@ mod tests {
         runtime.state.workspace.select_project(13);
         settle(&mut runtime);
         drag_onto(&mut runtime, "project-13", "project-12");
-        let projects = &runtime.state.workspace.projects;
-        assert_eq!(projects[12].name, "project-11");
-        assert_eq!(projects[13].name, "project-10");
+        let projects = runtime.state.workspace.projects();
+        assert_eq!(projects[12].name(), "project-11");
+        assert_eq!(projects[13].name(), "project-10");
     }
 
     #[test]
@@ -2190,7 +2197,9 @@ mod tests {
         runtime.state.workspace.select_tab(4);
         settle(&mut runtime);
         assert_eq!(dots(&runtime), [false, false], "the tab shows its own");
-        runtime.state.workspace.projects[0].tabs[14].session.alert();
+        runtime.state.workspace.projects()[0].tabs()[14]
+            .session()
+            .alert();
         settle(&mut runtime);
         assert_eq!(dots(&runtime), [false, true]);
     }
