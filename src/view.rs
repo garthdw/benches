@@ -371,7 +371,7 @@ const SHORTCUTS_INSET: f32 = 12.0;
 fn shortcut_popup(state: &State, cx: &Cx<State>, theme: &tok::Theme) -> Option<El> {
     let hints = &state.keyboard.shortcut_hints;
     // The command centre shows its rows' own shortcuts.
-    if hints.is_empty() || state.palette.open {
+    if hints.is_empty() || state.palette.is_open() {
         return None;
     }
     let (width, _) = cx.window_size();

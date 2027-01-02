@@ -22,10 +22,7 @@ use crate::actions::{
 use crate::commands::{run_command, run_shortcut};
 use crate::find::poll_find;
 use crate::input::caret_rect;
-use crate::palette::{
-    poll_busy, poll_folders, poll_history, poll_loading, poll_page, poll_page_query, poll_prefix,
-    poll_selection,
-};
+use crate::palette::{poll_busy, poll_folders, poll_page, poll_page_query, poll_prefix};
 use crate::panel::poll_panels;
 use crate::plugins::poll_plugins;
 use crate::view::{shown_items, view, window_title};
@@ -74,7 +71,7 @@ pub(crate) fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     }
     state.workspace.set_keys_elsewhere(tx.focused().is_some());
     let active = state.session().map(Session::id);
-    changed |= poll_selection(state);
+    changed |= state.palette.poll_selection();
     changed |= poll_folders(state, now, tx);
     changed |= poll_prefix(state, now, tx);
     changed |= poll_page_query(state, now, tx);
@@ -82,8 +79,8 @@ pub(crate) fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     changed |= poll_page(state, tx);
     changed |= poll_panels(state, tx);
     changed |= poll_busy(state, tx);
-    changed |= poll_loading(state, now, tx);
-    changed |= poll_history(state);
+    changed |= state.palette.poll_loading(now, tx);
+    changed |= state.palette.poll_history();
     changed |= poll_plugins(state);
     changed |= poll_reload_toast(state, now, tx);
     changed |= dismiss_confirms(state, |workspace, confirm| match confirm {
@@ -904,7 +901,7 @@ mod tests {
     fn an_option_key_that_isnt_alt_types_its_character() {
         let mut runtime = app_runtime();
         press_command(&mut runtime, Command::Palette);
-        runtime.state.palette.error = Some("failed".to_owned());
+        runtime.state.palette.show_error(&anyhow::anyhow!("failed"));
         let mut hold = |key, pressed| {
             let event = PhysicalInput::Key {
                 key,
@@ -919,7 +916,7 @@ mod tests {
             };
             runtime.physical_key_input_with_modifier(event, None, None, None);
             runtime.frame(1.0 / 60.0);
-            assert!(runtime.state.palette.error.is_some());
+            assert!(runtime.state.palette.error().is_some());
             [
                 OptionAsAlt::Both(true),
                 OptionAsAlt::Both(false),
@@ -2655,7 +2652,7 @@ mod tests {
         press_command(runtime, Command::Palette);
         press(runtime, Key::Text(query.into()), Mods::default());
         runtime.frame(0.0);
-        runtime.state.palette.selected = 2;
+        runtime.state.palette.select(2);
         press(runtime, Key::Enter, Mods::default());
     }
 
@@ -3073,7 +3070,7 @@ mod tests {
             Key::Text("move project".into()),
             Mods::default(),
         );
-        runtime.state.palette.selected = 0;
+        runtime.state.palette.select(0);
         press(&mut runtime, Key::Enter, Mods::default());
         let workspace = &runtime.state.workspace;
         assert_eq!(workspace.projects().len(), 1);

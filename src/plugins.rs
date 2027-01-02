@@ -15,14 +15,14 @@ use benches_plugin::{
 };
 use rune::{Tx, Waker};
 
-use crate::palette_state::{Outcome, Page};
+use crate::palette_state::{INPUT_KEY, Outcome, Page};
 use crate::state::State;
 use benches_core::session::Session;
 use benches_model::action::{Action, PageRow, PluginCall, QueryRows, RowAction};
 use benches_model::contributions::plugin_dirs;
 use benches_model::fleet::Fleet;
 use benches_model::jump;
-use benches_model::work::{CancelOnDrop, spawn_waking};
+use benches_model::work::spawn_waking;
 use benches_model::workspace::{Project, Workspace};
 
 /// What asking a plugin takes from the window.
@@ -91,18 +91,10 @@ pub(crate) fn invoke(state: &mut State, call: &PluginCall, tx: &mut Tx) {
                 .start_busy(label.clone(), filter, answer, cancel);
         }
         None => {
-            let page = Page {
-                loading: call
-                    .loading
-                    .clone()
-                    .unwrap_or_else(|| "Loading…".to_owned()),
-                pending: Some(answer),
-                _cancel: CancelOnDrop(cancel),
-                ..Page::loaded(Vec::new())
-            };
-            state
-                .palette
-                .open_page(page, call.arg.as_deref().unwrap_or_default(), tx);
+            let label = (call.loading.clone()).unwrap_or_else(|| "Loading…".to_owned());
+            let page = Page::loading(label, answer, cancel);
+            (state.palette).open_page(page, call.arg.as_deref().unwrap_or_default());
+            tx.focus(INPUT_KEY, false);
         }
     }
 }
@@ -380,7 +372,7 @@ pub(crate) mod tests {
 
     use super::*;
     use crate::commands::run_effects;
-    use crate::palette::{found_folders, palette_rows, visible_rows};
+    use crate::palette::{found_folders, palette_rows};
     use crate::palette_state::palette_actions;
     use crate::test_support::*;
     use benches_model::contributions::*;
@@ -548,11 +540,8 @@ esac"#;
     fn wait_for_answer(runtime: &mut Runtime<State>) {
         frame_until(runtime, "the plugin to answer", |runtime| {
             let palette = &runtime.state.palette;
-            palette.busy.is_none()
-                && palette
-                    .page
-                    .as_ref()
-                    .is_none_or(|page| page.pending.is_none())
+            palette.busy_label().is_none()
+                && (palette.page()).is_none_or(|page| page.loading_label().is_none())
         });
     }
 
@@ -614,7 +603,7 @@ esac"#;
                 ("just build", "Run just build"),
             ];
             wanted.map(|(query, wanted)| {
-                runtime.state.palette.edit = rune::TextEdit::new(query);
+                *runtime.state.palette.edit_mut() = rune::TextEdit::new(query);
                 shown_labels(runtime).iter().any(|label| label == wanted)
             })
         };
@@ -656,25 +645,26 @@ esac"#;
     fn a_page_from_a_plugin_filters_and_enter_runs_a_rows_effects() {
         let (_dir, mut runtime) = plugin_runtime();
         type_and_enter(&mut runtime, "stub ma");
-        assert_eq!(runtime.state.palette.edit.text, "ma");
+        assert_eq!(runtime.state.palette.edit().text, "ma");
         assert!(runtime.find("palette-0").is_some());
         wait_for_answer(&mut runtime);
-        let shown: Vec<String> = runtime
-            .state
-            .palette
-            .page
-            .iter()
-            .flat_map(|page| &page.rows)
-            .map(|row| row.label.clone())
-            .collect();
-        assert_eq!(shown, ["main", "feature"]);
+        let mut shown_for = |typed: &str| -> Vec<String> {
+            let palette = &mut runtime.state.palette;
+            *palette.edit_mut() = rune::TextEdit::new(typed);
+            (palette.page_rows().iter())
+                .map(|visible| visible.row.label.clone())
+                .collect()
+        };
+        assert_eq!(shown_for(""), ["main", "feature"]);
+        assert_eq!(shown_for("ma"), ["main"]);
+        runtime.update(|_, tx| tx.focus(INPUT_KEY, false));
         press(&mut runtime, Key::Enter, Mods::default());
         let workspace = &runtime.state.workspace;
         assert_eq!(
             workspace.projects().last().unwrap().root(),
             Path::new("/dev/main")
         );
-        assert!(!runtime.state.palette.open);
+        assert!(!runtime.state.palette.is_open());
     }
 
     #[test]
@@ -818,8 +808,8 @@ esac"#;
         assert_eq!(queries(&dir), [""], "further typing filters locally");
 
         press(&mut runtime, Key::Enter, Mods::CMD);
-        assert!(runtime.state.palette.open);
-        assert_eq!(runtime.state.palette.edit.text, "rec docs-serve ");
+        assert!(runtime.state.palette.is_open());
+        assert_eq!(runtime.state.palette.edit().text, "rec docs-serve ");
 
         press(&mut runtime, Key::Text("nope".into()), Mods::default());
         assert_eq!(
@@ -835,8 +825,9 @@ esac"#;
         type_and_enter(&mut runtime, "everything");
         wait_for_answer(&mut runtime);
         let shown = |runtime: &Runtime<State>| -> Vec<String> {
-            let page = runtime.state.palette.page.as_ref().unwrap();
-            page.rows.iter().map(|row| row.label.clone()).collect()
+            (runtime.state.palette.page_rows().iter())
+                .map(|visible| visible.row.label.clone())
+                .collect()
         };
         assert_eq!(shown(&runtime), ["alpha", "beta"]);
         assert!(queries(&dir).is_empty());
@@ -846,7 +837,7 @@ esac"#;
         });
         assert_eq!(queries(&dir), ["al"]);
         assert_eq!(
-            visible_rows(&runtime.state).len(),
+            runtime.state.palette.page_rows().len(),
             2,
             "unfiltered by the host"
         );
@@ -904,7 +895,7 @@ printf '{{"id":%s,"subjects":[{{"folder":{{"path":"/dev"}}}},{{"folder":{{"path"
             .iter()
             .position(|action| *action == jump("/dev/site-a"));
         assert_eq!(second, first.map(|first| first + 1));
-        runtime.state.palette.selected = second.unwrap();
+        runtime.state.palette.select(second.unwrap());
         press(&mut runtime, Key::Enter, command());
         wait_for_answer(&mut runtime);
         assert_eq!(
@@ -965,7 +956,7 @@ printf '{{"id":%s,"subjects":[{{"folder":{{"path":"/dev"}}}},{{"folder":{{"path"
         let project = workspace.project().unwrap();
         assert_eq!(project.root(), Path::new("/dev/feature"));
         assert_eq!(project.name(), "feature");
-        assert!(!runtime.state.palette.open);
+        assert!(!runtime.state.palette.is_open());
     }
 
     #[test]
@@ -976,8 +967,8 @@ printf '{{"id":%s,"subjects":[{{"folder":{{"path":"/dev"}}}},{{"folder":{{"path"
         };
         bind(&mut runtime, "stub:list-command");
         press_chord(&mut runtime, "mod+alt+y");
-        assert!(runtime.state.palette.open);
-        assert!(runtime.state.palette.page.is_some());
+        assert!(runtime.state.palette.is_open());
+        assert!(runtime.state.palette.page().is_some());
         press(&mut runtime, Key::Escape, Mods::default());
         press_command(&mut runtime, benches_model::keymap::Command::Palette);
         press(
@@ -990,21 +981,18 @@ printf '{{"id":%s,"subjects":[{{"folder":{{"path":"/dev"}}}},{{"folder":{{"path"
 
         bind(&mut runtime, "missing:command");
         press_chord(&mut runtime, "mod+alt+y");
-        assert!(!runtime.state.palette.open);
+        assert!(!runtime.state.palette.is_open());
     }
 
     #[test]
     fn a_plugin_error_shows_in_the_command_centre() {
         let (_dir, mut runtime) = plugin_runtime();
         type_and_enter(&mut runtime, "fail x");
-        assert!(runtime.state.palette.busy.is_some());
+        assert!(runtime.state.palette.busy_label().is_some());
         wait_for_answer(&mut runtime);
         runtime.frame(1000.0);
-        assert!(runtime.state.palette.open);
-        assert_eq!(
-            runtime.state.palette.error.as_deref(),
-            Some("✗ no such thing")
-        );
+        assert!(runtime.state.palette.is_open());
+        assert_eq!(runtime.state.palette.error(), Some("✗ no such thing"));
         assert!(runtime.find("palette-error").is_some());
     }
 
@@ -1015,8 +1003,8 @@ printf '{{"id":%s,"subjects":[{{"folder":{{"path":"/dev"}}}},{{"folder":{{"path"
         assert!(runtime.find("palette-0").is_some());
         let pid = wait_for_pid(&dir.path().join("stub/pid"));
         close(&mut runtime);
-        assert!(runtime.state.palette.busy.is_none());
-        assert!(!runtime.state.palette.open);
+        assert!(runtime.state.palette.busy_label().is_none());
+        assert!(!runtime.state.palette.is_open());
         wait_for_pid_exit(pid, Duration::from_secs(15), "plugin");
     }
 
@@ -1034,19 +1022,19 @@ printf '{{"id":%s,"subjects":[{{"folder":{{"path":"/dev"}}}},{{"folder":{{"path"
     fn rows_from_a_busy_call_open_filtered_by_its_argument_with_the_top_row_selected() {
         let (_dir, mut runtime) = plugin_runtime();
         type_and_enter(&mut runtime, "find al");
-        assert!(runtime.state.palette.busy.is_some());
+        assert!(runtime.state.palette.busy_label().is_some());
         wait_for_answer(&mut runtime);
         runtime.frame(1000.0);
-        assert_eq!(runtime.state.palette.edit.text, "al");
-        assert_eq!(runtime.state.palette.selected, 0);
+        assert_eq!(runtime.state.palette.edit().text, "al");
+        assert_eq!(runtime.state.palette.selected(usize::MAX), 0);
     }
 
     #[test]
     fn a_fill_command_types_into_the_command_centre() {
         let (_dir, mut runtime) = plugin_runtime();
         type_and_enter(&mut runtime, "fill stub");
-        assert!(runtime.state.palette.open);
-        assert_eq!(runtime.state.palette.edit.text, "stub ");
+        assert!(runtime.state.palette.is_open());
+        assert_eq!(runtime.state.palette.edit().text, "stub ");
     }
 
     #[test]
@@ -1059,7 +1047,7 @@ printf '{{"id":%s,"subjects":[{{"folder":{{"path":"/dev"}}}},{{"folder":{{"path"
         assert_eq!(shown, format!("Run “{query}”"));
         assert!(row.matched(&shown, query).is_empty());
         press(&mut runtime, Key::Enter, Mods::default());
-        assert!(!runtime.state.palette.open);
+        assert!(!runtime.state.palette.is_open());
         let tray = runtime.state.workspace.project().unwrap().tray();
         assert_eq!(
             tray.last().and_then(|tab| tab.command()),
@@ -1076,7 +1064,7 @@ printf '{{"id":%s,"subjects":[{{"folder":{{"path":"/dev"}}}},{{"folder":{{"path"
     fn a_plugin_runs_built_in_commands_by_id() {
         let (_dir, mut runtime) = plugin_runtime();
         type_and_enter(&mut runtime, "plugin sidebar");
-        assert!(runtime.state.palette.busy.is_some());
+        assert!(runtime.state.palette.busy_label().is_some());
         wait_for_answer(&mut runtime);
         assert!(runtime.state.sidebar_hidden);
         let mut state = workspace_state();
@@ -1088,7 +1076,7 @@ printf '{{"id":%s,"subjects":[{{"folder":{{"path":"/dev"}}}},{{"folder":{{"path"
             &mut Tx::default(),
         );
         assert_eq!(
-            state.palette.error.as_deref(),
+            state.palette.error(),
             Some("No command “merge_into_main” here")
         );
     }
@@ -1105,7 +1093,7 @@ printf '{{"id":%s,"subjects":[{{"folder":{{"path":"/dev"}}}},{{"folder":{{"path"
             &mut Tx::default(),
         );
         assert_eq!(
-            state.palette.error.as_deref(),
+            state.palette.error(),
             Some("No project to run a command in")
         );
     }
@@ -1114,8 +1102,10 @@ printf '{{"id":%s,"subjects":[{{"folder":{{"path":"/dev"}}}},{{"folder":{{"path"
     fn a_plugin_row_action_takes_command_enter_on_the_jump_folder() {
         let (dir, mut runtime) = plugin_runtime();
         press(&mut runtime, Key::Text("site".into()), Mods::default());
-        runtime.state.palette.folders.query = Some("site".to_owned());
-        runtime.state.palette.folders.found = Some(vec![PathBuf::from("/dev/site")]);
+        runtime
+            .state
+            .palette
+            .set_folders("site", vec![PathBuf::from("/dev/site")]);
         runtime.invalidate();
         runtime.frame(0.0);
         let hint = runtime
@@ -1130,7 +1120,7 @@ printf '{{"id":%s,"subjects":[{{"folder":{{"path":"/dev"}}}},{{"folder":{{"path"
         );
         press(&mut runtime, Key::Enter, command());
         wait_for_answer(&mut runtime);
-        assert_eq!(runtime.state.palette.page.as_ref().unwrap().rows.len(), 2);
+        assert_eq!(runtime.state.palette.page_rows().len(), 2);
         let request = last_request(&dir);
         assert_eq!(
             request.subject,
@@ -1251,9 +1241,9 @@ printf '{{"id":%s,"subjects":[{{"folder":{{"path":"/dev"}}}},{{"folder":{{"path"
         let mut runtime = palette_runtime();
         runtime.state.fleet.plugins.set_plugins(worktrunk());
         type_and_enter(&mut runtime, "create worktree");
-        assert!(runtime.state.palette.open);
-        assert_eq!(runtime.state.palette.edit.text, "wt ");
-        assert_eq!(runtime.state.palette.edit.range(), (3, 3));
+        assert!(runtime.state.palette.is_open());
+        assert_eq!(runtime.state.palette.edit().text, "wt ");
+        assert_eq!(runtime.state.palette.edit().range(), (3, 3));
         press(&mut runtime, Key::Text("feature-x".into()), Mods::default());
         let actions = palette_rows(&runtime.state, false).actions;
         assert_eq!(label(&actions[0]), "Create worktree “feature-x”");

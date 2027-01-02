@@ -3,6 +3,7 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use crate::palette_state::INPUT_KEY;
 use crate::state::{Confirm, SIDEBAR_WIDTH, State, clamp_sidebar};
 use anyhow::Context;
 use benches_core::LogErr;
@@ -18,7 +19,7 @@ use benches_model::dock::{DOCK_WIDTH, clamp_dock};
 use benches_model::work::spawn_waking;
 use benches_model::workspace::{Project, SavedWorkspace, Slot, Tab, Workspace};
 use benches_platform::Link;
-use rune::{ClipboardOffer, ClipboardReadOptions, FileDialogOptions, TextEdit, Tx};
+use rune::{ClipboardOffer, ClipboardReadOptions, FileDialogOptions, Tx};
 
 /// Opens a tab in the active project, running in `cwd`, else the project's folder.
 pub(crate) fn open_tab(state: &mut State, title: &str, command: Option<&str>, cwd: Option<&Path>) {
@@ -528,26 +529,22 @@ pub(crate) fn scroll(state: &State, scroll: Scroll) {
 }
 
 pub(crate) fn open_palette(state: &mut State, tx: &mut Tx) {
-    state.palette.prefix.clear();
+    state.palette.forget_prefix();
     open_palette_with(state, "", tx);
 }
 
 pub(crate) fn open_palette_with(state: &mut State, text: &str, tx: &mut Tx) {
-    state.palette.edit = TextEdit::new(text);
-    state.palette.open = true;
-    state.palette.selected = 0;
-    state.palette.page = None;
-    state.palette.error = None;
-    state.palette.files.forget();
-    tx.focus("palette-input", false);
+    state.palette.open_with(text);
+    tx.focus(INPUT_KEY, false);
     if state.paths.is_some() {
         let shell = state.config.shell.clone();
-        let known = state.palette.history_stamp.clone();
-        state.palette.history_pending = Some(spawn_waking(state.waker.clone(), move || {
+        let known = state.palette.history_stamp().clone();
+        let loading = spawn_waking(state.waker.clone(), move || {
             history::load(&shell, &known)
                 .log_err("shell history")
                 .flatten()
-        }));
+        });
+        state.palette.await_history(loading);
     }
 }
 

@@ -2,82 +2,274 @@
 
 use std::cmp::Reverse;
 use std::path::{Path, PathBuf};
-use std::sync::mpsc;
+use std::sync::mpsc::{self, TryRecvError};
+use std::time::Duration;
 
 use benches_core::config::Config;
 use benches_core::history;
 use benches_core::plugins::Plugin;
 use benches_core::process::Cancel;
-use rune::{TextEdit, Tx};
+use rune::{TextEdit, Tx, WakeKey};
 
 use benches_model::action::{
-    Action, Match, PageRow, PluginCall, QueryRows, VisibleRow, fuzzy_match, rank_page,
+    Action, Match, PageRow, PluginCall, Query, QueryRows, VisibleRow, fuzzy_match, rank_page,
 };
 use benches_model::contributions::{self, Here, ProjectFiles};
 use benches_model::keymap::COMMANDS;
-use benches_model::work::{CancelOnDrop, Lookup};
+use benches_model::work::{CancelOnDrop, Lookup, try_answer};
 use benches_model::workspace::{Project, Workspace};
+use benches_plugin::Filter;
+
+/// The input's element key.
+pub(crate) const INPUT_KEY: &str = "palette-input";
+const FOLDER_LOOKUP: WakeKey = WakeKey::new(1);
+const PREFIX_LOOKUP: WakeKey = WakeKey::new(2);
+const PAGE_LOOKUP: WakeKey = WakeKey::new(3);
+const LOADING_ANIMATION: WakeKey = WakeKey::new(5);
+const LOADING_FRAME: Duration = Duration::from_millis(16);
 
 /// What a page that loads no rows says.
-pub(crate) const NOTHING_FOUND: &str = "Nothing found";
+const NOTHING_FOUND: &str = "Nothing found";
 
-#[derive(Default)]
+/// What the command centre shows.
+enum Mode {
+    /// With the page it closed from until the next poll, as the page comes back should the
+    /// action that closed it fail or take a while.
+    Closed(Option<Page>),
+    /// The rows for what is typed.
+    Rows,
+    Page(Page),
+    /// An action it waits for, and the page that one was run from.
+    Busy(Busy, Option<Page>),
+}
+
 pub(crate) struct Palette {
-    pub(crate) edit: TextEdit,
-    pub(crate) open: bool,
-    pub(crate) selected: usize,
+    mode: Mode,
+    edit: TextEdit,
+    selected: usize,
     /// The query `selected` was chosen for.
-    pub(crate) selected_query: String,
+    selected_query: String,
     /// The folders the jump command and providers found for the query.
-    pub(crate) folders: Lookup<String, Vec<PathBuf>>,
+    folders: Lookup<String, Vec<PathBuf>>,
     /// The rows a dynamic prefix's plugin answered with, for its call.
-    pub(crate) prefix: Lookup<PluginCall, QueryRows>,
-    pub(crate) files: ProjectFiles,
-    pub(crate) page: Option<Page>,
-    pub(crate) busy: Option<Busy>,
+    prefix: Lookup<PluginCall, QueryRows>,
+    files: ProjectFiles,
     /// Why the last action failed, shown in the command centre until the next edit.
-    pub(crate) error: Option<String>,
+    error: Option<String>,
     /// The login shell's history, newest first, suggested for `!` commands.
-    pub(crate) history: Vec<String>,
-    pub(crate) history_stamp: history::Stamp,
-    pub(crate) history_pending: Option<mpsc::Receiver<Option<history::Loaded>>>,
+    history: Vec<String>,
+    history_stamp: history::Stamp,
+    history_pending: Option<mpsc::Receiver<Option<history::Loaded>>>,
     /// When the current in-flight palette lookup started, and the latest frame timestamp, for the
     /// phasing bottom border.
-    pub(crate) loading_since: Option<f64>,
-    pub(crate) loading_now: f64,
+    loading_since: Option<f64>,
+    loading_now: f64,
+}
+
+impl Default for Palette {
+    fn default() -> Self {
+        Self {
+            mode: Mode::Closed(None),
+            edit: TextEdit::default(),
+            selected: 0,
+            selected_query: String::new(),
+            folders: Lookup::default(),
+            prefix: Lookup::default(),
+            files: ProjectFiles::default(),
+            error: None,
+            history: Vec::new(),
+            history_stamp: history::Stamp::default(),
+            history_pending: None,
+            loading_since: None,
+            loading_now: 0.0,
+        }
+    }
 }
 
 impl Palette {
+    pub(crate) fn is_open(&self) -> bool {
+        !matches!(self.mode, Mode::Closed(_))
+    }
+
+    /// Opens it on the rows for `text`.
+    pub(crate) fn open_with(&mut self, text: &str) {
+        self.set_page(None);
+        self.edit = TextEdit::new(text);
+        self.selected = 0;
+        self.error = None;
+        self.files.forget();
+    }
+
+    /// Shows `page` in place of the rows, with `filter` typed.
+    pub(crate) fn open_page(&mut self, page: Page, filter: &str) {
+        self.set_page(Some(page));
+        self.edit = TextEdit::new(filter);
+        self.selected = 0;
+        self.selected_query = filter.to_owned();
+        self.error = None;
+    }
+
     /// Ends the action that keeps it busy, whose answer would otherwise still run.
     pub(crate) fn close(&mut self) {
-        self.open = false;
-        self.busy = None;
+        self.mode = Mode::Closed(self.take_page());
+    }
+
+    /// Opens it on `page`, or on the rows without one, once the action it waits for is done.
+    fn set_page(&mut self, page: Option<Page>) {
+        self.mode = match std::mem::replace(&mut self.mode, Mode::Rows) {
+            Mode::Busy(busy, _) => Mode::Busy(busy, page),
+            _ => page.map_or(Mode::Rows, Mode::Page),
+        };
+    }
+
+    fn take_page(&mut self) -> Option<Page> {
+        match std::mem::replace(&mut self.mode, Mode::Rows) {
+            Mode::Rows => None,
+            Mode::Closed(page) | Mode::Busy(_, page) => page,
+            Mode::Page(page) => Some(page),
+        }
+    }
+
+    /// The page it shows, or will once the action it waits for is done.
+    pub(crate) fn page(&self) -> Option<&Page> {
+        match &self.mode {
+            Mode::Page(page) | Mode::Busy(_, Some(page)) => Some(page),
+            _ => None,
+        }
+    }
+
+    fn page_mut(&mut self) -> Option<&mut Page> {
+        match &mut self.mode {
+            Mode::Page(page) | Mode::Busy(_, Some(page)) => Some(page),
+            _ => None,
+        }
+    }
+
+    /// The action it waits for, which takes no keys but Escape.
+    pub(crate) fn busy_label(&self) -> Option<&str> {
+        match &self.mode {
+            Mode::Busy(busy, _) => Some(&busy.label),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn edit(&self) -> &TextEdit {
+        &self.edit
+    }
+
+    /// For Rune, which edits the text as the input's keys come in.
+    pub(crate) fn edit_mut(&mut self) -> &mut TextEdit {
+        &mut self.edit
+    }
+
+    /// Types `rest` after the text.
+    pub(crate) fn complete(&mut self, rest: &str) {
+        self.edit.insert(rest);
+        self.error = None;
+    }
+
+    pub(crate) fn query(&self) -> Query<'_> {
+        Query::of(&self.edit.text)
+    }
+
+    /// The selected one of `count` rows, which may have become fewer since.
+    pub(crate) fn selected(&self, count: usize) -> usize {
+        self.selected.min(count.saturating_sub(1))
+    }
+
+    pub(crate) fn select(&mut self, index: usize) {
+        self.selected = index;
+    }
+
+    pub(crate) fn select_previous(&mut self, count: usize) {
+        self.selected = self.selected(count).saturating_sub(1);
+    }
+
+    pub(crate) fn select_next(&mut self, count: usize) {
+        self.selected = self.selected.saturating_add(1);
+        self.selected = self.selected(count);
+    }
+
+    pub(crate) fn error(&self) -> Option<&str> {
+        self.error.as_deref()
+    }
+
+    pub(crate) fn clear_error(&mut self) {
+        self.error = None;
+    }
+
+    pub(crate) fn show_error(&mut self, error: &anyhow::Error) {
+        if !self.is_open() {
+            let page = self.take_page();
+            self.set_page(page);
+        }
+        self.error = Some(format!("{error:#}"));
+    }
+
+    pub(crate) fn files(&self) -> &ProjectFiles {
+        &self.files
+    }
+
+    /// Looks again for the files that plugins' rows depend on.
+    pub(crate) fn forget_files(&mut self) {
+        self.files.forget();
+    }
+
+    pub(crate) fn folders(&self) -> &Lookup<String, Vec<PathBuf>> {
+        &self.folders
+    }
+
+    /// Takes `folders` as what a lookup of `query` found.
+    pub(crate) fn set_folders(&mut self, query: &str, folders: Vec<PathBuf>) {
+        self.folders.clear();
+        self.folders.looked_up(query.to_owned());
+        self.folders.found = Some(folders);
+    }
+
+    /// What a dynamic prefix's plugin answered, and the call it answered.
+    pub(crate) fn prefix_answer(&self) -> Option<(&PluginCall, &QueryRows)> {
+        self.prefix.query.as_ref().zip(self.prefix.found.as_ref())
+    }
+
+    /// Has the next query ask its dynamic prefix's plugin again.
+    pub(crate) fn forget_prefix(&mut self) {
+        self.prefix.clear();
+    }
+
+    pub(crate) fn history(&self) -> &[String] {
+        &self.history
+    }
+
+    pub(crate) fn history_stamp(&self) -> &history::Stamp {
+        &self.history_stamp
+    }
+
+    pub(crate) fn set_history(&mut self, history: Vec<String>) {
+        self.history = history;
+    }
+
+    /// Takes the history from `loading` once it is there.
+    pub(crate) fn await_history(&mut self, loading: mpsc::Receiver<Option<history::Loaded>>) {
+        self.history_pending = Some(loading);
+    }
+
+    /// How long it has been loading, for its indicator.
+    pub(crate) fn loading_for(&self) -> Option<f64> {
+        let since = self.loading_since?;
+        Some((self.loading_now - since).max(0.0))
     }
 
     pub(crate) fn is_loading(&self) -> bool {
-        self.open
+        self.is_open()
             && (self.folders.pending.is_some()
                 || self.prefix.due.is_some()
                 || self.prefix.pending.is_some()
-                || self.busy.is_some()
-                || self.page.as_ref().is_some_and(|page| {
+                || self.busy_label().is_some()
+                || self.page().is_some_and(|page| {
                     page.pending.is_some()
                         || page.lookup.due.is_some()
                         || page.lookup.pending.is_some()
                 }))
-    }
-
-    pub(crate) fn set_page_rows(&mut self, rows: Vec<PageRow>) {
-        let Some(page) = &mut self.page else { return };
-        if rows.is_empty() {
-            self.error = Some(NOTHING_FOUND.to_owned());
-        }
-        page.rows = rows;
-    }
-
-    pub(crate) fn show_error(&mut self, error: &anyhow::Error) {
-        self.open = true;
-        self.error = Some(format!("{error:#}"));
     }
 
     /// Keeps the command centre busy with `label` until `result` answers, which closing it cancels.
@@ -89,25 +281,188 @@ impl Palette {
         result: Answer,
         cancel: Cancel,
     ) {
-        self.busy = Some(Busy {
+        let busy = Busy {
             label,
             filter: filter.to_owned(),
             result,
             _cancel: CancelOnDrop(cancel),
-        });
-        self.open = true;
+        };
+        self.mode = Mode::Busy(busy, self.take_page());
         self.error = None;
     }
 
-    /// Shows `page` in place of the command centre's rows, with `filter` typed.
-    pub(crate) fn open_page(&mut self, page: Page, filter: &str, tx: &mut Tx) {
-        self.page = Some(page);
-        self.open = true;
-        self.edit = TextEdit::new(filter);
+    /// Gives the page its rows, or says it found none, and with `requery`, has that call's plugin
+    /// filter them from now on.
+    pub(crate) fn fill_page(&mut self, rows: Vec<PageRow>, requery: Option<PluginCall>) {
+        let typed = self.edit.text.trim().to_owned();
+        let Some(page) = self.page_mut() else { return };
+        if requery.is_some() {
+            // These rows already answer what is typed.
+            page.lookup.looked_up(typed);
+        }
+        page.requery = requery;
+        self.set_page_rows(rows);
+    }
+
+    fn set_page_rows(&mut self, rows: Vec<PageRow>) {
+        let Some(page) = self.page_mut() else { return };
+        let empty = rows.is_empty();
+        page.rows = rows;
+        if empty {
+            self.error = Some(NOTHING_FOUND.to_owned());
+        }
+    }
+
+    /// The rows the page shows for what is typed.
+    pub(crate) fn page_rows(&self) -> Vec<VisibleRow<'_>> {
+        (self.page()).map_or_else(Vec::new, |page| page.visible(self.edit.text.trim()))
+    }
+
+    /// An edit reorders the rows, so the selection goes back to the top one, except on a page while
+    /// the selected row still matches. Checked after the edit lands, as the input applies it only
+    /// after its key handler passes the key on.
+    pub(crate) fn poll_selection(&mut self) -> bool {
+        if self.edit.text == self.selected_query {
+            return false;
+        }
+        let before = std::mem::replace(&mut self.selected_query, self.edit.text.clone());
+        let kept = self.page().and_then(|page| {
+            let before = page.visible(before.trim());
+            let selected = before.get(self.selected(before.len()))?;
+            (self.page_rows().iter()).position(|visible| std::ptr::eq(visible.row, selected.row))
+        });
+        self.selected = kept.unwrap_or(0);
+        true
+    }
+
+    /// Looks for folders matching the query with `ask`, once typing pauses.
+    pub(crate) fn poll_folders(
+        &mut self,
+        now: f64,
+        tx: &mut Tx,
+        ask: impl FnOnce(String, Cancel) -> mpsc::Receiver<Option<Vec<PathBuf>>>,
+    ) -> bool {
+        let query = (self.query().folder())
+            .filter(|_| self.is_open())
+            .map(str::to_owned);
+        self.folders.poll(query, now, FOLDER_LOOKUP, tx, ask)
+    }
+
+    /// The query whose dynamic prefix is to be asked for rows, if it has one.
+    pub(crate) fn prefix_query(&self) -> Option<&str> {
+        match self.query() {
+            Query::Search(query) if self.is_open() && self.page().is_none() => Some(query),
+            _ => None,
+        }
+    }
+
+    /// Asks the plugin of the dynamic prefix that the query starts with, which `call` is for, for
+    /// rows with `ask`, once typing pauses.
+    pub(crate) fn poll_prefix(
+        &mut self,
+        call: Option<PluginCall>,
+        now: f64,
+        tx: &mut Tx,
+        ask: impl FnOnce(PluginCall, Cancel) -> mpsc::Receiver<Option<QueryRows>>,
+    ) -> bool {
+        // Once a dynamic prefix answers with host-side filtering, further typing filters its rows
+        // locally without asking the plugin again.
+        let call = match (&call, self.prefix_answer()) {
+            (Some(next), Some((cached, found)))
+                if found.filter == Filter::Host && next.same_contribution(cached) =>
+            {
+                Some(cached.clone())
+            }
+            _ => call,
+        };
+        self.prefix.poll(call, now, PREFIX_LOOKUP, tx, ask)
+    }
+
+    /// Asks the plugin filtering a page for the rows matching what is typed with `ask`, once
+    /// typing pauses.
+    pub(crate) fn poll_page_query(
+        &mut self,
+        now: f64,
+        tx: &mut Tx,
+        ask: impl FnOnce(&PluginCall, String, Cancel) -> mpsc::Receiver<Option<QueryRows>>,
+    ) -> bool {
+        let query = self.edit.text.trim().to_owned();
+        let Some(page) = self.page_mut() else {
+            return false;
+        };
+        let Some(call) = &page.requery else {
+            return false;
+        };
+        let changed = (page.lookup).poll(Some(query), now, PAGE_LOOKUP, tx, |query, cancel| {
+            ask(call, query, cancel)
+        });
+        if let Some(found) = page.lookup.found.take() {
+            self.set_page_rows(found.rows);
+            self.selected = 0;
+        }
+        changed
+    }
+
+    /// What the page loading answered, once it has.
+    pub(crate) fn poll_page(&mut self) -> Option<anyhow::Result<Outcome>> {
+        if let Mode::Closed(page) = &mut self.mode {
+            *page = None;
+        }
+        let page = self.page_mut()?;
+        let answer = page.pending.as_ref().and_then(try_answer)?;
+        page.pending = None;
+        Some(answer)
+    }
+
+    /// What the action it waits for answered, once it has. An answer of rows opens a page for
+    /// them.
+    pub(crate) fn poll_busy(&mut self) -> Option<anyhow::Result<Outcome>> {
+        let Mode::Busy(busy, _) = &self.mode else {
+            return None;
+        };
+        let answer = try_answer(&busy.result)?;
+        let filter = busy.filter.clone();
+        let page = self.take_page();
+        self.set_page(page);
+        if matches!(answer, Ok(Outcome::Rows { .. })) {
+            self.open_page(Page::loaded(Vec::new()), &filter);
+        }
+        Some(answer)
+    }
+
+    pub(crate) fn poll_history(&mut self) -> bool {
+        let Some(pending) = &self.history_pending else {
+            return false;
+        };
+        let found = match pending.try_recv() {
+            Err(TryRecvError::Empty) => return false,
+            found => found.ok().flatten(),
+        };
+        self.history_pending = None;
+        let Some((stamp, found)) = found else {
+            return false;
+        };
+        self.history_stamp = stamp;
+        self.history = found;
+        // The rows change under the selection, so it goes back to the top one rather than pointing
+        // at a different command.
         self.selected = 0;
-        self.selected_query = filter.to_owned();
-        self.error = None;
-        tx.focus("palette-input", false);
+        true
+    }
+
+    /// Advances the loading indicator while any async lookup or invoke is in flight.
+    pub(crate) fn poll_loading(&mut self, now: f64, tx: &mut Tx) -> bool {
+        if self.is_loading() {
+            self.loading_since.get_or_insert(now);
+            self.loading_now = now;
+            tx.wake_after_key(LOADING_ANIMATION, LOADING_FRAME);
+            true
+        } else if self.loading_since.take().is_some() {
+            tx.cancel_wake(LOADING_ANIMATION);
+            true
+        } else {
+            false
+        }
     }
 }
 
@@ -134,30 +489,30 @@ pub(crate) type Answer = mpsc::Receiver<anyhow::Result<Outcome>>;
 
 /// A long-running action off the UI thread, which keeps the command centre open until it
 /// answers.
-pub(crate) struct Busy {
-    pub(crate) label: String,
+struct Busy {
+    label: String,
     /// Typed into a page should the action answer with rows.
-    pub(crate) filter: String,
-    pub(crate) result: Answer,
-    pub(crate) _cancel: CancelOnDrop,
+    filter: String,
+    result: Answer,
+    _cancel: CancelOnDrop,
 }
 
 /// A list the command centre shows in place of its rows, filtered by the input, such as the
 /// rows a plugin answers with.
 pub(crate) struct Page {
     /// Shown until `pending` answers.
-    pub(crate) loading: String,
-    pub(crate) pending: Option<Answer>,
-    pub(crate) rows: Vec<PageRow>,
+    loading: String,
+    pending: Option<Answer>,
+    rows: Vec<PageRow>,
     /// The call whose plugin filters the rows, asked again with what is typed.
-    pub(crate) requery: Option<PluginCall>,
+    requery: Option<PluginCall>,
     /// The rows the plugin answers for the text typed.
-    pub(crate) lookup: Lookup<String, QueryRows>,
-    pub(crate) _cancel: CancelOnDrop,
+    lookup: Lookup<String, QueryRows>,
+    _cancel: CancelOnDrop,
 }
 
 impl Page {
-    /// A page with its rows already, unless `pending` is set.
+    /// A page with its rows already.
     pub(crate) fn loaded(rows: Vec<PageRow>) -> Self {
         Self {
             loading: String::new(),
@@ -169,9 +524,24 @@ impl Page {
         }
     }
 
+    /// A page that says `loading` until `pending` answers, which dropping it cancels.
+    pub(crate) fn loading(loading: String, pending: Answer, cancel: Cancel) -> Self {
+        Self {
+            loading,
+            pending: Some(pending),
+            _cancel: CancelOnDrop(cancel),
+            ..Self::loaded(Vec::new())
+        }
+    }
+
+    /// What it says while it loads.
+    pub(crate) fn loading_label(&self) -> Option<&str> {
+        self.pending.is_some().then_some(self.loading.as_str())
+    }
+
     /// The rows to show for `query`: those it matches, best first, unless the plugin filters
     /// them, which keeps its order.
-    pub(crate) fn visible(&self, query: &str) -> Vec<VisibleRow<'_>> {
+    fn visible(&self, query: &str) -> Vec<VisibleRow<'_>> {
         if self.requery.is_none() {
             return rank_page(&self.rows, query);
         }
@@ -321,4 +691,90 @@ pub(crate) fn palette_actions(
         );
     }
     actions
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn loaded_history_replaces_the_previous_one_and_selects_the_top_row() {
+        let mut palette = Palette::default();
+        palette.set_history(vec!["ls".to_owned()]);
+        palette.select(1);
+        let (sender, receiver) = mpsc::channel();
+        palette.await_history(receiver);
+        assert!(!palette.poll_history());
+        sender
+            .send(Some((history::Stamp::default(), vec!["htop".to_owned()])))
+            .unwrap();
+        assert!(palette.poll_history());
+        assert_eq!(palette.history, ["htop"]);
+        assert_eq!(palette.selected, 0);
+        assert!(palette.history_pending.is_none());
+    }
+
+    #[test]
+    fn an_unchanged_or_failed_load_keeps_the_history() {
+        let mut palette = Palette::default();
+        palette.set_history(vec!["ls".to_owned()]);
+        for answer in [Some(None), None] {
+            let (sender, receiver) = mpsc::channel();
+            palette.await_history(receiver);
+            if let Some(answer) = answer {
+                sender.send(answer).unwrap();
+            }
+            drop(sender);
+            assert!(!palette.poll_history());
+            assert!(palette.history_pending.is_none());
+            assert_eq!(palette.history, ["ls"]);
+        }
+    }
+
+    fn page(label: &str) -> Page {
+        Page::loaded(vec![PageRow {
+            label: label.to_owned(),
+            detail: None,
+            keywords: Vec::new(),
+            action: Action::Run(label.to_owned()),
+            alternative: None,
+        }])
+    }
+
+    fn shown(palette: &Palette) -> Vec<String> {
+        (palette.page_rows().iter())
+            .map(|visible| visible.row.label.clone())
+            .collect()
+    }
+
+    #[test]
+    fn a_page_comes_back_when_the_action_run_from_it_fails() {
+        let mut palette = Palette::default();
+        palette.open_page(page("main"), "");
+        palette.close();
+        assert!(!palette.is_open());
+        palette.show_error(&anyhow::anyhow!("it failed at once"));
+        assert_eq!(shown(&palette), ["main"]);
+
+        palette.close();
+        let (sender, receiver) = mpsc::channel();
+        palette.start_busy("Working…".to_owned(), "", receiver, Cancel::default());
+        assert!(palette.poll_busy().is_none());
+        sender
+            .send(Err(anyhow::anyhow!("it failed later")))
+            .unwrap();
+        assert!(matches!(palette.poll_busy(), Some(Err(_))));
+        assert!(palette.is_open() && palette.busy_label().is_none());
+        assert_eq!(shown(&palette), ["main"]);
+    }
+
+    #[test]
+    fn a_page_is_gone_once_a_poll_finds_the_command_centre_closed() {
+        let mut palette = Palette::default();
+        palette.open_page(page("main"), "");
+        palette.close();
+        assert!(palette.poll_page().is_none());
+        palette.show_error(&anyhow::anyhow!("another action failed"));
+        assert!(palette.is_open() && palette.page().is_none());
+    }
 }

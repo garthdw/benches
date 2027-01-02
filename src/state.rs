@@ -371,7 +371,7 @@ impl State {
         Here {
             workspace: &self.workspace,
             torn_off: self.is_torn_off(),
-            files: &self.palette.files,
+            files: self.palette.files(),
         }
     }
 

@@ -124,7 +124,7 @@ pub(crate) fn field_shortcut(state: &mut State, event: &KeyEvent, tx: &mut Tx) -
 
 /// Runs the plugin command that `[keys]` names `id`, or answers that it isn't offered here.
 fn run_plugin_command(state: &mut State, id: &str, tx: &mut Tx) -> bool {
-    state.palette.files.forget();
+    state.palette.forget_files();
     let plugins = state.fleet.plugins.plugins();
     let offered = contributions::command_actions(&plugins, state.here());
     let Some((_, action)) = offered.into_iter().find(|(offered, _)| offered == id) else {
