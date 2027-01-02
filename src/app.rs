@@ -3,6 +3,11 @@ use std::time::{Duration, Instant};
 
 use benches_core::clipboard::ClipboardReadError;
 use benches_core::terminal_input::key::Mods as VtMods;
+use benches_model::fleet::{Fleet, NewWindow, WindowId};
+use benches_model::keymap::{
+    COPY, Command, PASTE, digit_list, is_plugin_command, pressed, shortcut_hints,
+};
+use benches_model::state::{Confirm, State, WINDOW_SIZE};
 use benches_widgets::split::Layout;
 use rune::{
     App, AppSpec, Chrome, ClipboardContent, ColorScheme, Ime, Key, KeyEvent, KeyboardDispatch,
@@ -16,27 +21,24 @@ use crate::actions::{
 };
 use crate::commands::{run_command, run_shortcut};
 use crate::find::poll_find;
-use crate::fleet::{Fleet, NewWindow, WindowId};
 use crate::input::caret_rect;
-use crate::keymap::{COPY, Command, PASTE, digit_list, is_plugin_command, pressed, shortcut_hints};
 use crate::palette::{
     poll_busy, poll_folders, poll_history, poll_loading, poll_page, poll_page_query, poll_prefix,
     poll_selection,
 };
 use crate::panel::poll_panels;
 use crate::plugins::poll_plugins;
-use crate::state::{Confirm, State, WINDOW_SIZE};
 use crate::view::{shown_items, view, window_title};
 use crate::windows::{
     adopt_config, adopt_projects, on_close, on_close_request, on_quit, on_quit_request, open_about,
     poll_appearance, poll_reload_toast, quit_waits,
 };
-use crate::workspace::{Project, Slot, Status};
 use benches_core::LogErr;
 use benches_core::config;
 use benches_core::grid::ECHO_WAIT;
 use benches_core::protocol::{Event, Visibility};
 use benches_core::session::{Attention, Session};
+use benches_model::workspace::{Project, Slot, Status};
 use benches_platform::notify::{self, Notification};
 use benches_render::TerminalCompositor;
 
@@ -302,7 +304,7 @@ pub(crate) fn modifiers_changed(state: &mut State, mods: Mods) -> bool {
     let command_changed = std::mem::replace(&mut state.command_held, mods.cmd) != mods.cmd;
     let digits_changed = std::mem::replace(&mut state.digits_shown, digits) != digits;
     let plugin_labels = if state.config.keys.keys().any(|id| is_plugin_command(id)) {
-        crate::contributions::command_actions(&state.fleet.plugins.plugins(), state.here())
+        benches_model::contributions::command_actions(&state.fleet.plugins.plugins(), state.here())
             .into_iter()
             .map(|(id, action)| (id, action.label(&state.config.working_directory)))
             .collect()
@@ -629,23 +631,23 @@ mod tests {
         CLIPBOARD_READ_LIMIT, move_project, open_file, open_tab, open_tray, request_close_project,
         restart_tray, save_layout, tray_action,
     };
-    use crate::fleet::MAIN_WINDOW;
-    use crate::keymap::{PROJECT_DIGIT, TAB_DIGIT};
     use crate::scenes::*;
-    use crate::state::{
-        DRAWER_MARK, MAX_FONT_SIZE, MIN_FONT_SIZE, OVERLAY_MARK, RAIL_WIDTH, SIDEBAR_WIDTH,
-        TERMINAL_MARK, default_config,
-    };
     use crate::test_support::*;
     use crate::view::DRAWER_HEIGHT;
     use crate::windows::{move_tab_to_new_window, move_to_main_window, move_to_new_window};
-    use crate::workspace::{self, SavedWorkspace, Tab, Workspace};
     use benches_core::clipboard::{ClipboardLocation, ClipboardRequest, Terminator};
     use benches_core::config::{OptionAsAlt, Side};
     use benches_core::grid::{Grid, Metrics};
     use benches_core::protocol::{Progress, ProgressKind};
     use benches_core::terminal_input::{Hover, LinkPreview};
     use benches_core::test_support::TEST_SURFACE;
+    use benches_model::fleet::MAIN_WINDOW;
+    use benches_model::keymap::{PROJECT_DIGIT, TAB_DIGIT};
+    use benches_model::state::{
+        DRAWER_MARK, MAX_FONT_SIZE, MIN_FONT_SIZE, OVERLAY_MARK, RAIL_WIDTH, SIDEBAR_WIDTH,
+        TERMINAL_MARK, default_config,
+    };
+    use benches_model::workspace::{self, SavedWorkspace, Tab, Workspace};
     use benches_platform::Link;
     use benches_render::TerminalSource;
     use benches_widgets::reorder::List;

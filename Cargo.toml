@@ -9,6 +9,7 @@ default-run = "benches"
 
 [dependencies]
 benches-core.workspace = true
+benches-model.workspace = true
 benches-font.workspace = true
 benches-platform.workspace = true
 benches-plugin.workspace = true
@@ -34,6 +35,7 @@ swash = ["benches-font/swash"]
 [dev-dependencies]
 benches-core = { workspace = true, features = ["test-support"] }
 benches-font = { workspace = true, features = ["test-support"] }
+benches-model = { workspace = true, features = ["test-support"] }
 nix.workspace = true
 tempfile.workspace = true
 
@@ -51,6 +53,7 @@ publish = false
 benches-command = { path = "crates/benches-command" }
 benches-core = { path = "crates/benches-core" }
 benches-font = { path = "crates/benches-font" }
+benches-model = { path = "crates/benches-model" }
 benches-plugin = { path = "crates/benches-plugin" }
 benches-platform = { path = "crates/benches-platform" }
 benches-render = { path = "crates/benches-render" }

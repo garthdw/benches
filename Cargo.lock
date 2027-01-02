@@ -102,6 +102,7 @@ dependencies = [
  "anyhow",
  "benches-core",
  "benches-font",
+ "benches-model",
  "benches-platform",
  "benches-plugin",
  "benches-render",
@@ -164,6 +165,23 @@ dependencies = [
  "skrifa",
  "swash",
  "unicode-segmentation",
+]
+
+[[package]]
+name = "benches-model"
+version = "0.8.0"
+dependencies = [
+ "anyhow",
+ "benches-core",
+ "benches-platform",
+ "benches-plugin",
+ "benches-render",
+ "benches-widgets",
+ "nix",
+ "rune",
+ "serde",
+ "serde_json",
+ "tempfile",
 ]
 
 [[package]]

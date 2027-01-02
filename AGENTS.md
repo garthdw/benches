@@ -11,7 +11,7 @@ The toolchain is pinned in `rust-toolchain.toml`. Building `libghostty-vt` needs
 ```sh
 cargo run                                   # open the app with a live shell
 cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test   # every crate, via default-members
-.github/check-import-cycles                 # fails when modules in src/ import each other in a circle
+.github/check-import-cycles                 # fails when modules of the app or its UI crates import each other in a circle
 cargo test ctrl_c_interrupts                # single test, by name substring; some tests spawn real shells
 BENCHES_DBUS_TESTS=1 cargo test -p benches-platform dbus   # Linux: notifications against private dbus-daemons
 cargo run -- --snap out.png --scene fixture --size 620x300   # headless render of fixture VT content

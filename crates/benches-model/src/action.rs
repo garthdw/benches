@@ -17,27 +17,27 @@ use crate::row_icons::{command_icon, icon_of};
 
 /// A call to a plugin, which a row makes on Enter.
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) struct PluginCall {
-    pub(crate) plugin: String,
+pub struct PluginCall {
+    pub plugin: String,
     /// The contribution the plugin is invoked with.
-    pub(crate) contribution: String,
-    pub(crate) label: String,
+    pub contribution: String,
+    pub label: String,
     /// The contribution's icon, which the rows it answers with take unless they set their own.
-    pub(crate) icon: Option<RowIcon>,
-    pub(crate) arg: Option<String>,
-    pub(crate) subject: Option<Subject>,
+    pub icon: Option<RowIcon>,
+    pub arg: Option<String>,
+    pub subject: Option<Subject>,
     /// A page row's `data`, echoed back.
-    pub(crate) data: Option<Value>,
+    pub data: Option<Value>,
     /// Shown while the call runs, which keeps the command centre busy. Without it, a page
     /// shows `loading` until the plugin answers.
-    pub(crate) busy: Option<String>,
-    pub(crate) loading: Option<String>,
-    pub(crate) timeout: Duration,
+    pub busy: Option<String>,
+    pub loading: Option<String>,
+    pub timeout: Duration,
 }
 
 impl PluginCall {
     /// Whether `self` and `other` invoke the same contribution of the same plugin.
-    pub(crate) fn same_contribution(&self, other: &Self) -> bool {
+    pub fn same_contribution(&self, other: &Self) -> bool {
         self.plugin == other.plugin && self.contribution == other.contribution
     }
 
@@ -66,7 +66,7 @@ impl PluginCall {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) enum Action {
+pub enum Action {
     Command(Command),
     Jump(PathBuf),
     /// Moves the selected tab to the project for the folder.
@@ -99,7 +99,7 @@ pub(crate) enum Action {
 
 impl Action {
     /// Whether ⌘↵ does something on this row, where `palette_rows` was asked for its rows.
-    pub(crate) fn takes_command_enter(&self) -> bool {
+    pub fn takes_command_enter(&self) -> bool {
         matches!(
             self,
             Action::Tray(_) | Action::Jump(_) | Action::MoveProject(_)
@@ -107,7 +107,7 @@ impl Action {
     }
 
     /// The byte length of the primary label before any dimmed detail.
-    pub(crate) fn label_len(&self, shown: &str) -> usize {
+    pub fn label_len(&self, shown: &str) -> usize {
         match self {
             Action::PrefixRow(row, _) => row.label.len(),
             _ => shown.len(),
@@ -115,7 +115,7 @@ impl Action {
     }
 
     /// The characters of this row's `label` that `text` matched, for highlighting.
-    pub(crate) fn matched(&self, label: &str, text: &str) -> Vec<usize> {
+    pub fn matched(&self, label: &str, text: &str) -> Vec<usize> {
         match (self, Query::of(text)) {
             (Action::PrefixRow(_, arg), _) => {
                 fuzzy_match(label, arg).map_or_else(Vec::new, |found| found.positions)
@@ -135,7 +135,7 @@ impl Action {
         }
     }
 
-    pub(crate) fn label(&self, working_directory: &Path) -> String {
+    pub fn label(&self, working_directory: &Path) -> String {
         match self {
             Action::Command(command) => command.label().to_owned(),
             Action::Jump(root) => format!(
@@ -164,7 +164,7 @@ impl Action {
         }
     }
 
-    pub(crate) fn icon(&self) -> &'static Icon {
+    pub fn icon(&self) -> &'static Icon {
         icon_of(match self {
             Action::Command(command) => return command_icon(*command),
             Action::MoveTab(_) | Action::MoveProject(_) => {
@@ -186,22 +186,22 @@ impl Action {
 
 /// What ⌘↵ does on a row, offered beside Enter.
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) struct RowAction {
+pub struct RowAction {
     /// Shown after ⌘↵ below the selected row.
-    pub(crate) hint: String,
-    pub(crate) action: Action,
+    pub hint: String,
+    pub action: Action,
 }
 
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) struct PageRow {
-    pub(crate) label: String,
+pub struct PageRow {
+    pub label: String,
     /// Shown dimmed after `label`.
-    pub(crate) detail: Option<String>,
+    pub detail: Option<String>,
     /// Words that match typing without being shown, such as a full path. A row matching only
     /// these ranks below every row matching what it shows.
-    pub(crate) keywords: Vec<String>,
-    pub(crate) action: Action,
-    pub(crate) alternative: Option<RowAction>,
+    pub keywords: Vec<String>,
+    pub action: Action,
+    pub alternative: Option<RowAction>,
 }
 
 impl PageRow {
@@ -214,11 +214,11 @@ impl PageRow {
 }
 
 /// A page row the query matches.
-pub(crate) struct VisibleRow<'a> {
-    pub(crate) row: &'a PageRow,
-    pub(crate) shown: String,
+pub struct VisibleRow<'a> {
+    pub row: &'a PageRow,
+    pub shown: String,
     /// The matched characters' indices in the lowercased `shown`, for highlighting.
-    pub(crate) positions: Vec<usize>,
+    pub positions: Vec<usize>,
 }
 
 /// The rows matching `query` on what they show, best first, then those matching only a keyword.
@@ -249,13 +249,13 @@ pub(crate) fn rank_page<'a>(rows: &'a [PageRow], query: &str) -> Vec<VisibleRow<
 }
 
 /// The rows a plugin's `query` answered with, and who filters them.
-pub(crate) struct QueryRows {
-    pub(crate) rows: Vec<PageRow>,
-    pub(crate) filter: Filter,
+pub struct QueryRows {
+    pub rows: Vec<PageRow>,
+    pub filter: Filter,
 }
 
 /// What the command centre's query asks for.
-pub(crate) enum Query<'a> {
+pub enum Query<'a> {
     /// The command after a leading `!`, which every row runs. A trailing space stays, as it
     /// narrows the suggestions.
     Shell(&'a str),
@@ -267,7 +267,7 @@ pub(crate) enum Query<'a> {
 }
 
 impl<'a> Query<'a> {
-    pub(crate) fn of(text: &'a str) -> Self {
+    pub fn of(text: &'a str) -> Self {
         let text = text.trim_start();
         if let Some(command) = text.strip_prefix('!') {
             Query::Shell(command.trim_start())
@@ -281,7 +281,7 @@ impl<'a> Query<'a> {
     }
 
     /// What to find folders for.
-    pub(crate) fn folder(&self) -> Option<&'a str> {
+    pub fn folder(&self) -> Option<&'a str> {
         match self {
             Query::Shell(_) => None,
             Query::Open(query) | Query::Move(query) | Query::Search(query) => {
@@ -292,15 +292,15 @@ impl<'a> Query<'a> {
 }
 
 /// How well a command label matches a query. Only the query's letters in order are required.
-pub(crate) struct Match {
-    pub(crate) score: u32,
+pub struct Match {
+    pub score: u32,
     /// A contiguous substring starting a word, so safe to rank above `Run`.
     pub(crate) strong: bool,
     /// The matched characters' indices in the label, for highlighting.
     pub(crate) positions: Vec<usize>,
 }
 
-pub(crate) fn fuzzy_match(label: &str, query: &str) -> Option<Match> {
+pub fn fuzzy_match(label: &str, query: &str) -> Option<Match> {
     let label: Vec<char> = label.to_lowercase().chars().collect();
     let query: Vec<char> = query.to_lowercase().chars().collect();
     let starts_word = |index: usize| index == 0 || !label[index - 1].is_alphanumeric();

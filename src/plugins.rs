@@ -14,14 +14,14 @@ use benches_plugin::{
 };
 use rune::Tx;
 
-use crate::action::{Action, PageRow, PluginCall, QueryRows, RowAction};
-use crate::contributions::plugin_dirs;
-use crate::jump;
-use crate::palette_state::{Outcome, Page};
-use crate::state::State;
-use crate::work::{CancelOnDrop, spawn_waking};
-use crate::workspace::Project;
 use benches_core::session::Session;
+use benches_model::action::{Action, PageRow, PluginCall, QueryRows, RowAction};
+use benches_model::contributions::plugin_dirs;
+use benches_model::jump;
+use benches_model::palette_state::{Outcome, Page};
+use benches_model::state::State;
+use benches_model::work::{CancelOnDrop, spawn_waking};
+use benches_model::workspace::Project;
 
 /// Finds the plugins in the bundled and user folders for every window.
 pub(crate) fn load_plugins(state: &mut State) {
@@ -358,11 +358,12 @@ pub(crate) mod tests {
 
     use super::*;
     use crate::commands::run_effects;
-    use crate::contributions::*;
-    use crate::keymap::Command;
-    use crate::palette_state::palette_actions;
+    use crate::palette::{found_folders, palette_rows, visible_rows};
     use crate::test_support::*;
-    use crate::workspace::Workspace;
+    use benches_model::contributions::*;
+    use benches_model::keymap::Command;
+    use benches_model::palette_state::palette_actions;
+    use benches_model::workspace::Workspace;
     use benches_plugin::{Effect, RowIcon};
 
     /// Its timeout outlasts the tests' own waits, as a busy CI runner can stall for over the default.
@@ -721,7 +722,7 @@ esac"#;
     }
 
     fn shown_labels(runtime: &Runtime<State>) -> Vec<String> {
-        let actions = runtime.state.palette_rows(false).actions;
+        let actions = palette_rows(&runtime.state, false).actions;
         actions.iter().map(label).collect()
     }
 
@@ -783,7 +784,7 @@ esac"#;
                 "Run “rec d”",
             ]
         );
-        let first = &runtime.state.palette_rows(false).actions[0];
+        let first = &palette_rows(&runtime.state, false).actions[0];
         let shown = label(first);
         assert_eq!(first.matched(&shown, "rec d"), [0]);
 
@@ -823,7 +824,7 @@ esac"#;
         });
         assert_eq!(queries(&dir), ["al"]);
         assert_eq!(
-            runtime.state.visible_rows().len(),
+            visible_rows(&runtime.state).len(),
             2,
             "unfiltered by the host"
         );
@@ -865,9 +866,9 @@ printf '{{"id":%s,"subjects":[{{"folder":{{"path":"/dev"}}}},{{"folder":{{"path"
         runtime.state.fleet.plugins.set_plugins(plugins);
         press(&mut runtime, Key::Text("site".into()), Mods::default());
         frame_until(&mut runtime, "both sources' folders", |runtime| {
-            runtime.state.found_folders().len() == 3
+            found_folders(&runtime.state).len() == 3
         });
-        let actions = runtime.state.palette_rows(false).actions;
+        let actions = palette_rows(&runtime.state, false).actions;
         let folders: Vec<&Action> = (actions.iter())
             .filter(|action| matches!(action, Action::Jump(_)))
             .collect();
@@ -956,7 +957,7 @@ printf '{{"id":%s,"subjects":[{{"folder":{{"path":"/dev"}}}},{{"folder":{{"path"
         assert!(runtime.state.palette.open);
         assert!(runtime.state.palette.page.is_some());
         press(&mut runtime, Key::Escape, Mods::default());
-        press_command(&mut runtime, crate::keymap::Command::Palette);
+        press_command(&mut runtime, benches_model::keymap::Command::Palette);
         press(
             &mut runtime,
             Key::Text("Browse stub".into()),
@@ -1031,7 +1032,7 @@ printf '{{"id":%s,"subjects":[{{"folder":{{"path":"/dev"}}}},{{"folder":{{"path"
         let (dir, mut runtime) = plugin_runtime();
         let query = r#"just test "a b" $HOME {project.name}"#;
         press(&mut runtime, Key::Text(query.into()), Mods::default());
-        let row = runtime.state.palette_rows(false).actions[0].clone();
+        let row = palette_rows(&runtime.state, false).actions[0].clone();
         let shown = label(&row);
         assert_eq!(shown, format!("Run “{query}”"));
         assert!(row.matched(&shown, query).is_empty());
@@ -1232,7 +1233,7 @@ printf '{{"id":%s,"subjects":[{{"folder":{{"path":"/dev"}}}},{{"folder":{{"path"
         assert_eq!(runtime.state.palette.edit.text, "wt ");
         assert_eq!(runtime.state.palette.edit.range(), (3, 3));
         press(&mut runtime, Key::Text("feature-x".into()), Mods::default());
-        let actions = runtime.state.palette_rows(false).actions;
+        let actions = palette_rows(&runtime.state, false).actions;
         assert_eq!(label(&actions[0]), "Create worktree “feature-x”");
     }
 
@@ -1262,7 +1263,7 @@ printf '{{"id":%s,"subjects":[{{"folder":{{"path":"/dev"}}}},{{"folder":{{"path"
         std::fs::write(user.join("broken/plugin.toml"), "name = ").unwrap();
         let mut state = workspace_state();
         state.paths = Some(paths.clone());
-        let launch = crate::state::load_config(Some(&paths));
+        let launch = benches_model::state::load_config(Some(&paths));
         crate::windows::start_config(&mut state, launch);
         let mut runtime = runtime_with(state);
         frame_until(&mut runtime, "plugins to load", |runtime| {

@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Fails when modules in `src/` import each other in a circle, directly or through others.
+"""Fails when modules of the app or its UI crates import each other in a circle, directly or through
+others. Cargo already keeps the crates themselves from doing so.
 
 A submodule counts as part of its parent. Test code may import anything, as may `main`, which
 declares the modules, and `scenes`, which sets up states for snapshots.
@@ -8,7 +9,8 @@ import re
 import sys
 from pathlib import Path
 
-SOURCE = Path(__file__).resolve().parent.parent / "src"
+ROOT = Path(__file__).resolve().parent.parent
+SOURCES = ["src", "crates/benches-model/src", "crates/benches-widgets/src"]
 EXCLUDED = {"main", "scenes", "test_support"}
 COMMENT_OR_LITERAL = re.compile(
     r"""//[^\n]*|/\*.*?\*/|r(#*)".*?"\1|"(?:\\.|[^"\\])*"|'(?:\\.[^']*|[^'\\])'""", re.S
@@ -73,14 +75,14 @@ def shortest_cycle(imports, start):
     return None
 
 
-def main():
+def find_cycles(source):
     files = {}
-    for path in sorted(SOURCE.rglob("*.rs")):
-        module = path.relative_to(SOURCE).with_suffix("").parts[0]
+    for path in sorted(source.rglob("*.rs")):
+        module = path.relative_to(source).with_suffix("").parts[0]
         if module not in EXCLUDED:
             files.setdefault(module, []).append(path)
     if not files:
-        sys.exit(f"check-import-cycles: no modules in {SOURCE}")
+        sys.exit(f"check-import-cycles: no modules in {source}")
 
     imports = {module: {} for module in files}
     for module, paths in files.items():
@@ -88,7 +90,7 @@ def main():
             code = COMMENT_OR_LITERAL.sub(lambda match: blank(match[0]), path.read_text())
             for name, line in imported_names(without_tests(code)):
                 if name in files and name != module:
-                    place = f"{path.relative_to(SOURCE.parent)}:{line}"
+                    place = f"{path.relative_to(ROOT)}:{line}"
                     imports[module].setdefault(name, place)
 
     cycles = {}
@@ -99,7 +101,7 @@ def main():
         print("::error::Import cycle:", " -> ".join([*cycle, cycle[0]]))
         for module, imported in zip(cycle, [*cycle[1:], cycle[0]]):
             print(f"  {imports[module][imported]} imports {imported}")
-    sys.exit(bool(cycles))
+    return bool(cycles)
 
 
-main()
+sys.exit(any([find_cycles(ROOT / source) for source in SOURCES]))

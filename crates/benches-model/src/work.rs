@@ -14,14 +14,14 @@ const LOOKUP_DEBOUNCE: Duration = Duration::from_millis(250);
 
 /// Something found for a query off the UI thread, such as the jump command's folder for the
 /// command centre's text.
-pub(crate) struct Lookup<K, T> {
+pub struct Lookup<K, T> {
     /// What is looked up, if anything.
-    pub(crate) query: Option<K>,
+    pub query: Option<K>,
     /// When to start the lookup, once typing pauses.
-    pub(crate) due: Option<f64>,
-    pub(crate) pending: Option<mpsc::Receiver<Option<T>>>,
+    pub due: Option<f64>,
+    pub pending: Option<mpsc::Receiver<Option<T>>>,
     cancel: Cancel,
-    pub(crate) found: Option<T>,
+    pub found: Option<T>,
 }
 
 impl<K, T> Default for Lookup<K, T> {
@@ -42,7 +42,7 @@ impl<K: PartialEq + Clone, T> Lookup<K, T> {
     /// keystroke moves the pause's wake instead of adding one. The lookup may answer more than
     /// once, as it learns more, until it drops its sender, and the latest answer is `found`.
     /// Returns whether `found` changed.
-    pub(crate) fn poll(
+    pub fn poll(
         &mut self,
         query: Option<K>,
         now: f64,
@@ -85,11 +85,11 @@ impl<K: PartialEq + Clone, T> Lookup<K, T> {
     }
 
     /// Takes `query` as looked up already, by what holds its answer.
-    pub(crate) fn looked_up(&mut self, query: K) {
+    pub fn looked_up(&mut self, query: K) {
         self.query = Some(query);
     }
 
-    pub(crate) fn clear(&mut self) {
+    pub fn clear(&mut self) {
         self.query = None;
         self.due = None;
         self.pending = None;
@@ -101,7 +101,7 @@ impl<K: PartialEq + Clone, T> Lookup<K, T> {
 /// Ends the work it was handed to once whatever holds it goes, as the answer then has nowhere
 /// to go.
 #[derive(Default)]
-pub(crate) struct CancelOnDrop(pub(crate) Cancel);
+pub struct CancelOnDrop(pub Cancel);
 
 impl Drop for CancelOnDrop {
     fn drop(&mut self) {
@@ -111,7 +111,7 @@ impl Drop for CancelOnDrop {
 
 /// Runs `work` off the UI thread, then wakes the window to take its answer, or to find the
 /// channel closed should `work` panic.
-pub(crate) fn spawn_waking<T: Send + 'static>(
+pub fn spawn_waking<T: Send + 'static>(
     waker: Option<Waker>,
     work: impl FnOnce() -> T + Send + 'static,
 ) -> mpsc::Receiver<T> {
@@ -134,9 +134,7 @@ pub(crate) fn spawn_waking<T: Send + 'static>(
 
 /// The answer of a `spawn_waking` worker, once it has come, or an error if the worker died
 /// without one.
-pub(crate) fn try_answer<T>(
-    pending: &mpsc::Receiver<anyhow::Result<T>>,
-) -> Option<anyhow::Result<T>> {
+pub fn try_answer<T>(pending: &mpsc::Receiver<anyhow::Result<T>>) -> Option<anyhow::Result<T>> {
     match pending.try_recv() {
         Ok(answer) => Some(answer),
         Err(TryRecvError::Empty) => None,

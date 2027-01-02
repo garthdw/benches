@@ -4,24 +4,23 @@ use rune::tok;
 use rune::{El, Key, KeyEvent, Tx, row, text, text_input};
 
 use crate::commands::field_shortcut;
-use crate::state::State;
 use benches_core::session::Session;
+use benches_model::state::State;
 use benches_widgets::ui::pill;
 
 const FIND_WIDTH: f32 = 180.0;
 
-impl State {
-    fn find_session(&self) -> Option<&Session> {
-        self.workspace
-            .sessions()
-            .find(|session| session.id() == self.find.session)
-    }
+fn find_session(state: &State) -> Option<&Session> {
+    state
+        .workspace
+        .sessions()
+        .find(|session| session.id() == state.find.session)
 }
 
 fn close_find(state: &mut State) {
     state.find.open = false;
     state.find.sent.clear();
-    if let Some(session) = state.find_session() {
+    if let Some(session) = find_session(state) {
         session.search(String::new());
     }
 }
@@ -31,7 +30,7 @@ fn send_query(state: &mut State) -> bool {
         return false;
     }
     state.find.sent.clone_from(&state.find.edit.text);
-    if let Some(session) = state.find_session() {
+    if let Some(session) = find_session(state) {
         session.search(state.find.sent.clone());
     }
     true
@@ -54,7 +53,7 @@ fn step(state: &mut State, older: bool, tx: &mut Tx) {
     if !state.find.sent.is_empty() {
         tx.copy_find(state.find.sent.clone());
     }
-    if let Some(session) = state.find_session() {
+    if let Some(session) = find_session(state) {
         session.search_step(older);
     }
 }
@@ -136,9 +135,9 @@ pub(crate) fn view(state: &State, theme: &tok::Theme) -> Option<El> {
 
 #[cfg(test)]
 mod tests {
-    use crate::keymap::{Command, TAB_DIGIT};
-    use crate::state::State;
     use crate::test_support::*;
+    use benches_model::keymap::{Command, TAB_DIGIT};
+    use benches_model::state::State;
     use rune::clipboard::MemoryClipboard;
     use rune::{Key, Mods, Runtime};
 

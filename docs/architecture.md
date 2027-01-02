@@ -13,9 +13,10 @@ Benches is a Cargo workspace. The UI is the root `benches` package, built on [Ru
 
 | Crate | Holds |
 |-------|-------|
-| `benches` (root) | `main`, `app`, `cli`, `state`, `actions`, `fleet`, `workspace`, `windows`, `settings`, `view`, `input`, `drag`, `palette`, `palette_state`, `action`, `contributions`, `plugins`, `commands`, `panel`, `dock`, `docking`, `keymap`, `row_icons`, `find`, `jump`, `work`, `scenes` and `secure_input`. |
+| `benches` (root) | The views and what runs commands: `main`, `app`, `cli`, `actions`, `windows`, `settings`, `view`, `input`, `drag`, `palette`, `plugins`, `commands`, `panel`, `docking`, `find` and `scenes`. |
 | `benches-core` (`core.rs`, which also holds `LogErr`) | `session`, `actor`, `effects`, `glyph_protocol`, `protocol`, `grid`, `terminal_input`, `link`, `search`, `images`, `config`, `history`, `process` and `plugins`: discovery, manifest checks, `requires` probing and the oneshot and persistent runners. |
 | `benches-font` (`font.rs`) | `font`, `coretext`, `swash`, `colr`, `constraint`, `sprite`, `glyph`, `vg` and `nerd_font_table`, with `DEFAULT_FONT_FAMILY` and the `Fnv` hasher. |
+| `benches-model` (`model.rs`) | What the app knows and can do, without the views: `state`, `workspace`, `fleet`, `dock`, `palette_state`, `keymap`, `row_icons`, `action`, `contributions`, `jump`, `work` and `secure_input`. |
 | `benches-render` (`render.rs`) | `TerminalCompositor`, which draws a terminal with its own GPU pass, `cell.wgsl`. It reads the app through its `TerminalSource` trait. |
 | `benches-widgets` (`widgets.rs`) | `ui`, `reorder` and `split`: the theme, controls, draggable lists and split layouts that views share. They know nothing of the app's state. |
 | `benches-command` (`command.rs`) | Running cancellable commands and ending their process groups, shared by `benches-core` and `benches-plugin` without pulling desktop OS dependencies into plugins. |
@@ -33,9 +34,9 @@ flowchart LR
   ui["app, view, input, render"] --> session --> actor --> protocol --> grid["grid, terminal_input"]
 ```
 
-Across crates, `benches` depends on `benches-render` and `benches-widgets`, and all three on `benches-core`, which depends on `benches-command`, `benches-font`, `benches-platform` and `benches-plugin`. `benches-plugin` also depends on `benches-command`, keeping plugins free of desktop OS dependencies. The font, platform and command crates depend on neither core nor each other, and the font crate stays free of libghostty.
+Across crates, `benches` depends on `benches-model`, which depends on `benches-render` and `benches-widgets`. All four depend on `benches-core`, which depends on `benches-command`, `benches-font`, `benches-platform` and `benches-plugin`. `benches-plugin` also depends on `benches-command`, keeping plugins free of desktop OS dependencies. The font, platform and command crates depend on neither core nor each other, and the font crate stays free of libghostty.
 
-Within `benches`, modules don't import each other in a circle, directly or through others, and `.github/check-import-cycles` fails when they do. Two ways to break a cycle: move what both modules need into a module below them, or have the upper one register a hook, as the windows do on `Fleet`. Test code, `main` and `scenes` may import anything.
+Within `benches`, `benches-model` and `benches-widgets`, modules don't import each other in a circle, directly or through others, and `.github/check-import-cycles` fails when they do. Two ways to break a cycle: move what both modules need into a module below them, or have the upper one register a hook, as the windows do on `Fleet`. Test code, `main` and `scenes` may import anything.
 
 ## From the shell to the screen
 
@@ -87,7 +88,7 @@ flowchart TB
 
 ## Workspace
 
-- **`workspace.rs`** holds projects (folders), each with tabs and a tray (the drawer's processes), each with its own `Session`. Selection hides the outgoing session and shows the incoming one. A hidden session keeps reading its PTY, but doesn't publish grids or wake the UI, so a flood in a background tab costs nothing on the UI thread.
+- **`workspace.rs`** (in `benches-model`, as are `state.rs` and `fleet.rs`) holds projects (folders), each with tabs and a tray (the drawer's processes), each with its own `Session`. Selection hides the outgoing session and shows the incoming one. A hidden session keeps reading its PTY, but doesn't publish grids or wake the UI, so a flood in a background tab costs nothing on the UI thread.
 - The compositor resizes every session to the terminal area, so hidden tabs are already the right size when shown. It keys its quad cache by session id, because generations restart for each session.
 - **Splits** (`split.rs`): a project's tabs stay one flat list, and `Project::splits` holds `Layout` trees over their session ids, so the active tab is also the focused pane. `TERMINAL_MARK` is the whole terminal area, whose size sizes every tab, panes of hidden splits included. In a split, the panes draw into `PANE_MARK` and up, in layout order.
 - **`state.rs`** holds `State`, one window's state, and the types of its fields. **`actions.rs`** holds the tab, layout and close-confirm logic that changes it. **`app.rs`** holds `window_app` (the `AppSpec` and hooks), `poll` and `on_key`. `main.rs` is only the entry point, and `cli.rs` runs the `config` and `plugin` commands.
@@ -107,11 +108,11 @@ flowchart TB
 
 ## Plugins
 
-The command centre's state and rows are in `palette_state.rs`, what its rows do in `action.rs`, and its keys and view in `palette.rs`. `contributions.rs` finds the [plugins](plugins/reference.md) and lists the rows that their manifests offer, and `plugins.rs` calls them. `commands.rs` runs commands, shortcuts, the rows' actions and plugins' effects. `Fleet` holds the plugins that every window offers, loaded at launch and on **Reload config**, with `requires` probed off the UI thread. Their prefix rows, commands and row actions become `Action::Plugin` calls. A command's `fill` and a prefix's `tray` become effects instead, which run without the plugin. The calls run off the UI thread as a `Busy` or a loading `Page`, and the effects that they answer with run on the UI thread. A `CancelOnDrop` ends the process once its `Busy` or `Page` goes. [Plugin design](contributing/plugin-design.md) explains the choices.
+In `benches-model`, the command centre's state and rows are in `palette_state.rs`, what its rows do in `action.rs`, and `contributions.rs` finds the [plugins](plugins/reference.md) and lists the rows that their manifests offer. In `benches`, `palette.rs` has the command centre's keys and view, and `plugins.rs` calls the plugins. `commands.rs` runs commands, shortcuts, the rows' actions and plugins' effects. `Fleet` holds the plugins that every window offers, loaded at launch and on **Reload config**, with `requires` probed off the UI thread. Their prefix rows, commands and row actions become `Action::Plugin` calls. A command's `fill` and a prefix's `tray` become effects instead, which run without the plugin. The calls run off the UI thread as a `Busy` or a loading `Page`, and the effects that they answer with run on the UI thread. A `CancelOnDrop` ends the process once its `Busy` or `Page` goes. [Plugin design](contributing/plugin-design.md) explains the choices.
 
 Benches looks for a plugin's executable in its folder, then beside the Benches executable (`Contents/MacOS`, `PREFIX/bin` or `target/debug`), then on the login shell's `PATH`.
 
-**`dock.rs`** holds a project's open panels and what their plugins sent, **`docking.rs`** opens and closes them, and **`panel.rs`** draws them in a dock beside the terminals:
+**`dock.rs`** (in `benches-model`) holds a project's open panels and what their plugins sent, **`docking.rs`** opens and closes them, and **`panel.rs`** draws them in a dock beside the terminals:
 
 - Each `Project` has a `Dock`, so its panels close with it, and move with it to another window as its tabs do. Dropping an `OpenPanel` tells the plugin, off the UI thread.
 - `poll` takes what the plugins pushed from each panel's `PanelFeed`, and opens a panel again after **Reload config**, or after its project moves to another folder.

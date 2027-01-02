@@ -13,14 +13,16 @@ use crate::dock::panels_of;
 use crate::workspace::Workspace;
 
 /// The folders plugins are found in: the bundled ones, then the user's.
-pub(crate) fn plugin_dirs(paths: &Paths) -> Vec<PathBuf> {
+pub fn plugin_dirs(paths: &Paths) -> Vec<PathBuf> {
     let bundled = std::env::current_exe()
         .ok()
         .and_then(|exe| benches_platform::dirs::bundled_plugins_dir(&exe));
     // A debug build isn't bundled, so it takes the source tree's plugins, whose executables
     // `cargo build` leaves beside its own. Tests load only the plugins they ask for.
-    let source = (cfg!(debug_assertions) && !cfg!(test))
-        .then(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("plugins"));
+    let source = (cfg!(debug_assertions) && !cfg!(any(test, feature = "test-support")))
+        .then(|| Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().nth(2))
+        .flatten()
+        .map(|root| root.join("plugins"));
     bundled
         .into_iter()
         .chain(source)
@@ -30,7 +32,7 @@ pub(crate) fn plugin_dirs(paths: &Paths) -> Vec<PathBuf> {
 
 /// The plugins in `dirs` that `config` leaves on, with its settings for them, and why any plugin
 /// or setting was left out, which is logged.
-pub(crate) fn find_plugins(dirs: &[PathBuf], config: &Config) -> (Vec<Plugin>, Vec<String>) {
+pub fn find_plugins(dirs: &[PathBuf], config: &Config) -> (Vec<Plugin>, Vec<String>) {
     let (mut found, errors) = plugins::discover(dirs, &config.disabled_plugins);
     let mut errors: Vec<String> = errors.iter().map(|error| format!("{error:#}")).collect();
     for plugin in &mut found {
@@ -46,10 +48,10 @@ pub(crate) fn find_plugins(dirs: &[PathBuf], config: &Config) -> (Vec<Plugin>, V
 
 /// The window the command centre is open in, which decides the contributions it offers.
 #[derive(Clone, Copy)]
-pub(crate) struct Here<'a> {
-    pub(crate) workspace: &'a Workspace,
-    pub(crate) torn_off: bool,
-    pub(crate) files: &'a ProjectFiles,
+pub struct Here<'a> {
+    pub workspace: &'a Workspace,
+    pub torn_off: bool,
+    pub files: &'a ProjectFiles,
 }
 
 impl Here<'_> {
@@ -71,7 +73,7 @@ impl Here<'_> {
 /// Which files the command centre found in project roots, for contributions' `files`. Rows are
 /// built on every frame, so each path is looked for once, until the command centre next opens.
 #[derive(Default)]
-pub(crate) struct ProjectFiles(RefCell<HashMap<PathBuf, bool>>);
+pub struct ProjectFiles(RefCell<HashMap<PathBuf, bool>>);
 
 impl ProjectFiles {
     fn holds_any(&self, root: &Path, names: &[String]) -> bool {
@@ -82,7 +84,7 @@ impl ProjectFiles {
         })
     }
 
-    pub(crate) fn forget(&mut self) {
+    pub fn forget(&mut self) {
         self.0.get_mut().clear();
     }
 }
@@ -122,7 +124,7 @@ pub(crate) fn prefix_actions(
 }
 
 /// The first dynamic prefix `query` starts with, whose plugin is asked for rows to replace it.
-pub(crate) fn dynamic_prefix(query: &str, plugins: &[Plugin], here: Here) -> Option<PluginCall> {
+pub fn dynamic_prefix(query: &str, plugins: &[Plugin], here: Here) -> Option<PluginCall> {
     let mut rows = prefix_rows(query, plugins, here).into_iter();
     rows.find_map(|(dynamic, action)| match action {
         Action::Plugin(call) if dynamic => Some(call),
@@ -175,7 +177,7 @@ fn prefix_rows(query: &str, plugins: &[Plugin], here: Here) -> Vec<(bool, Action
 
 /// `template` with each placeholder replaced by its value, in one pass, so that a value such as
 /// what is typed is never read as a placeholder itself.
-pub(crate) fn fill_in(template: &str, values: &[(&str, &str)]) -> String {
+pub fn fill_in(template: &str, values: &[(&str, &str)]) -> String {
     let mut filled = String::with_capacity(template.len());
     let mut rest = template;
     while let Some(start) = rest.find('{') {
@@ -200,12 +202,12 @@ pub(crate) fn fill_in(template: &str, values: &[(&str, &str)]) -> String {
 }
 
 /// The id `[keys]` takes for a plugin's command.
-pub(crate) fn command_id(plugin: &Plugin, command: &benches_plugin::CommandContribution) -> String {
+pub fn command_id(plugin: &Plugin, command: &benches_plugin::CommandContribution) -> String {
     format!("{}:{}", plugin.name(), command.id)
 }
 
 /// The plugin commands offered here, each with its id.
-pub(crate) fn command_actions(plugins: &[Plugin], here: Here) -> Vec<(String, Action)> {
+pub fn command_actions(plugins: &[Plugin], here: Here) -> Vec<(String, Action)> {
     let mut actions = Vec::new();
     for plugin in plugins {
         for command in &plugin.manifest.commands {
@@ -242,7 +244,7 @@ pub(crate) fn command_actions(plugins: &[Plugin], here: Here) -> Vec<(String, Ac
 }
 
 /// The commands toggling the plugins' panels that are offered here.
-pub(crate) fn panel_actions(plugins: &[Plugin], here: Here) -> Vec<Action> {
+pub fn panel_actions(plugins: &[Plugin], here: Here) -> Vec<Action> {
     (plugins.iter())
         .flat_map(|plugin| (plugin.manifest.panels.iter()).zip(panels_of(plugin)))
         .filter(|(panel, _)| here.holds(panel.when, &panel.files))
@@ -251,7 +253,7 @@ pub(crate) fn panel_actions(plugins: &[Plugin], here: Here) -> Vec<Action> {
 }
 
 /// The first plugin's row action on `subject`, which goes before the built-in one.
-pub(crate) fn row_action(plugins: &[Plugin], subject: &Subject) -> Option<RowAction> {
+pub fn row_action(plugins: &[Plugin], subject: &Subject) -> Option<RowAction> {
     let kind = match subject {
         Subject::Folder { .. } => SubjectKind::Folder,
     };
@@ -280,7 +282,7 @@ pub(crate) fn row_action(plugins: &[Plugin], subject: &Subject) -> Option<RowAct
 
 impl Action {
     /// A plugin's row action on this row's subject, or a dynamic prefix row's `alt`.
-    pub(crate) fn row_action(&self, plugins: &[Plugin]) -> Option<RowAction> {
+    pub fn row_action(&self, plugins: &[Plugin]) -> Option<RowAction> {
         match self {
             Action::Jump(root) => row_action(plugins, &Subject::Folder { path: root.clone() }),
             Action::PrefixRow(row, _) => row.alternative.clone(),

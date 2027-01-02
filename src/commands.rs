@@ -6,23 +6,23 @@ use benches_core::LogErr;
 use benches_core::history;
 use benches_core::protocol::Scroll;
 use benches_core::session::Session;
+use benches_model::action::Action;
+use benches_model::contributions;
+use benches_model::keymap::{
+    COMMANDS, Command, Keys, PROJECT_DIGIT, TAB_DIGIT, is_plugin_command, pressed,
+};
+use benches_model::state::State;
 use benches_platform::Link;
 use benches_plugin::Effect;
 use rune::{Key, KeyEvent, Tx};
 
-use crate::action::Action;
 use crate::actions::{
     merge_project, move_active_tab, move_project, open_find, open_palette, open_palette_with,
     open_project, open_tab, open_tray, pick_folder, request_close, scroll, toggle_git,
     toggle_last_drawer, tray_action,
 };
-use crate::contributions;
 use crate::docking::{cycle_focus, toggle_panel};
-use crate::keymap::{
-    COMMANDS, Command, Keys, PROJECT_DIGIT, TAB_DIGIT, is_plugin_command, pressed,
-};
 use crate::plugins;
-use crate::state::State;
 use crate::windows::{
     move_tab_to_new_window, move_to_main_window, move_to_new_window, open_settings, reload_config,
 };
@@ -213,4 +213,63 @@ fn run_effect(state: &mut State, effect: &Effect, tx: &mut Tx) -> Result<()> {
         Effect::Close => state.palette.close(),
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use benches_platform::SECURE_INPUT_SUPPORTED;
+
+    use super::*;
+    use crate::actions::open_tab;
+    use crate::test_support::{chord_event, workspace_state};
+
+    /// `benches-model`'s `test-support` feature sees to it, and nothing else would show it missing.
+    #[test]
+    fn tests_start_neither_the_developers_shell_nor_their_plugins() {
+        let config = benches_model::state::default_config();
+        assert_eq!(config.shell, std::path::Path::new("/bin/sh"));
+        let home = tempfile::tempdir().unwrap();
+        let paths = benches_core::config::Paths::under(home.path());
+        let source = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("plugins");
+        let found = benches_model::contributions::plugin_dirs(&paths);
+        assert!(!found.contains(&source), "{found:?}");
+    }
+
+    #[test]
+    fn a_configured_chord_replaces_a_commands_default() {
+        let mut state = workspace_state();
+        let default = Command::ToggleSidebar.chord(&state.config).unwrap();
+        state.config.keys = [("toggle_sidebar".to_owned(), "mod+alt+y".to_owned())].into();
+        let mut press = |chord: &str| {
+            let event = chord_event(chord);
+            run_shortcut(&mut state, &event, &mut Tx::default())
+        };
+        assert!(!press(&default.to_string()));
+        assert!(press("mod+alt+y"));
+        assert!(state.sidebar_hidden);
+    }
+
+    #[test]
+    fn the_manual_toggle_survives_tabs_but_not_losing_focus() {
+        let mut state = workspace_state();
+        state.workspace.set_window_focused(true);
+        let mut tx = Tx::default();
+        run_command(&mut state, Command::ToggleSecureInput, &mut tx);
+        assert!(state.secure_input_wanted());
+        assert_eq!(state.secure_input.enabled, SECURE_INPUT_SUPPORTED);
+        open_tab(&mut state, "other", Some("cat"), None);
+        assert!(state.secure_input_wanted());
+        assert!(!state.sync_secure_input());
+        assert_eq!(state.secure_input.enabled, SECURE_INPUT_SUPPORTED);
+        state.workspace.set_window_focused(false);
+        assert!(!state.secure_input_wanted());
+        assert_eq!(state.sync_secure_input(), SECURE_INPUT_SUPPORTED);
+        assert!(!state.secure_input.enabled);
+        state.workspace.set_window_focused(true);
+        assert!(state.secure_input_wanted());
+        assert_eq!(state.sync_secure_input(), SECURE_INPUT_SUPPORTED);
+        run_command(&mut state, Command::ToggleSecureInput, &mut tx);
+        assert!(!state.secure_input_wanted());
+        assert!(!state.secure_input.enabled);
+    }
 }
