@@ -225,7 +225,7 @@ pub(crate) fn poll_folders(state: &mut State, now: f64, tx: &mut Tx) -> bool {
 fn page_key(state: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     let count = state.palette.page_rows().len();
     match event.key {
-        Key::Escape => state.palette.close(),
+        Key::Escape => state.palette.dismiss(),
         Key::Up => state.palette.select_previous(count),
         Key::Down => state.palette.select_next(count),
         Key::Enter => {
@@ -257,7 +257,7 @@ fn palette_key(state: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     }
     if state.palette.busy_label().is_some() {
         if event.key == Key::Escape {
-            state.palette.close();
+            state.palette.dismiss();
         }
         return true;
     }
@@ -271,7 +271,7 @@ fn palette_key(state: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     let count = rows.actions.len();
     let edit = state.palette.edit();
     match (&event.key, state.palette.query()) {
-        (Key::Escape, _) => state.palette.close(),
+        (Key::Escape, _) => state.palette.dismiss(),
         (Key::Up, _) => state.palette.select_previous(count),
         (Key::Down, _) => state.palette.select_next(count),
         (Key::Tab | Key::Right, Query::Shell(_))
@@ -466,7 +466,7 @@ pub(crate) fn view(state: &State, theme: &tok::Theme, accent: Color) -> Option<E
             .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
             .items_center()
             .pt(PALETTE_TOP)
-            .on_press(|state: &mut State| state.palette.close())
+            .on_press(|state: &mut State| state.palette.dismiss())
             .child(
                 col()
                     .key("palette")
@@ -1456,6 +1456,22 @@ mod tests {
         }
         assert_eq!(runtime.state.palette.selected(usize::MAX), 4);
     }
+    #[test]
+    fn a_dismissed_page_stays_away_when_something_else_fails() {
+        let mut runtime = palette_runtime();
+        show_page(&mut runtime, Page::loaded(vec![page_row("main", &[])]));
+        let escape = KeyEvent {
+            key: Key::Escape,
+            mods: Mods::default(),
+        };
+        // Without the poll that a frame brings, which would drop the page too.
+        palette_key(&mut runtime.state, &escape, &mut Tx::default());
+        assert!(!runtime.state.palette.is_open());
+        let error = anyhow::anyhow!("a file failed to open");
+        runtime.state.palette.show_error(&error);
+        assert!(runtime.state.palette.page().is_none());
+    }
+
 
     #[test]
     fn typing_selects_the_top_row_again() {
