@@ -8,7 +8,6 @@ use anyhow::Context;
 
 use crate::action::{Action, PageRow, RowAction};
 use crate::palette_state::Page;
-use crate::split::Edge;
 use crate::workspace::{Project, Status, Tab};
 use benches_core::clipboard::{ClipboardRequest, Terminator};
 use benches_core::glyph_protocol::receive;
@@ -18,6 +17,7 @@ use benches_core::search::Searcher;
 use benches_core::session::Session;
 use benches_core::terminal_input::LinkPreview;
 use benches_plugin::{Effect, RowIcon};
+use benches_widgets::split::Edge;
 
 pub(crate) const SCENE_FIXTURE: &[u8] = b"\x1b[1;32mbenches\x1b[0m fixture\r\n\x1b[31mred\x1b[0m \x1b[42;30m on green \x1b[0m \x1b[7minverse\x1b[0m\r\na != b // c == d ... \x1b[1m!=\x1b[0m \x1b[3m!=\x1b[0m\r\n$ ";
 const SCENE_UNICODE: &str = concat!(

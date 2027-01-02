@@ -6,6 +6,10 @@ use std::borrow::Cow;
 use benches_core::plugins;
 use benches_core::process::Cancel;
 use benches_plugin::{Enter, PanelButton, PanelRow, PanelSection, Request, Tone};
+use benches_widgets::ui::{
+    TAB_MAX_WIDTH, TAB_STRIP_HEIGHT, danger, reactive, resize_grip, scrolling_tabs, success,
+    tab_pill, warning,
+};
 use rune::{
     Color, Cx, El, GrowthSpec, Key, KeyEvent, Mods, ScrollSpec, Tx, col, el, row, text, tok,
 };
@@ -16,10 +20,6 @@ use crate::dock::{DOCK_WIDTHS, Dock, Line, RowName, clamp_dock, tab_key};
 use crate::docking::{close_shown, dock_key, reopen_shown, reopen_stale, show, shown, shown_mut};
 use crate::plugins::context;
 use crate::state::State;
-use crate::ui::{
-    TAB_MAX_WIDTH, TAB_STRIP_HEIGHT, danger, reactive, resize_grip, scrolling_tabs, success,
-    tab_pill, warning,
-};
 use crate::work::spawn_waking;
 
 /// The width the dock leaves the terminals in a narrow window, while it can.

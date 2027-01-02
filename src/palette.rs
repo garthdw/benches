@@ -16,11 +16,11 @@ use crate::keymap::{chord_hint, is_plugin_command, plugin_command_hint};
 use crate::palette_state::{Outcome, Page, Palette, Rows, palette_actions};
 use crate::plugins;
 use crate::state::State;
-use crate::ui::{danger, keycap, pill_spans};
 use crate::work::try_answer;
 use benches_core::history;
 use benches_core::plugins::Plugin;
 use benches_plugin::Filter;
+use benches_widgets::ui::{danger, keycap, pill_spans};
 
 const PALETTE_WIDTH: f32 = 520.0;
 const ROW_ICON_SIZE: f32 = 16.0;

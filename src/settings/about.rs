@@ -7,11 +7,11 @@ use std::sync::Arc;
 use anyhow::{Context, Result};
 use benches_core::LogErr;
 use benches_platform::Link;
+use benches_widgets::ui::{danger, pill, reactive};
 use rune::{El, Image, ImageCache, col, el, icon, row, spacer, text};
 use serde::Deserialize;
 
 use super::{Look, Settings, caption, card, title};
-use crate::ui::{danger, pill, reactive};
 
 const ICON_SIZE: f32 = 64.0;
 const LINKS: [(&str, &str); 3] = [

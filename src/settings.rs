@@ -23,12 +23,12 @@ use crate::contributions::{command_id, plugin_dirs};
 use crate::fleet::{Fleet, WindowId};
 use crate::keymap::{COMMANDS, Command, KeyError, check_keys, plugin_command_hint};
 use crate::state::{default_config, load_config};
-use crate::ui::{chrome_theme, danger, match_color_scheme, pill};
 use benches_core::LogErr;
 use benches_core::config::{self, Change, Config, Origin, Paths, ThemeNames, Written};
 use benches_core::plugins::{self, Plugin};
 use benches_platform::Link;
 use benches_plugin::{SettingContribution, SettingKind};
+use benches_widgets::ui::{chrome_theme, danger, match_color_scheme, pill};
 
 const SIZE: (f32, f32) = (820.0, 600.0);
 const SIDEBAR_WIDTH: f32 = 190.0;
@@ -1649,7 +1649,7 @@ fn shortcut_row(state: &Settings, look: &Look, id: &str, label: &str) -> El {
     };
     let record = {
         let id = id.to_owned();
-        crate::ui::reactive(theme, row())
+        benches_widgets::ui::reactive(theme, row())
             .key(format!("shortcut-{id}"))
             .role("button")
             .label(format!("Shortcut for {label}"))
