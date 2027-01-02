@@ -84,6 +84,11 @@ impl<K: PartialEq + Clone, T> Lookup<K, T> {
         changed
     }
 
+    /// Whether it waits for typing to pause or for an answer.
+    pub fn is_active(&self) -> bool {
+        self.due.is_some() || self.pending.is_some()
+    }
+
     /// Takes `query` as looked up already, by what holds its answer.
     pub fn looked_up(&mut self, query: K) {
         self.query = Some(query);

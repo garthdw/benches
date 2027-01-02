@@ -3,7 +3,6 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use crate::palette_state::INPUT_KEY;
 use crate::state::{Confirm, SIDEBAR_WIDTH, State, clamp_sidebar};
 use anyhow::Context;
 use benches_core::LogErr;
@@ -534,8 +533,7 @@ pub(crate) fn open_palette(state: &mut State, tx: &mut Tx) {
 }
 
 pub(crate) fn open_palette_with(state: &mut State, text: &str, tx: &mut Tx) {
-    state.palette.open_with(text);
-    tx.focus(INPUT_KEY, false);
+    state.palette.open_with(text, tx);
     if state.paths.is_some() {
         let shell = state.config.shell.clone();
         let known = state.palette.history_stamp().clone();

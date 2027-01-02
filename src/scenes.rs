@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use std::process::ExitStatus;
 
 use benches_core::clipboard::ClipboardLocation;
-use rune::TextEdit;
+use rune::{TextEdit, Tx};
 
 use anyhow::Context;
 
@@ -328,22 +328,22 @@ pub(crate) const SCENES: &[Scene] = &[
     ("waiting", show_waiting_scene),
     ("palette", |state| {
         show_workspace_scene(state);
-        state.palette.open_with("lz");
+        state.palette.open_with("lz", &mut Tx::default());
     }),
     ("palette-commands", |state| {
         show_workspace_scene(state);
-        state.palette.open_with("zoom");
+        state.palette.open_with("zoom", &mut Tx::default());
     }),
     ("palette-jump", |state| {
         show_workspace_scene(state);
         state.config.working_directory = PathBuf::from("/Users/me/dev");
-        state.palette.open_with("site");
+        state.palette.open_with("site", &mut Tx::default());
         let folders = vec![PathBuf::from("/Users/me/dev/own/site")];
         state.palette.set_folders("site", folders);
     }),
     ("palette-history", |state| {
         show_workspace_scene(state);
-        state.palette.open_with("!git");
+        state.palette.open_with("!git", &mut Tx::default());
         let history = [
             "git status",
             "git stash pop",
@@ -357,13 +357,15 @@ pub(crate) const SCENES: &[Scene] = &[
     ("palette-error", |state| {
         show_workspace_scene(state);
         add_scene_tray(state);
-        state.palette.open_with("site");
+        state.palette.open_with("site", &mut Tx::default());
         let error = anyhow::anyhow!("✗ Branch site already exists");
         state.palette.show_error(&error);
     }),
     ("no-worktrees", |state| {
         show_workspace_scene(state);
-        state.palette.open_page(Page::loaded(Vec::new()), "");
+        state
+            .palette
+            .open_page(Page::loaded(Vec::new()), "", &mut Tx::default());
         let error = anyhow::anyhow!("No worktrees found in ~/dev/site");
         state.palette.show_error(&error);
     }),
@@ -382,7 +384,7 @@ pub(crate) const SCENES: &[Scene] = &[
             row("rollback", None, &["deploy"]),
             row("main", Some("~/dev/site"), &[]),
         ]);
-        state.palette.open_page(page, "dep");
+        state.palette.open_page(page, "dep", &mut Tx::default());
     }),
     ("worktrees", |state| {
         show_workspace_scene(state);
@@ -413,7 +415,7 @@ pub(crate) const SCENES: &[Scene] = &[
             row("main", "/Users/me/dev/site"),
             row("redesign", "/Users/me/dev/site.redesign"),
         ]);
-        state.palette.open_page(page, "site");
+        state.palette.open_page(page, "site", &mut Tx::default());
     }),
     ("crowded", show_crowded_scene),
     ("split", show_split_scene),

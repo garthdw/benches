@@ -15,7 +15,7 @@ use benches_plugin::{
 };
 use rune::{Tx, Waker};
 
-use crate::palette_state::{INPUT_KEY, Outcome, Page};
+use crate::palette_state::{Outcome, Page, Palette};
 use crate::state::State;
 use benches_core::session::Session;
 use benches_model::action::{Action, PageRow, PluginCall, QueryRows, RowAction};
@@ -28,10 +28,10 @@ use benches_model::workspace::{Project, Workspace};
 /// What asking a plugin takes from the window.
 #[derive(Clone, Copy)]
 pub(crate) struct Asker<'a> {
-    pub(crate) workspace: &'a Workspace,
-    pub(crate) config: &'a Config,
-    pub(crate) fleet: &'a Fleet,
-    pub(crate) waker: &'a Option<Waker>,
+    workspace: &'a Workspace,
+    config: &'a Config,
+    fleet: &'a Fleet,
+    waker: &'a Option<Waker>,
 }
 
 impl<'a> Asker<'a> {
@@ -42,6 +42,17 @@ impl<'a> Asker<'a> {
             fleet: &state.fleet,
             waker: &state.waker,
         }
+    }
+
+    /// The command centre, apart from what its lookups ask the plugins with.
+    pub(crate) fn beside_palette(state: &'a mut State) -> (&'a mut Palette, Self) {
+        let asker = Self {
+            workspace: &state.workspace,
+            config: &state.config,
+            fleet: &state.fleet,
+            waker: &state.waker,
+        };
+        (&mut state.palette, asker)
     }
 
     pub(crate) fn context(self) -> Context {
@@ -93,8 +104,7 @@ pub(crate) fn invoke(state: &mut State, call: &PluginCall, tx: &mut Tx) {
         None => {
             let label = (call.loading.clone()).unwrap_or_else(|| "Loading…".to_owned());
             let page = Page::loading(label, answer, cancel);
-            (state.palette).open_page(page, call.arg.as_deref().unwrap_or_default());
-            tx.focus(INPUT_KEY, false);
+            (state.palette).open_page(page, call.arg.as_deref().unwrap_or_default(), tx);
         }
     }
 }
@@ -372,7 +382,7 @@ pub(crate) mod tests {
 
     use super::*;
     use crate::commands::run_effects;
-    use crate::palette::{found_folders, palette_rows};
+    use crate::palette::palette_rows;
     use crate::palette_state::palette_actions;
     use crate::test_support::*;
     use benches_model::contributions::*;
@@ -657,7 +667,7 @@ esac"#;
         };
         assert_eq!(shown_for(""), ["main", "feature"]);
         assert_eq!(shown_for("ma"), ["main"]);
-        runtime.update(|_, tx| tx.focus(INPUT_KEY, false));
+        runtime.update(|_, tx| tx.focus("palette-input", false));
         press(&mut runtime, Key::Enter, Mods::default());
         let workspace = &runtime.state.workspace;
         assert_eq!(
@@ -879,7 +889,7 @@ printf '{{"id":%s,"subjects":[{{"folder":{{"path":"/dev"}}}},{{"folder":{{"path"
         runtime.state.fleet.plugins.set_plugins(plugins);
         press(&mut runtime, Key::Text("site".into()), Mods::default());
         frame_until(&mut runtime, "both sources' folders", |runtime| {
-            found_folders(&runtime.state).len() == 3
+            runtime.state.palette.found_folders().len() == 3
         });
         let actions = palette_rows(&runtime.state, false).actions;
         let folders: Vec<&Action> = (actions.iter())

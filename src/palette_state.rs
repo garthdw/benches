@@ -20,7 +20,7 @@ use benches_model::work::{CancelOnDrop, Lookup, try_answer};
 use benches_model::workspace::{Project, Workspace};
 use benches_plugin::Filter;
 
-/// The input's element key.
+/// The input's element key, which focuses it.
 pub(crate) const INPUT_KEY: &str = "palette-input";
 const FOLDER_LOOKUP: WakeKey = WakeKey::new(1);
 const PREFIX_LOOKUP: WakeKey = WakeKey::new(2);
@@ -92,21 +92,23 @@ impl Palette {
     }
 
     /// Opens it on the rows for `text`.
-    pub(crate) fn open_with(&mut self, text: &str) {
+    pub(crate) fn open_with(&mut self, text: &str, tx: &mut Tx) {
         self.set_page(None);
         self.edit = TextEdit::new(text);
         self.selected = 0;
         self.error = None;
         self.files.forget();
+        tx.focus(INPUT_KEY, false);
     }
 
     /// Shows `page` in place of the rows, with `filter` typed.
-    pub(crate) fn open_page(&mut self, page: Page, filter: &str) {
+    pub(crate) fn open_page(&mut self, page: Page, filter: &str, tx: &mut Tx) {
         self.set_page(Some(page));
         self.edit = TextEdit::new(filter);
         self.selected = 0;
         self.selected_query = filter.to_owned();
         self.error = None;
+        tx.focus(INPUT_KEY, false);
     }
 
     /// Ends the action that keeps it busy, whose answer would otherwise still run.
@@ -215,7 +217,24 @@ impl Palette {
         self.files.forget();
     }
 
-    pub(crate) fn folders(&self) -> &Lookup<String, Vec<PathBuf>> {
+    /// The folders found for what is typed.
+    pub(crate) fn found_folders(&self) -> Vec<&Path> {
+        let query = self.query().folder();
+        (self.folders.found.iter().flatten())
+            .filter(|_| query.is_some() && self.folders.query.as_deref() == query)
+            .map(PathBuf::as_path)
+            .collect()
+    }
+
+    /// Whether the lookup for what is typed has found all it will.
+    pub(crate) fn folders_settled(&self) -> bool {
+        self.folders.query.as_deref() == self.query().folder()
+            && self.folders.found.is_some()
+            && self.folders.pending.is_none()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn folder_lookup(&self) -> &Lookup<String, Vec<PathBuf>> {
         &self.folders
     }
 
@@ -262,14 +281,11 @@ impl Palette {
     pub(crate) fn is_loading(&self) -> bool {
         self.is_open()
             && (self.folders.pending.is_some()
-                || self.prefix.due.is_some()
-                || self.prefix.pending.is_some()
+                || self.prefix.is_active()
                 || self.busy_label().is_some()
-                || self.page().is_some_and(|page| {
-                    page.pending.is_some()
-                        || page.lookup.due.is_some()
-                        || page.lookup.pending.is_some()
-                }))
+                || self
+                    .page()
+                    .is_some_and(|page| page.pending.is_some() || page.lookup.is_active()))
     }
 
     /// Keeps the command centre busy with `label` until `result` answers, which closing it cancels.
@@ -293,7 +309,7 @@ impl Palette {
 
     /// Gives the page its rows, or says it found none, and with `requery`, has that call's plugin
     /// filter them from now on.
-    pub(crate) fn fill_page(&mut self, rows: Vec<PageRow>, requery: Option<PluginCall>) {
+    fn fill_page(&mut self, rows: Vec<PageRow>, requery: Option<PluginCall>) {
         let typed = self.edit.text.trim().to_owned();
         let Some(page) = self.page_mut() else { return };
         if requery.is_some() {
@@ -386,6 +402,9 @@ impl Palette {
         tx: &mut Tx,
         ask: impl FnOnce(&PluginCall, String, Cancel) -> mpsc::Receiver<Option<QueryRows>>,
     ) -> bool {
+        if self.page().is_none_or(|page| page.requery.is_none()) {
+            return false;
+        }
         let query = self.edit.text.trim().to_owned();
         let Some(page) = self.page_mut() else {
             return false;
@@ -403,31 +422,46 @@ impl Palette {
         changed
     }
 
-    /// What the page loading answered, once it has.
-    pub(crate) fn poll_page(&mut self) -> Option<anyhow::Result<Outcome>> {
+    /// Shows the rows `answer` has or why it failed, or hands back the action to run.
+    fn take_answer(&mut self, answer: anyhow::Result<Outcome>) -> Polled {
+        match answer {
+            Ok(Outcome::Run(action)) => return Polled::Run(Box::new(action)),
+            Ok(Outcome::Rows { rows, requery }) => self.fill_page(rows, requery),
+            Err(error) => self.show_error(&error),
+        }
+        Polled::Changed
+    }
+
+    /// Takes what the page loading answers.
+    pub(crate) fn poll_page(&mut self) -> Polled {
         if let Mode::Closed(page) = &mut self.mode {
             *page = None;
         }
-        let page = self.page_mut()?;
-        let answer = page.pending.as_ref().and_then(try_answer)?;
+        let Some(page) = self.page_mut() else {
+            return Polled::Unchanged;
+        };
+        let Some(answer) = page.pending.as_ref().and_then(try_answer) else {
+            return Polled::Unchanged;
+        };
         page.pending = None;
-        Some(answer)
+        self.take_answer(answer)
     }
 
-    /// What the action it waits for answered, once it has. An answer of rows opens a page for
-    /// them.
-    pub(crate) fn poll_busy(&mut self) -> Option<anyhow::Result<Outcome>> {
+    /// Takes what the action it waits for answers, opening a page for rows.
+    pub(crate) fn poll_busy(&mut self, tx: &mut Tx) -> Polled {
         let Mode::Busy(busy, _) = &self.mode else {
-            return None;
+            return Polled::Unchanged;
         };
-        let answer = try_answer(&busy.result)?;
+        let Some(answer) = try_answer(&busy.result) else {
+            return Polled::Unchanged;
+        };
         let filter = busy.filter.clone();
         let page = self.take_page();
         self.set_page(page);
         if matches!(answer, Ok(Outcome::Rows { .. })) {
-            self.open_page(Page::loaded(Vec::new()), &filter);
+            self.open_page(Page::loaded(Vec::new()), &filter, tx);
         }
-        Some(answer)
+        self.take_answer(answer)
     }
 
     pub(crate) fn poll_history(&mut self) -> bool {
@@ -464,6 +498,14 @@ impl Palette {
             false
         }
     }
+}
+
+/// What polling the command centre's work came to.
+pub(crate) enum Polled {
+    Unchanged,
+    Changed,
+    /// Closes the command centre and runs this.
+    Run(Box<Action>),
 }
 
 pub(crate) struct Rows {
@@ -750,7 +792,7 @@ mod tests {
     #[test]
     fn a_page_comes_back_when_the_action_run_from_it_fails() {
         let mut palette = Palette::default();
-        palette.open_page(page("main"), "");
+        palette.open_page(page("main"), "", &mut Tx::default());
         palette.close();
         assert!(!palette.is_open());
         palette.show_error(&anyhow::anyhow!("it failed at once"));
@@ -759,11 +801,17 @@ mod tests {
         palette.close();
         let (sender, receiver) = mpsc::channel();
         palette.start_busy("Working…".to_owned(), "", receiver, Cancel::default());
-        assert!(palette.poll_busy().is_none());
+        assert!(matches!(
+            palette.poll_busy(&mut Tx::default()),
+            Polled::Unchanged
+        ));
         sender
             .send(Err(anyhow::anyhow!("it failed later")))
             .unwrap();
-        assert!(matches!(palette.poll_busy(), Some(Err(_))));
+        assert!(matches!(
+            palette.poll_busy(&mut Tx::default()),
+            Polled::Changed
+        ));
         assert!(palette.is_open() && palette.busy_label().is_none());
         assert_eq!(shown(&palette), ["main"]);
     }
@@ -771,9 +819,9 @@ mod tests {
     #[test]
     fn a_page_is_gone_once_a_poll_finds_the_command_centre_closed() {
         let mut palette = Palette::default();
-        palette.open_page(page("main"), "");
+        palette.open_page(page("main"), "", &mut Tx::default());
         palette.close();
-        assert!(palette.poll_page().is_none());
+        assert!(matches!(palette.poll_page(), Polled::Unchanged));
         palette.show_error(&anyhow::anyhow!("another action failed"));
         assert!(palette.is_open() && palette.page().is_none());
     }

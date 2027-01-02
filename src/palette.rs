@@ -1,4 +1,3 @@
-use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use rune::color::Color;
@@ -9,7 +8,7 @@ use rune::{
 };
 
 use crate::commands::{field_shortcut, run_action};
-use crate::palette_state::{INPUT_KEY, Outcome, Palette, Rows, palette_actions};
+use crate::palette_state::{INPUT_KEY, Palette, Polled, Rows, palette_actions};
 use crate::plugins::{self, Asker};
 use crate::state::State;
 use benches_core::history;
@@ -38,23 +37,13 @@ fn loading_offset(palette: &Palette) -> Option<f32> {
     Some((phase as f32) * (INPUT_WIDTH - LOADING_BAR_WIDTH))
 }
 
-/// The folders found for what is typed.
-pub(crate) fn found_folders(state: &State) -> Vec<&Path> {
-    let folders = state.palette.folders();
-    let query = state.palette.query().folder();
-    (folders.found.iter().flatten())
-        .filter(|_| query.is_some() && folders.query.as_deref() == query)
-        .map(PathBuf::as_path)
-        .collect()
-}
-
 /// `command` makes rows do what ⌘↵ would: run rows run in the tray, and rows that move the
 /// tab move the project.
 pub(crate) fn palette_rows(state: &State, command: bool) -> Rows {
     let Rows { actions, ghost } = match state.palette.query() {
         Query::Shell(typed) => shell_rows(state, typed),
         Query::Open(_) => Rows {
-            actions: (found_folders(state).into_iter())
+            actions: (state.palette.found_folders().into_iter())
                 .map(|folder| Action::Jump(folder.to_owned()))
                 .collect(),
             ghost: None,
@@ -67,7 +56,7 @@ pub(crate) fn palette_rows(state: &State, command: bool) -> Rows {
             actions: palette_actions(
                 query,
                 state.palette.prefix_answer(),
-                &found_folders(state),
+                &state.palette.found_folders(),
                 state.here(),
                 &state.config,
                 &state.fleet.plugins.plugins(),
@@ -91,7 +80,7 @@ fn move_rows(state: &State) -> Vec<Action> {
     let Some(project) = state.workspace.project() else {
         return Vec::new();
     };
-    (found_folders(state).into_iter())
+    (state.palette.found_folders().into_iter())
         .filter(|folder| *folder != project.root())
         .map(|folder| match project.tabs().len() {
             0 | 1 => Action::MoveProject(folder.to_owned()),
@@ -107,7 +96,6 @@ fn folder_note(state: &State) -> Option<&'static str> {
         return None;
     };
     let moves = matches!(query, Query::Move(_));
-    let folders = state.palette.folders();
     if moves && state.workspace.project().is_none() {
         Some("No project is open to move")
     } else if folder.is_empty() {
@@ -116,11 +104,7 @@ fn folder_note(state: &State) -> Option<&'static str> {
         } else {
             "Type the name of a folder to open"
         })
-    } else if folders.query.as_deref() == Some(folder)
-        && folders.found.is_some()
-        && folders.pending.is_none()
-        && palette_rows(state, false).actions.is_empty()
-    {
+    } else if state.palette.folders_settled() && palette_rows(state, false).actions.is_empty() {
         Some(if moves {
             "No other folder found"
         } else {
@@ -165,23 +149,17 @@ fn shell_rows(state: &State, typed: &str) -> Rows {
 }
 
 pub(crate) fn poll_busy(state: &mut State, tx: &mut Tx) -> bool {
-    let Some(answer) = state.palette.poll_busy() else {
-        return false;
-    };
-    if matches!(answer, Ok(Outcome::Rows { .. })) {
-        tx.focus(INPUT_KEY, false);
-    }
-    take_outcome(state, answer, tx);
-    true
+    let polled = state.palette.poll_busy(tx);
+    follow(state, polled, tx)
 }
 
-/// Runs what work off the UI thread answered, or shows its rows or why it failed.
-fn take_outcome(state: &mut State, result: anyhow::Result<Outcome>, tx: &mut Tx) {
-    match result {
-        Ok(Outcome::Run(action)) => close_and_run(state, &action, tx),
-        Ok(Outcome::Rows { rows, requery }) => state.palette.fill_page(rows, requery),
-        Err(error) => state.palette.show_error(&error),
+fn follow(state: &mut State, polled: Polled, tx: &mut Tx) -> bool {
+    match polled {
+        Polled::Unchanged => return false,
+        Polled::Changed => {}
+        Polled::Run(action) => close_and_run(state, &action, tx),
     }
+    true
 }
 
 fn run_palette(state: &mut State, index: usize, tray: bool, tx: &mut Tx) {
@@ -212,26 +190,12 @@ fn plugin_hints(state: &State, plugins: &[Plugin]) -> Vec<(Action, String)> {
 }
 
 pub(crate) fn poll_page(state: &mut State, tx: &mut Tx) -> bool {
-    let Some(answer) = state.palette.poll_page() else {
-        return false;
-    };
-    take_outcome(state, answer, tx);
-    true
-}
-
-/// The command centre, apart from what its lookups ask the plugins with.
-fn palette_and_asker(state: &mut State) -> (&mut Palette, Asker<'_>) {
-    let asker = Asker {
-        workspace: &state.workspace,
-        config: &state.config,
-        fleet: &state.fleet,
-        waker: &state.waker,
-    };
-    (&mut state.palette, asker)
+    let polled = state.palette.poll_page();
+    follow(state, polled, tx)
 }
 
 pub(crate) fn poll_page_query(state: &mut State, now: f64, tx: &mut Tx) -> bool {
-    let (palette, asker) = palette_and_asker(state);
+    let (palette, asker) = Asker::beside_palette(state);
     palette.poll_page_query(now, tx, |call, query, cancel| {
         plugins::query_rows(asker, call, query, &cancel)
     })
@@ -242,7 +206,7 @@ pub(crate) fn poll_prefix(state: &mut State, now: f64, tx: &mut Tx) -> bool {
         let plugins = state.fleet.plugins.plugins();
         contributions::dynamic_prefix(query, &plugins, state.here())
     });
-    let (palette, asker) = palette_and_asker(state);
+    let (palette, asker) = Asker::beside_palette(state);
     palette.poll_prefix(call, now, tx, |call, cancel| {
         let arg = call.arg.clone().unwrap_or_default();
         plugins::query_rows(asker, &call, arg, &cancel)
@@ -251,7 +215,7 @@ pub(crate) fn poll_prefix(state: &mut State, now: f64, tx: &mut Tx) -> bool {
 
 /// Asks the jump command and the plugins' providers.
 pub(crate) fn poll_folders(state: &mut State, now: f64, tx: &mut Tx) -> bool {
-    let (palette, asker) = palette_and_asker(state);
+    let (palette, asker) = Asker::beside_palette(state);
     palette.poll_folders(now, tx, |query, cancel| {
         plugins::find_folders(asker, query, &cancel)
     })
@@ -584,10 +548,11 @@ pub(crate) fn view(state: &State, theme: &tok::Theme, accent: Color) -> Option<E
 
 #[cfg(test)]
 mod tests {
+    use std::path::{Path, PathBuf};
     use std::sync::mpsc;
 
     use super::*;
-    use crate::palette_state::Page;
+    use crate::palette_state::{Outcome, Page};
     use crate::scenes::*;
     use crate::test_support::*;
     use benches_core::config::Config;
@@ -1214,8 +1179,7 @@ mod tests {
     fn show_page(runtime: &mut Runtime<State>, page: Page) {
         runtime.update(|state, tx| {
             let typed = state.palette.edit().text.clone();
-            state.palette.open_page(page, &typed);
-            tx.focus(INPUT_KEY, false);
+            state.palette.open_page(page, &typed, tx);
         });
     }
 
@@ -1241,8 +1205,14 @@ mod tests {
             runtime.frame(1.0 / 60.0);
             runtime.frame(1.0 / 60.0);
         }
-        assert_eq!(runtime.state.palette.folders().query.as_deref(), Some("si"));
-        assert_eq!(runtime.wake_deadline(), runtime.state.palette.folders().due);
+        assert_eq!(
+            runtime.state.palette.folder_lookup().query.as_deref(),
+            Some("si")
+        );
+        assert_eq!(
+            runtime.wake_deadline(),
+            runtime.state.palette.folder_lookup().due
+        );
     }
 
     #[test]
@@ -1473,7 +1443,7 @@ mod tests {
             .state
             .palette
             .set_folders("si", vec![PathBuf::from("/dev/site")]);
-        assert!(found_folders(&runtime.state).is_empty());
+        assert!(runtime.state.palette.found_folders().is_empty());
     }
 
     #[test]
@@ -1750,7 +1720,10 @@ mod tests {
         let mut runtime = palette_runtime();
         let label = "Loading worktrees…".to_owned();
         let page = Page::loading(label, dead_worker(), Cancel::default());
-        runtime.state.palette.open_page(page, "");
+        runtime
+            .state
+            .palette
+            .open_page(page, "", &mut Tx::default());
         runtime.frame(0.0);
         assert!(!runtime.state.palette.is_loading());
         assert!(runtime.find("palette-0").is_none(), "no loading row");
@@ -1834,7 +1807,7 @@ mod tests {
         press_command(&mut runtime, Command::Palette);
         press(&mut runtime, Key::Text("!site".into()), Mods::default());
         runtime.frame(0.5);
-        assert!(runtime.state.palette.folders().due.is_none());
+        assert!(runtime.state.palette.folder_lookup().due.is_none());
     }
 
     #[test]
@@ -1893,7 +1866,10 @@ mod tests {
 
         let (sender, receiver) = mpsc::channel();
         let page = Page::loading(String::new(), receiver, Cancel::default());
-        runtime.state.palette.open_page(page, "");
+        runtime
+            .state
+            .palette
+            .open_page(page, "", &mut Tx::default());
         runtime.frame(0.0);
         let (_, input_y) = runtime.find("palette-input").unwrap();
         let (track_x, track_y) = runtime.find("palette-loading").unwrap();
