@@ -10,7 +10,6 @@ mod palette;
 mod panel;
 mod plugins;
 mod scenes;
-mod settings;
 #[cfg(test)]
 mod test_support;
 mod view;
@@ -177,7 +176,8 @@ fn main() {
     rune::set_app_id(APP_ID);
     #[cfg(debug_assertions)]
     if args.first().is_some_and(|name| name == "settings") {
-        settings::settings_app(config::Paths::from_env(), Fleet::default(), MAIN_WINDOW).run();
+        benches_settings::settings_app(config::Paths::from_env(), Fleet::default(), MAIN_WINDOW)
+            .run();
         return;
     }
     let command = match args.split_first() {

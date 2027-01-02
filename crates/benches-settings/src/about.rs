@@ -20,8 +20,11 @@ const LINKS: [(&str, &str); 3] = [
     ("Releases", "https://github.com/garthdw/benches/releases"),
 ];
 const OWN_LICENSES: [(&str, &str); 2] = [
-    ("MIT License", include_str!("../../LICENSE-MIT")),
-    ("Apache License 2.0", include_str!("../../LICENSE-APACHE")),
+    ("MIT License", include_str!("../../../LICENSE-MIT")),
+    (
+        "Apache License 2.0",
+        include_str!("../../../LICENSE-APACHE"),
+    ),
 ];
 
 /// What `scripts/licenses` writes.
@@ -55,7 +58,7 @@ pub(super) struct About {
 impl About {
     pub(super) fn load(&mut self) {
         self.icon.get_or_insert_with(|| {
-            let png: &[u8] = include_bytes!("../../assets/benches.png");
+            let png: &[u8] = include_bytes!("../../../assets/benches.png");
             let icon = ImageCache::new(Arc::new(|| {})).load(png);
             // It's small enough to decode before the page shows.
             icon.wait().log_err("read the icon");

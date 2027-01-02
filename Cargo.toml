@@ -10,18 +10,16 @@ default-run = "benches"
 [dependencies]
 benches-core.workspace = true
 benches-model.workspace = true
-benches-font.workspace = true
 benches-platform.workspace = true
 benches-plugin.workspace = true
 benches-render.workspace = true
+benches-settings.workspace = true
 benches-widgets.workspace = true
 rune.workspace = true
 libc.workspace = true
 anyhow.workspace = true
-serde.workspace = true
 serde_json.workspace = true
 toml.workspace = true
-rune-kit.workspace = true
 
 [features]
 # Rune's headless flags (`--snap`, `--scene`) in a release build.
@@ -30,11 +28,10 @@ tooling = ["rune/tooling"]
 # as Rune draws them with a second runtime that costs every build its code.
 keys-overlay = ["rune/keys-overlay"]
 # The fontique, harfrust and swash font backend on macOS, for comparing it against CoreText.
-swash = ["benches-font/swash"]
+swash = ["benches-render/swash"]
 
 [dev-dependencies]
 benches-core = { workspace = true, features = ["test-support"] }
-benches-font = { workspace = true, features = ["test-support"] }
 benches-model = { workspace = true, features = ["test-support"] }
 nix.workspace = true
 tempfile.workspace = true
@@ -57,6 +54,7 @@ benches-model = { path = "crates/benches-model" }
 benches-plugin = { path = "crates/benches-plugin" }
 benches-platform = { path = "crates/benches-platform" }
 benches-render = { path = "crates/benches-render" }
+benches-settings = { path = "crates/benches-settings" }
 benches-widgets = { path = "crates/benches-widgets" }
 # A fork whose `ghostty-main` branch builds a Ghostty commit newer than the release upstream pins.
 libghostty-vt = { git = "https://github.com/garthdw/libghostty-rs", rev = "024557d33cceba3f5afb2615777f32d294d0d5dc", features = [
