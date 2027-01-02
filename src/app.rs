@@ -1,13 +1,20 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use crate::state::{Confirm, State, WINDOW_SIZE};
+use benches_core::LogErr;
 use benches_core::clipboard::ClipboardReadError;
+use benches_core::config;
+use benches_core::grid::ECHO_WAIT;
+use benches_core::protocol::{Event, Visibility};
+use benches_core::session::{Attention, Session};
 use benches_core::terminal_input::key::Mods as VtMods;
 use benches_model::fleet::{Fleet, NewWindow, WindowId};
 use benches_model::keymap::{
     COPY, Command, PASTE, digit_list, is_plugin_command, pressed, shortcut_hints,
 };
+use benches_model::workspace::{Project, Slot, Status};
+use benches_platform::notify::{self, Notification};
+use benches_render::TerminalCompositor;
 use benches_widgets::split::Layout;
 use rune::{
     App, AppSpec, Chrome, ClipboardContent, ColorScheme, Ime, Key, KeyEvent, KeyboardDispatch,
@@ -25,19 +32,12 @@ use crate::input::caret_rect;
 use crate::palette::{poll_busy, poll_folders, poll_page, poll_page_query, poll_prefix};
 use crate::panel::poll_panels;
 use crate::plugins::poll_plugins;
+use crate::state::{Confirm, State, WINDOW_SIZE};
 use crate::view::{shown_items, view, window_title};
 use crate::windows::{
     adopt_config, adopt_projects, on_close, on_close_request, on_quit, on_quit_request, open_about,
     poll_appearance, poll_reload_toast, quit_waits,
 };
-use benches_core::LogErr;
-use benches_core::config;
-use benches_core::grid::ECHO_WAIT;
-use benches_core::protocol::{Event, Visibility};
-use benches_core::session::{Attention, Session};
-use benches_model::workspace::{Project, Slot, Status};
-use benches_platform::notify::{self, Notification};
-use benches_render::TerminalCompositor;
 
 const CLOSED_TABS: WakeKey = WakeKey::new(6);
 
@@ -1872,12 +1872,7 @@ mod tests {
     fn command_w_closes_the_active_tab() {
         let mut runtime = workspace_runtime();
         press_command(&mut runtime, Command::CloseTab);
-        let titles: Vec<_> = runtime.state.workspace.projects()[0]
-            .tabs()
-            .iter()
-            .map(Tab::title)
-            .collect();
-        assert_eq!(titles, ["shell", "lazygit"]);
+        assert_eq!(tab_titles(&runtime), ["shell", "lazygit"]);
     }
 
     fn middle_click(runtime: &mut Runtime<State>, key: &str) {
@@ -2050,6 +2045,11 @@ mod tests {
         tabs.iter().map(Tab::title).collect()
     }
 
+    fn tray_titles(runtime: &Runtime<State>) -> Vec<&str> {
+        let tray = runtime.state.workspace.projects()[0].tray();
+        tray.iter().map(Tab::title).collect()
+    }
+
     #[test]
     fn the_plus_button_opens_a_shell_tab() {
         let mut runtime = workspace_runtime();
@@ -2197,10 +2197,8 @@ mod tests {
         let mut runtime = tray_runtime();
         click(&mut runtime, "chip-1");
         press_command(&mut runtime, Command::CloseTab);
-        let project = &runtime.state.workspace.projects()[0];
-        let tray: Vec<_> = project.tray().iter().map(Tab::title).collect();
-        assert_eq!(tray, ["pnpm dev", "storybook"]);
-        assert_eq!(project.tabs().len(), 3);
+        assert_eq!(tray_titles(&runtime), ["pnpm dev", "storybook"]);
+        assert_eq!(runtime.state.workspace.projects()[0].tabs().len(), 3);
         assert_eq!(drawer_id(&runtime), None);
         click(&mut runtime, "chip-0");
         click(&mut runtime, "terminal");
@@ -2234,14 +2232,9 @@ mod tests {
         runtime.frame(2.0 / 60.0);
         let workspace = &runtime.state.workspace;
         assert_eq!(workspace.projects().len(), 2);
-        assert_eq!(
-            workspace.projects()[workspace.active_index()].root(),
-            Path::new("/dev/moved")
-        );
-        assert_eq!(
-            workspace.projects()[workspace.active_index()].name(),
-            "moved"
-        );
+        let project = workspace.project().unwrap();
+        assert_eq!(project.root(), Path::new("/dev/moved"));
+        assert_eq!(project.name(), "moved");
     }
 
     #[test]
@@ -2456,12 +2449,7 @@ mod tests {
         let mut runtime = runtime_with(workspace_state());
         press_command(&mut runtime, Command::ToggleGit);
         assert!(overlay_id(&runtime).is_some());
-        let titles: Vec<_> = runtime.state.workspace.projects()[0]
-            .tabs()
-            .iter()
-            .map(Tab::title)
-            .collect();
-        assert_eq!(titles, ["claude", "shell", "lazygit"]);
+        assert_eq!(tab_titles(&runtime), ["claude", "shell", "lazygit"]);
     }
 
     #[test]
@@ -2543,12 +2531,7 @@ mod tests {
         runtime.frame(1.0 / 60.0);
         runtime.resolve_popup(Some("remove")).unwrap();
         runtime.frame(2.0 / 60.0);
-        let titles: Vec<_> = runtime.state.workspace.projects()[0]
-            .tray()
-            .iter()
-            .map(Tab::title)
-            .collect();
-        assert_eq!(titles, ["pnpm dev", "storybook"]);
+        assert_eq!(tray_titles(&runtime), ["pnpm dev", "storybook"]);
     }
 
     #[test]
@@ -2557,12 +2540,7 @@ mod tests {
         open_menu(&mut runtime, "chip-1");
         runtime.state.workspace.remove_tray(0);
         pick(&mut runtime, "remove").unwrap();
-        let titles: Vec<_> = runtime.state.workspace.projects()[0]
-            .tray()
-            .iter()
-            .map(Tab::title)
-            .collect();
-        assert_eq!(titles, ["storybook"]);
+        assert_eq!(tray_titles(&runtime), ["storybook"]);
     }
 
     fn live_tray(command: &str) -> Runtime<State> {

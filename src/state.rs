@@ -537,12 +537,10 @@ mod tests {
     use benches_platform::SECURE_INPUT_SUPPORTED;
 
     use super::*;
-    use benches_model::workspace::Project;
 
     fn focused_state() -> State {
         let mut state = State::default();
-        let tab = Tab::new("shell", Session::fixture(Grid::default()));
-        (state.workspace).add_project(Project::new("/fixture".into(), vec![tab]));
+        crate::scenes::show_scene(&mut state, b"");
         state.workspace.set_window_focused(true);
         state
     }

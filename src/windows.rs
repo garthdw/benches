@@ -530,7 +530,7 @@ mod tests {
             runtime.state.workspace.set_window_focused(focused);
             frame_until(&mut runtime, "the title", |runtime| {
                 let tab = &runtime.state.workspace.projects()[0].tabs()[0];
-                tab.program_title() == Some("rang")
+                tab.label() == "rang"
             });
             flashes.get()
         };

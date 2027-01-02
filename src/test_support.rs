@@ -1,7 +1,6 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use crate::state::State;
 use benches_model::fleet::{Fleet, WindowId};
 use benches_model::keymap::Command;
 pub(crate) use benches_model::test_support::*;
@@ -9,6 +8,7 @@ use rune::{Env, Key, KeyEvent, Mods, Runtime};
 
 use crate::app::{on_key, poll};
 use crate::scenes::{show_crowded_scene, show_workspace_scene};
+use crate::state::State;
 use crate::view::view;
 
 // `started` keeps the first poll from spawning a real shell.

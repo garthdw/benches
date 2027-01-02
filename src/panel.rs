@@ -3,7 +3,6 @@
 
 use std::borrow::Cow;
 
-use crate::state::State;
 use benches_core::plugins;
 use benches_core::process::Cancel;
 use benches_model::dock::{DOCK_WIDTHS, Dock, Line, RowName, clamp_dock, tab_key};
@@ -21,6 +20,7 @@ use serde_json::Value;
 use crate::commands::run_effects;
 use crate::docking::{close_shown, dock_key, reopen_shown, reopen_stale, show, shown, shown_mut};
 use crate::plugins::Asker;
+use crate::state::State;
 
 /// The width the dock leaves the terminals in a narrow window, while it can.
 const TERMINALS_MIN_WIDTH: f32 = 320.0;

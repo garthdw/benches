@@ -1,7 +1,6 @@
 //! Running what the user asked for: commands, shortcuts, the command centre's actions and the effects
 //! plugins answer with.
 
-use crate::state::State;
 use anyhow::{Context as _, Result, bail, ensure};
 use benches_core::LogErr;
 use benches_core::history;
@@ -23,6 +22,7 @@ use crate::actions::{
 };
 use crate::docking::{cycle_focus, toggle_panel};
 use crate::plugins;
+use crate::state::State;
 use crate::windows::{
     move_tab_to_new_window, move_to_main_window, move_to_new_window, open_settings, reload_config,
 };

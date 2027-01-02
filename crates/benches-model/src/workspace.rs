@@ -74,10 +74,6 @@ impl Tab {
         &self.title
     }
 
-    pub fn program_title(&self) -> Option<&str> {
-        self.program_title.as_deref()
-    }
-
     pub fn progress(&self) -> Option<Progress> {
         self.progress
     }
@@ -455,7 +451,7 @@ impl Project {
         }
     }
 
-    pub fn tab_mut(&mut self, slot: Slot) -> Option<&mut Tab> {
+    fn tab_mut(&mut self, slot: Slot) -> Option<&mut Tab> {
         match slot {
             Slot::Tab(index) => self.tabs.get_mut(index),
             Slot::Tray(index) => self.tray.get_mut(index),
@@ -573,7 +569,7 @@ impl Workspace {
         self.sessions().find(|session| session.id() == id)
     }
 
-    pub fn tab_sessions(&self) -> impl Iterator<Item = &Session> {
+    fn tab_sessions(&self) -> impl Iterator<Item = &Session> {
         self.projects
             .iter()
             .flat_map(|project| &project.tabs)
