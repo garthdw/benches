@@ -13,7 +13,7 @@ use benches_model::work::spawn_waking;
 use benches_plugin::{Context, Method, ProjectInfo, Request};
 use rune::Tx;
 
-use crate::plugins::context;
+use crate::plugins::Asker;
 
 /// The dock's element key, which Rune focuses to give it the keys. Each project has its own, so
 /// that selecting another gives the keys to its terminal.
@@ -156,7 +156,7 @@ fn open(
         context: Context {
             project: Some(info),
             cwd,
-            ..context(state)
+            ..Asker::of(state).context()
         },
         ..Request::new(id, toggle.contribution.clone())
     };

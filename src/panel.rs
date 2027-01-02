@@ -20,7 +20,7 @@ use serde_json::Value;
 
 use crate::commands::run_effects;
 use crate::docking::{close_shown, dock_key, reopen_shown, reopen_stale, show, shown, shown_mut};
-use crate::plugins::context;
+use crate::plugins::Asker;
 
 /// The width the dock leaves the terminals in a narrow window, while it can.
 const TERMINALS_MIN_WIDTH: f32 = 320.0;
@@ -48,7 +48,7 @@ fn activate(state: &mut State, enter: &Enter, data: Option<Value>, tx: &mut Tx) 
         Enter::Effects(effects) => return run_effects(state, effects, tx),
         Enter::Invoke { invoke } => invoke.clone(),
     };
-    let (context, shell) = (context(state), state.config.shell.clone());
+    let (context, shell) = (Asker::of(state).context(), state.config.shell.clone());
     let Some(panel) = shown_mut(state) else {
         return;
     };

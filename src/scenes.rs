@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use std::process::ExitStatus;
 
 use benches_core::clipboard::ClipboardLocation;
-use rune::TextEdit;
+use rune::{TextEdit, Tx};
 
 use anyhow::Context;
 
@@ -328,53 +328,49 @@ pub(crate) const SCENES: &[Scene] = &[
     ("waiting", show_waiting_scene),
     ("palette", |state| {
         show_workspace_scene(state);
-        state.palette.edit = TextEdit::new("lz");
-        state.palette.open = true;
+        state.palette.open_with("lz", &mut Tx::default());
     }),
     ("palette-commands", |state| {
         show_workspace_scene(state);
-        state.palette.edit = TextEdit::new("zoom");
-        state.palette.open = true;
+        state.palette.open_with("zoom", &mut Tx::default());
     }),
     ("palette-jump", |state| {
         show_workspace_scene(state);
         state.config.working_directory = PathBuf::from("/Users/me/dev");
-        state.palette.edit = TextEdit::new("site");
-        state.palette.folders.query = Some("site".to_owned());
-        state.palette.folders.found = Some(vec![PathBuf::from("/Users/me/dev/own/site")]);
-        state.palette.open = true;
+        state.palette.open_with("site", &mut Tx::default());
+        let folders = vec![PathBuf::from("/Users/me/dev/own/site")];
+        state.palette.set_folders("site", folders);
     }),
     ("palette-history", |state| {
         show_workspace_scene(state);
-        state.palette.edit = TextEdit::new("!git");
-        state.palette.open = true;
-        state.palette.history = [
+        state.palette.open_with("!git", &mut Tx::default());
+        let history = [
             "git status",
             "git stash pop",
             "for branch in $(git branch --format='%(refname:short)'); do\ngit log -1 $branch\ndone",
             "ls",
             "git push",
         ]
-        .map(str::to_owned)
-        .into();
+        .map(str::to_owned);
+        state.palette.set_history(history.into());
     }),
     ("palette-error", |state| {
         show_workspace_scene(state);
         add_scene_tray(state);
-        state.palette.edit = TextEdit::new("site");
-        state.palette.open = true;
-        state.palette.error = Some("✗ Branch site already exists".to_owned());
+        state.palette.open_with("site", &mut Tx::default());
+        let error = anyhow::anyhow!("✗ Branch site already exists");
+        state.palette.show_error(&error);
     }),
     ("no-worktrees", |state| {
         show_workspace_scene(state);
-        state.palette.open = true;
-        state.palette.page = Some(Page::loaded(Vec::new()));
-        state.palette.error = Some("No worktrees found in ~/dev/site".to_owned());
+        state
+            .palette
+            .open_page(Page::loaded(Vec::new()), "", &mut Tx::default());
+        let error = anyhow::anyhow!("No worktrees found in ~/dev/site");
+        state.palette.show_error(&error);
     }),
     ("plugin-page", |state| {
         show_workspace_scene(state);
-        state.palette.edit = TextEdit::new("dep");
-        state.palette.open = true;
         let row = |label: &str, detail: Option<&str>, keywords: &[&str]| PageRow {
             label: label.to_owned(),
             detail: detail.map(str::to_owned),
@@ -382,17 +378,16 @@ pub(crate) const SCENES: &[Scene] = &[
             action: Action::Run(label.to_owned()),
             alternative: None,
         };
-        state.palette.page = Some(Page::loaded(vec![
+        let page = Page::loaded(vec![
             row("deploy", Some("production · 2m ago"), &[]),
             row("staging", Some("dependabot bump"), &[]),
             row("rollback", None, &["deploy"]),
             row("main", Some("~/dev/site"), &[]),
-        ]));
+        ]);
+        state.palette.open_page(page, "dep", &mut Tx::default());
     }),
     ("worktrees", |state| {
         show_workspace_scene(state);
-        state.palette.edit = TextEdit::new("site");
-        state.palette.open = true;
         // As the worktrunk plugin answers.
         let row = |branch: &str, path: &str| {
             let label = format!("{branch}  {path}");
@@ -416,10 +411,11 @@ pub(crate) const SCENES: &[Scene] = &[
                 },
             }
         };
-        state.palette.page = Some(Page::loaded(vec![
+        let page = Page::loaded(vec![
             row("main", "/Users/me/dev/site"),
             row("redesign", "/Users/me/dev/site.redesign"),
-        ]));
+        ]);
+        state.palette.open_page(page, "site", &mut Tx::default());
     }),
     ("crowded", show_crowded_scene),
     ("split", show_split_scene),
