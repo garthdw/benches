@@ -7,9 +7,12 @@ mod drag;
 mod find;
 mod input;
 mod palette;
+mod palette_state;
 mod panel;
 mod plugins;
 mod scenes;
+mod secure_input;
+mod state;
 #[cfg(test)]
 mod test_support;
 mod view;
@@ -21,9 +24,10 @@ use std::path::Path;
 use anyhow::Context;
 use app::window_app;
 use benches_core::{LogErr, config};
+use benches_model::config::load_config;
 use benches_model::fleet::{Fleet, MAIN_WINDOW};
-use benches_model::state::{WINDOW_SIZE, load_config};
 use benches_render::TerminalCompositor;
+use state::WINDOW_SIZE;
 
 /// Linux desktops find a window's icon through the desktop entry with this name, which
 /// `scripts/install-linux` installs.

@@ -3,10 +3,10 @@
 
 use std::borrow::Cow;
 
+use crate::state::State;
 use benches_core::plugins;
 use benches_core::process::Cancel;
 use benches_model::dock::{DOCK_WIDTHS, Dock, Line, RowName, clamp_dock, tab_key};
-use benches_model::state::State;
 use benches_model::work::spawn_waking;
 use benches_plugin::{Enter, PanelButton, PanelRow, PanelSection, Request, Tone};
 use benches_widgets::ui::{
@@ -581,7 +581,7 @@ done"#;
     fn a_confirmation_takes_enter_and_esc_from_the_panel() {
         let (dir, mut runtime) = open_runtime();
         press_key(&mut runtime, Key::Down);
-        let confirm = || benches_model::state::Confirm::Quit {
+        let confirm = || crate::state::Confirm::Quit {
             running: Vec::new(),
         };
         for key in [Key::Escape, Key::Enter] {

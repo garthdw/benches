@@ -7,8 +7,8 @@ use anyhow::{Context as _, Result, bail};
 use benches_core::config::{self, Paths};
 use benches_core::plugins;
 use benches_core::process::Cancel;
+use benches_model::config::load_config;
 use benches_model::contributions::{fill_in, find_plugins, plugin_dirs};
-use benches_model::state::load_config;
 use benches_model::workspace::Project;
 use benches_plugin::{Context, Manifest, Method, ProjectInfo, Request, Subject};
 

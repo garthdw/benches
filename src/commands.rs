@@ -1,6 +1,7 @@
 //! Running what the user asked for: commands, shortcuts, the command centre's actions and the effects
 //! plugins answer with.
 
+use crate::state::State;
 use anyhow::{Context as _, Result, bail, ensure};
 use benches_core::LogErr;
 use benches_core::history;
@@ -11,7 +12,6 @@ use benches_model::contributions;
 use benches_model::keymap::{
     COMMANDS, Command, Keys, PROJECT_DIGIT, TAB_DIGIT, is_plugin_command, pressed,
 };
-use benches_model::state::State;
 use benches_platform::Link;
 use benches_plugin::Effect;
 use rune::{Key, KeyEvent, Tx};
@@ -226,7 +226,7 @@ mod tests {
     /// `benches-model`'s `test-support` feature sees to it, and nothing else would show it missing.
     #[test]
     fn tests_start_neither_the_developers_shell_nor_their_plugins() {
-        let config = benches_model::state::default_config();
+        let config = benches_model::config::default_config();
         assert_eq!(config.shell, std::path::Path::new("/bin/sh"));
         let home = tempfile::tempdir().unwrap();
         let paths = benches_core::config::Paths::under(home.path());

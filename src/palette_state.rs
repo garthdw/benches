@@ -10,51 +10,51 @@ use benches_core::plugins::Plugin;
 use benches_core::process::Cancel;
 use rune::{TextEdit, Tx};
 
-use crate::action::{
+use benches_model::action::{
     Action, Match, PageRow, PluginCall, QueryRows, VisibleRow, fuzzy_match, rank_page,
 };
-use crate::contributions::{self, Here, ProjectFiles};
-use crate::keymap::COMMANDS;
-use crate::work::{CancelOnDrop, Lookup};
-use crate::workspace::{Status, Workspace};
+use benches_model::contributions::{self, Here, ProjectFiles};
+use benches_model::keymap::COMMANDS;
+use benches_model::work::{CancelOnDrop, Lookup};
+use benches_model::workspace::{Status, Workspace};
 
 /// What a page that loads no rows says.
-pub const NOTHING_FOUND: &str = "Nothing found";
+pub(crate) const NOTHING_FOUND: &str = "Nothing found";
 
 #[derive(Default)]
-pub struct Palette {
-    pub edit: TextEdit,
-    pub open: bool,
-    pub selected: usize,
+pub(crate) struct Palette {
+    pub(crate) edit: TextEdit,
+    pub(crate) open: bool,
+    pub(crate) selected: usize,
     /// The query `selected` was chosen for.
-    pub selected_query: String,
+    pub(crate) selected_query: String,
     /// The folders the jump command and providers found for the query.
-    pub folders: Lookup<String, Vec<PathBuf>>,
+    pub(crate) folders: Lookup<String, Vec<PathBuf>>,
     /// The rows a dynamic prefix's plugin answered with, for its call.
-    pub prefix: Lookup<PluginCall, QueryRows>,
-    pub files: ProjectFiles,
-    pub page: Option<Page>,
-    pub busy: Option<Busy>,
+    pub(crate) prefix: Lookup<PluginCall, QueryRows>,
+    pub(crate) files: ProjectFiles,
+    pub(crate) page: Option<Page>,
+    pub(crate) busy: Option<Busy>,
     /// Why the last action failed, shown in the command centre until the next edit.
-    pub error: Option<String>,
+    pub(crate) error: Option<String>,
     /// The login shell's history, newest first, suggested for `!` commands.
-    pub history: Vec<String>,
-    pub history_stamp: history::Stamp,
-    pub history_pending: Option<mpsc::Receiver<Option<history::Loaded>>>,
+    pub(crate) history: Vec<String>,
+    pub(crate) history_stamp: history::Stamp,
+    pub(crate) history_pending: Option<mpsc::Receiver<Option<history::Loaded>>>,
     /// When the current in-flight palette lookup started, and the latest frame timestamp, for the
     /// phasing bottom border.
-    pub loading_since: Option<f64>,
-    pub loading_now: f64,
+    pub(crate) loading_since: Option<f64>,
+    pub(crate) loading_now: f64,
 }
 
 impl Palette {
     /// Ends the action that keeps it busy, whose answer would otherwise still run.
-    pub fn close(&mut self) {
+    pub(crate) fn close(&mut self) {
         self.open = false;
         self.busy = None;
     }
 
-    pub fn is_loading(&self) -> bool {
+    pub(crate) fn is_loading(&self) -> bool {
         self.open
             && (self.folders.pending.is_some()
                 || self.prefix.due.is_some()
@@ -67,7 +67,7 @@ impl Palette {
                 }))
     }
 
-    pub fn set_page_rows(&mut self, rows: Vec<PageRow>) {
+    pub(crate) fn set_page_rows(&mut self, rows: Vec<PageRow>) {
         let Some(page) = &mut self.page else { return };
         if rows.is_empty() {
             self.error = Some(NOTHING_FOUND.to_owned());
@@ -75,14 +75,20 @@ impl Palette {
         page.rows = rows;
     }
 
-    pub fn show_error(&mut self, error: &anyhow::Error) {
+    pub(crate) fn show_error(&mut self, error: &anyhow::Error) {
         self.open = true;
         self.error = Some(format!("{error:#}"));
     }
 
     /// Keeps the command centre busy with `label` until `result` answers, which closing it cancels.
     /// Rows it answers with open as a page filtered by `filter`.
-    pub fn start_busy(&mut self, label: String, filter: &str, result: Answer, cancel: Cancel) {
+    pub(crate) fn start_busy(
+        &mut self,
+        label: String,
+        filter: &str,
+        result: Answer,
+        cancel: Cancel,
+    ) {
         self.busy = Some(Busy {
             label,
             filter: filter.to_owned(),
@@ -94,7 +100,7 @@ impl Palette {
     }
 
     /// Shows `page` in place of the command centre's rows, with `filter` typed.
-    pub fn open_page(&mut self, page: Page, filter: &str, tx: &mut Tx) {
+    pub(crate) fn open_page(&mut self, page: Page, filter: &str, tx: &mut Tx) {
         self.page = Some(page);
         self.open = true;
         self.edit = TextEdit::new(filter);
@@ -105,15 +111,15 @@ impl Palette {
     }
 }
 
-pub struct Rows {
-    pub actions: Vec<Action>,
+pub(crate) struct Rows {
+    pub(crate) actions: Vec<Action>,
     /// For a `!` command, the input's text completed with the newest history entry it starts,
     /// as fish suggests it.
-    pub ghost: Option<String>,
+    pub(crate) ghost: Option<String>,
 }
 
 /// What work off the UI thread answers the command centre with.
-pub enum Outcome {
+pub(crate) enum Outcome {
     /// Closes the command centre and runs this.
     Run(Action),
     /// Shows these as a page, which, with `requery`, asks that call's plugin for the rows
@@ -128,31 +134,31 @@ pub(crate) type Answer = mpsc::Receiver<anyhow::Result<Outcome>>;
 
 /// A long-running action off the UI thread, which keeps the command centre open until it
 /// answers.
-pub struct Busy {
-    pub label: String,
+pub(crate) struct Busy {
+    pub(crate) label: String,
     /// Typed into a page should the action answer with rows.
-    pub filter: String,
-    pub result: Answer,
+    pub(crate) filter: String,
+    pub(crate) result: Answer,
     pub(crate) _cancel: CancelOnDrop,
 }
 
 /// A list the command centre shows in place of its rows, filtered by the input, such as the
 /// rows a plugin answers with.
-pub struct Page {
+pub(crate) struct Page {
     /// Shown until `pending` answers.
-    pub loading: String,
-    pub pending: Option<Answer>,
-    pub rows: Vec<PageRow>,
+    pub(crate) loading: String,
+    pub(crate) pending: Option<Answer>,
+    pub(crate) rows: Vec<PageRow>,
     /// The call whose plugin filters the rows, asked again with what is typed.
-    pub requery: Option<PluginCall>,
+    pub(crate) requery: Option<PluginCall>,
     /// The rows the plugin answers for the text typed.
-    pub lookup: Lookup<String, QueryRows>,
-    pub _cancel: CancelOnDrop,
+    pub(crate) lookup: Lookup<String, QueryRows>,
+    pub(crate) _cancel: CancelOnDrop,
 }
 
 impl Page {
     /// A page with its rows already, unless `pending` is set.
-    pub fn loaded(rows: Vec<PageRow>) -> Self {
+    pub(crate) fn loaded(rows: Vec<PageRow>) -> Self {
         Self {
             loading: String::new(),
             pending: None,
@@ -165,7 +171,7 @@ impl Page {
 
     /// The rows to show for `query`: those it matches, best first, unless the plugin filters
     /// them, which keeps its order.
-    pub fn visible(&self, query: &str) -> Vec<VisibleRow<'_>> {
+    pub(crate) fn visible(&self, query: &str) -> Vec<VisibleRow<'_>> {
         if self.requery.is_none() {
             return rank_page(&self.rows, query);
         }
@@ -224,7 +230,7 @@ fn switch_actions(query: &str, folders: &[&Path], workspace: &Workspace) -> Vec<
 /// Plugin prefixes the query starts with, such as worktrunk's `wt`, put their rows first, or for
 /// a dynamic prefix, the rows its plugin `answered` its call with.
 /// Everything but the fixed actions appears only once something is typed.
-pub fn palette_actions(
+pub(crate) fn palette_actions(
     query: &str,
     answered: Option<(&PluginCall, &QueryRows)>,
     folders: &[&Path],

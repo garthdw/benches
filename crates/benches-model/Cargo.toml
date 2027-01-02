@@ -12,7 +12,6 @@ path = "src/model.rs"
 benches-core.workspace = true
 benches-platform.workspace = true
 benches-plugin.workspace = true
-benches-render.workspace = true
 benches-widgets.workspace = true
 rune.workspace = true
 anyhow.workspace = true

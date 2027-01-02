@@ -3,6 +3,7 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use crate::state::{Confirm, SIDEBAR_WIDTH, State, clamp_sidebar};
 use anyhow::Context;
 use benches_core::LogErr;
 use benches_core::clipboard::{ClipboardAnswer, ClipboardReadError, ClipboardRequest};
@@ -14,7 +15,6 @@ use benches_core::protocol::Scroll;
 use benches_core::session::Session;
 use benches_core::terminal_input::open_link;
 use benches_model::dock::{DOCK_WIDTH, clamp_dock};
-use benches_model::state::{Confirm, SIDEBAR_WIDTH, State, clamp_sidebar};
 use benches_model::work::spawn_waking;
 use benches_model::workspace::{Project, SavedWorkspace, Slot, Status, Tab, Workspace};
 use benches_platform::Link;

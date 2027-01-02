@@ -4,8 +4,8 @@ use rune::tok;
 use rune::{El, Key, KeyEvent, Tx, row, text, text_input};
 
 use crate::commands::field_shortcut;
+use crate::state::State;
 use benches_core::session::Session;
-use benches_model::state::State;
 use benches_widgets::ui::pill;
 
 const FIND_WIDTH: f32 = 180.0;
@@ -135,9 +135,9 @@ pub(crate) fn view(state: &State, theme: &tok::Theme) -> Option<El> {
 
 #[cfg(test)]
 mod tests {
+    use crate::state::State;
     use crate::test_support::*;
     use benches_model::keymap::{Command, TAB_DIGIT};
-    use benches_model::state::State;
     use rune::clipboard::MemoryClipboard;
     use rune::{Key, Mods, Runtime};
 

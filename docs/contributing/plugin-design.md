@@ -79,7 +79,7 @@ The host is in `benches-core`, so it stays free of Rune; only the glue for the c
 | `benches-core::plugins` | Discovery, manifest validation, `requires` probing, oneshot and persistent runners |
 | `benches-model::contributions` | Finding plugins, and the rows, commands and row actions that their manifests offer |
 | `benches-model::action` | `Action::Plugin`, and matching rows with what is typed |
-| `benches-model::palette_state` | `Page` and `Busy`; ranking bands |
+| `src/palette_state.rs` | `Page` and `Busy`; ranking bands |
 | `src/plugins.rs`, `src/commands.rs` and `src/palette.rs` | Calling plugins; running their effects; the command centre's view |
 | `benches-model::work` | The debounced `Lookup` that folders and dynamic prefixes share |
 | `benches-model::dock`, `src/docking.rs` and `src/panel.rs` | The dock of each project's panels: opening and closing them, their rows, keys and selection |

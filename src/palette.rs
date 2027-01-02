@@ -10,14 +10,14 @@ use rune::{
 };
 
 use crate::commands::{field_shortcut, run_action};
+use crate::palette_state::{Outcome, Page, Palette, Rows, palette_actions};
 use crate::plugins;
+use crate::state::State;
 use benches_core::history;
 use benches_core::plugins::Plugin;
 use benches_model::action::{Action, PageRow, PluginCall, Query, VisibleRow};
 use benches_model::contributions;
 use benches_model::keymap::{chord_hint, is_plugin_command, plugin_command_hint};
-use benches_model::palette_state::{Outcome, Page, Palette, Rows, palette_actions};
-use benches_model::state::State;
 use benches_model::work::try_answer;
 use benches_plugin::Filter;
 use benches_widgets::ui::{danger, keycap, pill_spans};
@@ -728,6 +728,7 @@ mod tests {
     use std::sync::mpsc;
 
     use super::*;
+    use crate::palette_state::NOTHING_FOUND;
     use crate::scenes::*;
     use crate::test_support::*;
     use benches_core::config::Config;
@@ -736,7 +737,6 @@ mod tests {
     use benches_model::contributions::{Here, ProjectFiles};
     use benches_model::jump;
     use benches_model::keymap::Command;
-    use benches_model::palette_state::NOTHING_FOUND;
     use benches_model::workspace::{Status, Workspace};
     use benches_plugin::Effect;
     use rune::{Mods, Runtime, TextEdit};

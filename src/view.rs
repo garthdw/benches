@@ -23,16 +23,16 @@ use crate::find;
 use crate::input::{self, pointer_phase, send_pointer};
 use crate::palette;
 use crate::panel;
+use crate::state::{
+    Confirm, DRAWER_MARK, Item, OVERLAY_MARK, PANE_MARK, Place, ReloadToast, State, TERMINAL_MARK,
+    clamp_sidebar,
+};
 use crate::windows::{move_tab_to_new_window, move_to_main_window, move_to_new_window};
 use benches_core::config::{OptionAsAlt, Side};
 use benches_core::grid::Surface;
 use benches_core::protocol::{ProgramState, Progress, ProgressKind, Visibility};
 use benches_core::session::{Attention, Session};
 use benches_core::terminal_input::{Hover, PointerPhase, WheelInput};
-use benches_model::state::{
-    Confirm, DRAWER_MARK, Item, OVERLAY_MARK, PANE_MARK, Place, ReloadToast, State, TERMINAL_MARK,
-    clamp_sidebar,
-};
 use benches_model::workspace::{Project, Slot, Status, Tab, Workspace};
 use benches_plugin::abbreviate_home;
 use benches_widgets::ui::{
@@ -1803,12 +1803,12 @@ pub(crate) fn window_title(workspace: &Workspace) -> String {
 mod tests {
     use super::*;
     use crate::scenes::add_scene_tray;
+    use crate::state::{RAIL_WIDTH, SIDEBAR_WIDTH};
     use crate::test_support::{
         click, crowded_runtime, press_command, runtime_with, settle, workspace_runtime,
         workspace_state,
     };
     use benches_core::grid::Rgb;
-    use benches_model::state::{RAIL_WIDTH, SIDEBAR_WIDTH};
     use rune::{ElementInfo, Runtime};
 
     fn gray(value: u8) -> tok::Theme {

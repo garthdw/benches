@@ -4,7 +4,6 @@ use std::cell::Cell;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
 
 use benches_core::clipboard::ClipboardRequest;
 use benches_core::config::{self, Config, OptionAsAlt, Paths, Side};
@@ -16,35 +15,36 @@ use benches_widgets::reorder::{List, Reorder};
 use benches_widgets::split::{DIVIDER, Edge, Layout};
 use rune::{ColorScheme, KeyPlatform, Live, TextEdit, Waker, WindowPlacement};
 
-use crate::contributions::Here;
-use crate::dock::DOCK_WIDTH;
-use crate::fleet::{Fleet, MAIN_WINDOW, WindowId};
-use crate::keymap::{ShortcutHint, check_keys};
 use crate::palette_state::Palette;
 use crate::secure_input::SecureInput;
-use crate::workspace::{Status, Tab, Workspace};
+use benches_model::config::default_config;
+use benches_model::contributions::Here;
+use benches_model::dock::DOCK_WIDTH;
+use benches_model::fleet::{Fleet, MAIN_WINDOW, WindowId};
+use benches_model::keymap::ShortcutHint;
+use benches_model::workspace::{Status, Tab, Workspace};
 
 /// A new window's size in points, unless `--window-size` sets the main window's.
-pub const WINDOW_SIZE: (f32, f32) = (960.0, 640.0);
-pub const MIN_FONT_SIZE: f64 = 6.0;
-pub const MAX_FONT_SIZE: f64 = 72.0;
+pub(crate) const WINDOW_SIZE: (f32, f32) = (960.0, 640.0);
+pub(crate) const MIN_FONT_SIZE: f64 = 6.0;
+pub(crate) const MAX_FONT_SIZE: f64 = 72.0;
 
-pub const TERMINAL_MARK: u32 = 1;
-pub const DRAWER_MARK: u32 = 2;
-pub const OVERLAY_MARK: u32 = 3;
+pub(crate) const TERMINAL_MARK: u32 = 1;
+pub(crate) const DRAWER_MARK: u32 = 2;
+pub(crate) const OVERLAY_MARK: u32 = 3;
 /// A split's first pane, with the rest after it. `TERMINAL_MARK` is then the area they share.
-pub const PANE_MARK: u32 = 4;
+pub(crate) const PANE_MARK: u32 = 4;
 
 /// Wider than the traffic lights, which sit over the sidebar.
-pub const SIDEBAR_WIDTH: f32 = 200.0;
+pub(crate) const SIDEBAR_WIDTH: f32 = 200.0;
 const SIDEBAR_WIDTHS: (f32, f32) = (140.0, 480.0);
 /// The collapsed sidebar: narrower than the traffic lights, which sit above its tabs.
-pub const RAIL_WIDTH: f32 = 44.0;
+pub(crate) const RAIL_WIDTH: f32 = 44.0;
 
 /// Asks for a frame without a new view: terminal output only changes the effect slot's pixels.
 #[derive(Clone)]
-pub struct Repaint {
-    pub live: Live<f32>,
+pub(crate) struct Repaint {
+    pub(crate) live: Live<f32>,
     flip: Arc<AtomicBool>,
 }
 
@@ -59,7 +59,7 @@ impl Default for Repaint {
 
 impl Repaint {
     /// Rune ignores a `Live` set that doesn't change its value, so each call flips it.
-    pub fn waker(&self, wake: Waker) -> Waker {
+    pub(crate) fn waker(&self, wake: Waker) -> Waker {
         let repaint = self.clone();
         Arc::new(move || {
             let flipped = !repaint.flip.fetch_xor(true, Ordering::Relaxed);
@@ -71,7 +71,7 @@ impl Repaint {
 
 /// What can be dragged.
 #[derive(Clone)]
-pub enum Item {
+pub(crate) enum Item {
     /// By its folder.
     Project(PathBuf),
     /// By its session.
@@ -81,15 +81,15 @@ pub enum Item {
 }
 
 /// A drag that started in this window.
-pub struct Dragging {
-    pub item: Item,
+pub(crate) struct Dragging {
+    pub(crate) item: Item,
     /// Where in the item it was grabbed.
-    pub grab: [f32; 2],
+    pub(crate) grab: [f32; 2],
 }
 
 /// What dropping the dragged item now would do in this window.
 #[derive(Clone, Copy, PartialEq)]
-pub enum Place {
+pub(crate) enum Place {
     Reorder(Reorder),
     /// Splits the pane showing this session, taking this side.
     Split(u64, Edge),
@@ -106,26 +106,26 @@ pub enum Place {
 }
 
 /// A tab on its way from another window, to split `pane` once it is here.
-pub struct Arriving {
-    pub session: u64,
-    pub pane: u64,
-    pub edge: Edge,
+pub(crate) struct Arriving {
+    pub(crate) session: u64,
+    pub(crate) pane: u64,
+    pub(crate) edge: Edge,
 }
 
 /// The find bar over the focused terminal. The actor searches; this only holds the query.
 #[derive(Default)]
-pub struct Find {
-    pub edit: TextEdit,
-    pub open: bool,
+pub(crate) struct Find {
+    pub(crate) edit: TextEdit,
+    pub(crate) open: bool,
     /// The session searching, which stops when keys move to another.
-    pub session: u64,
+    pub(crate) session: u64,
     /// The query the session has, so a poll sends only changes.
-    pub sent: String,
+    pub(crate) sent: String,
 }
 
 /// The toast saying a reload applied, which waits for the plugins the reload rescans.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub enum ReloadToast {
+pub(crate) enum ReloadToast {
     #[default]
     Hidden,
     LoadingPlugins,
@@ -134,87 +134,87 @@ pub enum ReloadToast {
     },
 }
 
-pub struct State {
-    pub waker: Option<Waker>,
-    pub repaint: Repaint,
-    pub fleet: Fleet,
-    pub window: WindowId,
-    pub workspace: Workspace,
-    pub started: bool,
+pub(crate) struct State {
+    pub(crate) waker: Option<Waker>,
+    pub(crate) repaint: Repaint,
+    pub(crate) fleet: Fleet,
+    pub(crate) window: WindowId,
+    pub(crate) workspace: Workspace,
+    pub(crate) started: bool,
     /// Session id, and whether there is a scrollbar and a password prompt, last built for the tab
     /// or its split's panes, the drawer and the overlay.
-    pub drawn: Vec<(u64, bool, bool)>,
+    pub(crate) drawn: Vec<(u64, bool, bool)>,
     /// The selected items last scrolled to, as `view::shown_items` lists them.
-    pub revealed: Vec<(String, Option<u64>)>,
+    pub(crate) revealed: Vec<(String, Option<u64>)>,
     /// Sessions showing an attention dot, as the actors raise it without an event.
-    pub alerting: Vec<u64>,
+    pub(crate) alerting: Vec<u64>,
     /// The project name the window title was last set for; `Some(None)` is the title with no project.
-    pub titled: Option<Option<String>>,
+    pub(crate) titled: Option<Option<String>>,
     /// Waiting confirmations, answered newest first; dismissed when keys move elsewhere.
-    pub confirms: Vec<Confirm>,
-    pub hovered_project: Option<usize>,
+    pub(crate) confirms: Vec<Confirm>,
+    pub(crate) hovered_project: Option<usize>,
     /// The split pane with the pointer near its top, which shows its grip, by session.
-    pub grip_shown: Option<u64>,
-    pub dragging: Option<Dragging>,
+    pub(crate) grip_shown: Option<u64>,
+    pub(crate) dragging: Option<Dragging>,
     /// Where an item dragged over this window, from here or another window, would go.
-    pub drop_place: Option<Place>,
-    pub arriving: Option<Arriving>,
+    pub(crate) drop_place: Option<Place>,
+    pub(crate) arriving: Option<Arriving>,
     /// Where the window is on the desktop, which Wayland and tests don't say.
-    pub placement: Option<WindowPlacement>,
-    pub preedit: String,
+    pub(crate) placement: Option<WindowPlacement>,
+    pub(crate) preedit: String,
     /// Where the caret is, kept out of the view so that a moving cursor doesn't rebuild it.
-    pub caret: Live<[f32; 2]>,
-    pub caret_size: Option<[f32; 2]>,
+    pub(crate) caret: Live<[f32; 2]>,
+    pub(crate) caret_size: Option<[f32; 2]>,
     /// The shown tab's, which the git overlay is sized by before its own terminal has any.
-    pub metrics: Option<Metrics>,
-    pub palette: Palette,
-    pub find: Find,
-    pub sidebar_hidden: bool,
-    pub sidebar_width: f32,
+    pub(crate) metrics: Option<Metrics>,
+    pub(crate) palette: Palette,
+    pub(crate) find: Find,
+    pub(crate) sidebar_hidden: bool,
+    pub(crate) sidebar_width: f32,
     /// The width every project's dock was dragged to.
-    pub dock_width: f32,
+    pub(crate) dock_width: f32,
     /// Whether the shown dock has the keys, for the view, which can't ask Rune.
-    pub dock_focused: bool,
-    pub config: Config,
+    pub(crate) dock_focused: bool,
+    pub(crate) config: Config,
     /// Whether the window shows the dark theme of `config`.
-    pub dark: bool,
+    pub(crate) dark: bool,
     /// The system's appearance as the view last saw it, as only the view is told; `poll` applies it.
-    pub system_dark: Cell<bool>,
+    pub(crate) system_dark: Cell<bool>,
     /// The native appearance last set for the window, which follows the theme's.
-    pub color_scheme: Option<ColorScheme>,
+    pub(crate) color_scheme: Option<ColorScheme>,
     /// Why config.toml wasn't applied, at launch or on the last reload; shown until a reload
     /// succeeds or it is dismissed.
-    pub config_error: Option<String>,
-    pub reload_toast: ReloadToast,
+    pub(crate) config_error: Option<String>,
+    pub(crate) reload_toast: ReloadToast,
     /// The plugins' generation this window last showed.
-    pub plugins_shown: u64,
+    pub(crate) plugins_shown: u64,
     /// Where to grant Full Disk Access, while the notice asking for it shows.
-    pub full_disk_access: Option<Link>,
-    pub full_disk_access_asked: bool,
+    pub(crate) full_disk_access: Option<Link>,
+    pub(crate) full_disk_access_asked: bool,
     /// Points added to the configured font size by ⌘= and ⌘-; never written to disk.
-    pub font_zoom: f64,
+    pub(crate) font_zoom: f64,
     /// Unset in tests and scenes, which then read and write no files.
-    pub paths: Option<Paths>,
-    pub secure_input: SecureInput,
+    pub(crate) paths: Option<Paths>,
+    pub(crate) secure_input: SecureInput,
     /// Whether ⌘ is held, as the window last reported, which turns `!` rows into tray runs.
-    pub command_held: bool,
-    pub options_held: OptionsHeld,
+    pub(crate) command_held: bool,
+    pub(crate) options_held: OptionsHeld,
     /// Typing hid the pointer over the terminals, until it's used.
-    pub pointer_hidden: bool,
+    pub(crate) pointer_hidden: bool,
     /// The list whose items show their digits, as the modifiers that pick from it are held.
-    pub digits_shown: Option<List>,
+    pub(crate) digits_shown: Option<List>,
     /// The shortcuts of the modifiers held, which a popup lists until a key is pressed.
-    pub shortcut_hints: Vec<ShortcutHint>,
+    pub(crate) shortcut_hints: Vec<ShortcutHint>,
     /// The session and window point of a right-click, whose menu opens once the session says
     /// the program left the click and whether there is a selection to copy.
-    pub pending_menu: Option<(u64, (f32, f32))>,
+    pub(crate) pending_menu: Option<(u64, (f32, f32))>,
 }
 
 /// The Option keys held.
 #[derive(Default)]
-pub struct OptionsHeld {
-    pub left: bool,
-    pub right: bool,
+pub(crate) struct OptionsHeld {
+    pub(crate) left: bool,
+    pub(crate) right: bool,
 }
 
 impl Default for State {
@@ -269,47 +269,18 @@ impl Default for State {
     }
 }
 
-pub fn clamp_sidebar(width: f32) -> f32 {
+pub(crate) fn clamp_sidebar(width: f32) -> f32 {
     width.clamp(SIDEBAR_WIDTHS.0, SIDEBAR_WIDTHS.1)
-}
-
-/// `Config::default`, except that tests must not start the developer's own shell and rc files,
-/// and needn't wait for stale progress to drop.
-pub fn default_config() -> Config {
-    let config = Config::default();
-    if cfg!(any(test, feature = "test-support")) {
-        Config {
-            shell: PathBuf::from("/bin/sh"),
-            progress_timeout: Duration::from_secs(1),
-            ..config
-        }
-    } else {
-        config
-    }
-}
-
-/// The config at launch, read before any window opens, as it decides whether they are
-/// transparent. A config.toml that fails falls back to the defaults, with the reason.
-pub fn load_config(paths: Option<&Paths>) -> (Config, Option<anyhow::Error>) {
-    let Some(paths) = paths else {
-        return (default_config(), None);
-    };
-    let (mut config, error) = Config::load(paths, default_config());
-    let error = error.or_else(|| check_keys(&config).err());
-    if error.is_some() {
-        config.keys.clear();
-    }
-    (config, error)
 }
 
 impl State {
     /// Any window but the main one, which closes once its projects are gone.
-    pub fn is_torn_off(&self) -> bool {
+    pub(crate) fn is_torn_off(&self) -> bool {
         self.window != MAIN_WINDOW
     }
 
     /// A point of this window in desktop pixels, where known.
-    pub fn desktop_point(&self, [x, y]: [f32; 2]) -> Option<(i32, i32)> {
+    pub(crate) fn desktop_point(&self, [x, y]: [f32; 2]) -> Option<(i32, i32)> {
         let placement = self.placement?;
         let (left, top) = placement.content_position;
         let pixels = |points: f32| (f64::from(points) * placement.scale).round() as i32;
@@ -317,7 +288,7 @@ impl State {
     }
 
     /// The move along its list that dropping the dragged item now would make.
-    pub fn reordering(&self) -> Option<Reorder> {
+    pub(crate) fn reordering(&self) -> Option<Reorder> {
         match self.drop_place {
             Some(Place::Reorder(reorder)) => Some(reorder),
             _ => None,
@@ -325,7 +296,7 @@ impl State {
     }
 
     /// Whether the held Option picks the character a key types, rather than acting as Alt.
-    pub fn option_types(&self) -> bool {
+    pub(crate) fn option_types(&self) -> bool {
         KeyPlatform::current() == KeyPlatform::Mac
             && match self.config.option_as_alt {
                 OptionAsAlt::Both(alt) => !alt,
@@ -334,37 +305,37 @@ impl State {
             }
     }
 
-    pub fn font_size(&self) -> f64 {
+    pub(crate) fn font_size(&self) -> f64 {
         (self.config.font.size + self.font_zoom).clamp(MIN_FONT_SIZE, MAX_FONT_SIZE)
     }
 
-    pub fn zoom(&mut self, points: f64) {
+    pub(crate) fn zoom(&mut self, points: f64) {
         let size = (self.font_size() + points).clamp(MIN_FONT_SIZE, MAX_FONT_SIZE);
         self.font_zoom = size - self.config.font.size;
     }
 
     /// Whether a program in the terminal with the keys is reading a password.
-    pub fn password_prompt(&self) -> bool {
+    pub(crate) fn password_prompt(&self) -> bool {
         (self.session()).is_some_and(|session| session.grid().password_input)
     }
 
     /// Secure input is on for the user's choice or a password prompt, only while this window has focus.
-    pub fn secure_input_wanted(&self) -> bool {
+    pub(crate) fn secure_input_wanted(&self) -> bool {
         let password_prompt = self.config.auto_secure_input && self.password_prompt();
         self.workspace.window_focused && (self.secure_input.manual || password_prompt)
     }
 
-    pub fn sync_secure_input(&mut self) -> bool {
+    pub(crate) fn sync_secure_input(&mut self) -> bool {
         let wanted = self.secure_input_wanted();
         self.secure_input.set(wanted)
     }
 
-    pub fn shown_split(&self) -> Option<&Layout<u64>> {
+    pub(crate) fn shown_split(&self) -> Option<&Layout<u64>> {
         self.workspace.project()?.shown_split()
     }
 
     /// Whether the sidebar shows as the rail, its width and its side padding.
-    pub fn sidebar_metrics(&self) -> (bool, f32, f32) {
+    pub(crate) fn sidebar_metrics(&self) -> (bool, f32, f32) {
         let rail = self.sidebar_hidden && self.workspace.projects.len() > 1;
         match (self.sidebar_hidden, rail) {
             (false, _) => (rail, self.sidebar_width, 8.0),
@@ -373,7 +344,7 @@ impl State {
         }
     }
 
-    pub fn here(&self) -> Here<'_> {
+    pub(crate) fn here(&self) -> Here<'_> {
         Here {
             workspace: &self.workspace,
             torn_off: self.is_torn_off(),
@@ -382,21 +353,21 @@ impl State {
     }
 
     /// The theme the window shows.
-    pub fn theme(&self) -> &config::Theme {
+    pub(crate) fn theme(&self) -> &config::Theme {
         self.config.themes.pick(self.dark)
     }
 
     /// The session keys go to.
-    pub fn session(&self) -> Option<&Session> {
+    pub(crate) fn session(&self) -> Option<&Session> {
         self.workspace.focused_session()
     }
 
-    pub fn window_waker(&self) -> Waker {
+    pub(crate) fn window_waker(&self) -> Waker {
         let waker = self.waker.clone().unwrap_or_else(|| Arc::new(|| {}));
         self.repaint.waker(waker)
     }
 
-    pub fn spawn_tab(&self, title: &str, command: Option<&str>, cwd: &Path) -> Tab {
+    pub(crate) fn spawn_tab(&self, title: &str, command: Option<&str>, cwd: &Path) -> Tab {
         let retarget = Retarget::new(self.window_waker());
         let mut tab = match Session::spawn(command, cwd, &self.config, self.dark, retarget.waker())
         {
@@ -417,7 +388,7 @@ impl State {
         tab
     }
 
-    pub fn active_root(&self) -> Option<PathBuf> {
+    pub(crate) fn active_root(&self) -> Option<PathBuf> {
         self.workspace.project().map(|project| project.root.clone())
     }
 }
@@ -497,7 +468,7 @@ impl TerminalSource for State {
     }
 }
 
-pub enum Confirm {
+pub(crate) enum Confirm {
     /// The session that refused a paste, and the text.
     Paste { session: u64, text: String },
     /// A program's OSC 52 write, held until the user agrees to replace the clipboard.
@@ -525,7 +496,7 @@ pub enum Confirm {
 }
 
 impl Confirm {
-    pub fn session(&self) -> Option<u64> {
+    pub(crate) fn session(&self) -> Option<u64> {
         match self {
             Self::Paste { session, .. }
             | Self::ClipboardWrite { session, .. }
@@ -541,7 +512,7 @@ mod tests {
     use benches_platform::SECURE_INPUT_SUPPORTED;
 
     use super::*;
-    use crate::workspace::Project;
+    use benches_model::workspace::Project;
 
     fn focused_state() -> State {
         let mut state = State::default();

@@ -1313,7 +1313,7 @@ mod tests {
 
     #[test]
     fn an_untitled_shell_is_named_by_the_program_it_runs() {
-        let config = crate::state::default_config();
+        let config = crate::config::default_config();
         let root = std::path::Path::new("/tmp");
         let session = Session::spawn(None, root, &config, true, Arc::new(|| {})).unwrap();
         session.paste("sleep 30\n".to_owned(), true);

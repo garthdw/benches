@@ -3,12 +3,12 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use crate::state::State;
 use anyhow::{Result, anyhow, bail};
 use benches_core::LogErr;
 use benches_core::plugins;
 use benches_core::session::Retarget;
 use benches_model::dock::{OpenPanel, PanelToggle, panels_of};
-use benches_model::state::State;
 use benches_model::work::spawn_waking;
 use benches_plugin::{Context, Method, ProjectInfo, Request};
 use rune::Tx;
