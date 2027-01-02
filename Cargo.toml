@@ -154,3 +154,10 @@ lto = "thin"
 # Symbols for xctrace; macOS keeps them in target/, not in the bundle.
 debug = "line-tables-only"
 trim-paths = "object"
+
+# `scripts/install --fast`, for trying a change in the installed app. Link-time optimisation is most
+# of a release rebuild.
+[profile.fast]
+inherits = "release"
+lto = false
+incremental = true

@@ -61,14 +61,14 @@ docs:
 docs-serve:
     scripts/docs serve
 
-# macOS: build a signed Benches.app into target/release, without installing it
-bundle:
-    scripts/bundle
+# macOS: build a signed Benches.app into target/release, or target/fast with `--fast`, without installing it
+bundle *args:
+    scripts/bundle "$@"
 
-# macOS: build Benches.app into ~/Applications, relaunching a running copy, and link ~/.local/bin/benches
+# macOS: build Benches.app into ~/Applications, relaunching a running copy, and link ~/.local/bin/benches; `just install --fast` skips link-time optimisation
 [macos]
-install:
-    scripts/install
+install *args:
+    scripts/install "$@"
 
 # Linux: build and install into a prefix (default ~/.local), with the plugins, terminfo and desktop entry
 [linux]

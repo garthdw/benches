@@ -1,23 +1,31 @@
 #!/usr/bin/env bash
 # Builds a release and assembles a signed target/release/Benches.app without installing it.
+# `--fast` skips link-time optimisation, to try a change sooner, and assembles target/fast/Benches.app.
 # BENCHES_VERSION overrides the bundle version, which defaults to Cargo.toml's.
 # Set MAC_APP_SIGN to a codesigning identity; without it the bundle is signed ad hoc.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-cargo build --release --locked
+profile=release
+case "$*" in
+  "") ;;
+  --fast) profile=fast ;;
+  *) echo "usage: scripts/bundle [--fast]" >&2; exit 2 ;;
+esac
+
+cargo build --profile "$profile" --locked
 version=${BENCHES_VERSION:-$(cargo metadata --no-deps --format-version 1 --locked |
   python3 -c 'import json, sys; print(next(p["version"] for p in json.load(sys.stdin)["packages"] if p["name"] == "benches"))')}
 
-app=target/release/Benches.app
+app=target/$profile/Benches.app
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
-cp target/release/benches "$app/Contents/MacOS/Benches"
+cp "target/$profile/benches" "$app/Contents/MacOS/Benches"
 # A plugin's executable goes beside the app's, where code belongs in a bundle, and its manifest in
 # Resources, where Benches looks for bundled plugins.
 for dir in plugins/*/; do
   plugin=$(basename "$dir")
-  cp "target/release/benches-$plugin" "$app/Contents/MacOS/"
+  cp "target/$profile/benches-$plugin" "$app/Contents/MacOS/"
   mkdir -p "$app/Contents/Resources/plugins/$plugin"
   cp "plugins/$plugin/plugin.toml" "$app/Contents/Resources/plugins/$plugin/"
 done
