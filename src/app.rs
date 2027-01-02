@@ -633,6 +633,7 @@ mod tests {
         restart_tray, save_layout, tray_action,
     };
     use crate::scenes::*;
+    use crate::state::default_config;
     use crate::state::{
         DRAWER_MARK, MAX_FONT_SIZE, MIN_FONT_SIZE, OVERLAY_MARK, RAIL_WIDTH, SIDEBAR_WIDTH,
         TERMINAL_MARK,
@@ -646,7 +647,6 @@ mod tests {
     use benches_core::protocol::{Progress, ProgressKind};
     use benches_core::terminal_input::{Hover, LinkPreview};
     use benches_core::test_support::TEST_SURFACE;
-    use benches_model::config::default_config;
     use benches_model::fleet::MAIN_WINDOW;
     use benches_model::keymap::{PROJECT_DIGIT, TAB_DIGIT};
     use benches_model::workspace::{self, SavedWorkspace, Tab, Workspace};

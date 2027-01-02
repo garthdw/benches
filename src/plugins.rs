@@ -1285,7 +1285,8 @@ printf '{{"id":%s,"subjects":[{{"folder":{{"path":"/dev"}}}},{{"folder":{{"path"
         std::fs::write(user.join("broken/plugin.toml"), "name = ").unwrap();
         let mut state = workspace_state();
         state.paths = Some(paths.clone());
-        let launch = benches_model::config::load_config(Some(&paths));
+        let launch =
+            benches_model::config::load_config(Some(&paths), crate::state::default_config());
         crate::windows::start_config(&mut state, launch);
         let mut runtime = runtime_with(state);
         frame_until(&mut runtime, "plugins to load", |runtime| {

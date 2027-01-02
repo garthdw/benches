@@ -600,6 +600,9 @@ pub struct Paths {
     pub state_dir: PathBuf,
     /// Ghostty's own themes, searched after the user's.
     pub ghostty_themes: Vec<PathBuf>,
+    /// The source tree's plugins, for a debug build, which isn't bundled with any. `cargo build`
+    /// leaves their executables beside its own.
+    pub source_plugins: Option<PathBuf>,
 }
 
 impl Paths {
@@ -612,6 +615,10 @@ impl Paths {
             ghostty_dir: config.join("ghostty"),
             state_dir: dirs::state_dir(env)?,
             ghostty_themes: dirs::ghostty_theme_dirs(env),
+            source_plugins: cfg!(debug_assertions)
+                .then(|| Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().nth(2))
+                .flatten()
+                .map(|root| root.join("plugins")),
         })
     }
 
@@ -623,6 +630,7 @@ impl Paths {
             ghostty_dir: root.join("ghostty"),
             state_dir: root.join("benches"),
             ghostty_themes: Vec::new(),
+            source_plugins: None,
         }
     }
 

@@ -17,7 +17,6 @@ use rune::{ColorScheme, KeyPlatform, Live, TextEdit, Waker, WindowPlacement};
 
 use crate::palette_state::Palette;
 use crate::secure_input::SecureInput;
-use benches_model::config::default_config;
 use benches_model::contributions::Here;
 use benches_model::dock::DOCK_WIDTH;
 use benches_model::fleet::{Fleet, MAIN_WINDOW, WindowId};
@@ -253,6 +252,14 @@ pub(crate) struct State {
 pub(crate) struct OptionsHeld {
     pub(crate) left: bool,
     pub(crate) right: bool,
+}
+
+/// The config where no file says otherwise. Tests must not start the developer's own shell.
+pub(crate) fn default_config() -> Config {
+    #[cfg(test)]
+    return benches_model::test_support::test_config();
+    #[cfg(not(test))]
+    Config::default()
 }
 
 impl Default for State {

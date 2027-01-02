@@ -223,10 +223,9 @@ mod tests {
     use crate::actions::open_tab;
     use crate::test_support::{chord_event, workspace_state};
 
-    /// `benches-model`'s `test-support` feature sees to it, and nothing else would show it missing.
     #[test]
     fn tests_start_neither_the_developers_shell_nor_their_plugins() {
-        let config = benches_model::config::default_config();
+        let config = crate::state::default_config();
         assert_eq!(config.shell, std::path::Path::new("/bin/sh"));
         let home = tempfile::tempdir().unwrap();
         let paths = benches_core::config::Paths::under(home.path());

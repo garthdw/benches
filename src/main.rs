@@ -180,8 +180,13 @@ fn main() {
     rune::set_app_id(APP_ID);
     #[cfg(debug_assertions)]
     if args.first().is_some_and(|name| name == "settings") {
-        benches_settings::settings_app(config::Paths::from_env(), Fleet::default(), MAIN_WINDOW)
-            .run();
+        benches_settings::settings_app(
+            config::Paths::from_env(),
+            state::default_config(),
+            Fleet::default(),
+            MAIN_WINDOW,
+        )
+        .run();
         return;
     }
     let command = match args.split_first() {
@@ -212,7 +217,7 @@ fn main() {
     }
     let fleet = Fleet::default();
     let paths = config::Paths::from_env();
-    let launch = load_config(paths.as_ref());
+    let launch = load_config(paths.as_ref(), state::default_config());
     let config = launch.0.clone();
     let compositor = TerminalCompositor::prewarmed(&config.font);
     let mut app = window_app(

@@ -3,6 +3,7 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Duration;
 
 use benches_core::config::Config;
 use benches_core::plugins::{self, Plugin};
@@ -11,6 +12,16 @@ use rune::{Chord, ChordKey, ChordMod, Key, KeyEvent, KeyPlatform, Mods, Runtime,
 
 use crate::keymap::Command;
 use crate::workspace::{Project, Workspace};
+
+/// Defaults that start neither the developer's own shell nor its rc files, and don't wait long for
+/// stale progress to drop.
+pub fn test_config() -> Config {
+    Config {
+        shell: PathBuf::from("/bin/sh"),
+        progress_timeout: Duration::from_secs(1),
+        ..Config::default()
+    }
+}
 
 pub fn click<S>(runtime: &mut Runtime<S>, key: &str) {
     let (x, y) = runtime.find(key).unwrap_or_else(|| panic!("no {key}"));
