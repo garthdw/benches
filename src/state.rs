@@ -134,6 +134,75 @@ pub(crate) enum ReloadToast {
     },
 }
 
+/// A drag over this window, and what it brought in.
+#[derive(Default)]
+pub(crate) struct Drag {
+    pub(crate) dragging: Option<Dragging>,
+    /// Where an item dragged over this window, from here or another window, would go.
+    pub(crate) place: Option<Place>,
+    pub(crate) arriving: Option<Arriving>,
+}
+
+/// What the pointer is over, and what it waits for.
+#[derive(Default)]
+pub(crate) struct Pointer {
+    pub(crate) hovered_project: Option<usize>,
+    /// The split pane with the pointer near its top, which shows its grip, by session.
+    pub(crate) grip_shown: Option<u64>,
+    /// Typing hid the pointer over the terminals, until it's used.
+    pub(crate) hidden: bool,
+    /// The session and window point of a right-click, whose menu opens once the session says
+    /// the program left the click and whether there is a selection to copy.
+    pub(crate) pending_menu: Option<(u64, (f32, f32))>,
+}
+
+/// The keys held and the text being composed, with what the window shows for them.
+#[derive(Default)]
+pub(crate) struct Keyboard {
+    pub(crate) preedit: String,
+    /// Whether ⌘ is held, as the window last reported, which turns `!` rows into tray runs.
+    pub(crate) command_held: bool,
+    pub(crate) options_held: OptionsHeld,
+    /// The list whose items show their digits, as the modifiers that pick from it are held.
+    pub(crate) digits_shown: Option<List>,
+    /// The shortcuts of the modifiers held, which a popup lists until a key is pressed.
+    pub(crate) shortcut_hints: Vec<ShortcutHint>,
+}
+
+/// The caret of the terminal with the keys.
+pub(crate) struct Caret {
+    /// Where the caret is, kept out of the view so that a moving cursor doesn't rebuild it.
+    pub(crate) position: Live<[f32; 2]>,
+    pub(crate) size: Option<[f32; 2]>,
+}
+
+impl Default for Caret {
+    fn default() -> Self {
+        Self {
+            position: Live::new([0.0; 2]),
+            size: None,
+        }
+    }
+}
+
+/// What the window showed last, which `poll` compares to tell whether to draw again.
+#[derive(Default)]
+pub(crate) struct LastDrawn {
+    /// Session id, and whether there is a scrollbar and a password prompt, last built for the tab
+    /// or its split's panes, the drawer and the overlay.
+    pub(crate) sessions: Vec<(u64, bool, bool)>,
+    /// The selected items last scrolled to, as `view::shown_items` lists them.
+    pub(crate) revealed: Vec<(String, Option<u64>)>,
+    /// Sessions showing an attention dot, as the actors raise it without an event.
+    pub(crate) alerting: Vec<u64>,
+    /// The project name the window title was last set for; `Some(None)` is the title with no project.
+    pub(crate) title: Option<Option<String>>,
+    /// The plugins' generation this window last showed.
+    pub(crate) plugins: u64,
+    /// The native appearance last set for the window, which follows the theme's.
+    pub(crate) color_scheme: Option<ColorScheme>,
+}
+
 pub(crate) struct State {
     pub(crate) waker: Option<Waker>,
     pub(crate) repaint: Repaint,
@@ -141,30 +210,10 @@ pub(crate) struct State {
     pub(crate) window: WindowId,
     pub(crate) workspace: Workspace,
     pub(crate) started: bool,
-    /// Session id, and whether there is a scrollbar and a password prompt, last built for the tab
-    /// or its split's panes, the drawer and the overlay.
-    pub(crate) drawn: Vec<(u64, bool, bool)>,
-    /// The selected items last scrolled to, as `view::shown_items` lists them.
-    pub(crate) revealed: Vec<(String, Option<u64>)>,
-    /// Sessions showing an attention dot, as the actors raise it without an event.
-    pub(crate) alerting: Vec<u64>,
-    /// The project name the window title was last set for; `Some(None)` is the title with no project.
-    pub(crate) titled: Option<Option<String>>,
     /// Waiting confirmations, answered newest first; dismissed when keys move elsewhere.
     pub(crate) confirms: Vec<Confirm>,
-    pub(crate) hovered_project: Option<usize>,
-    /// The split pane with the pointer near its top, which shows its grip, by session.
-    pub(crate) grip_shown: Option<u64>,
-    pub(crate) dragging: Option<Dragging>,
-    /// Where an item dragged over this window, from here or another window, would go.
-    pub(crate) drop_place: Option<Place>,
-    pub(crate) arriving: Option<Arriving>,
     /// Where the window is on the desktop, which Wayland and tests don't say.
     pub(crate) placement: Option<WindowPlacement>,
-    pub(crate) preedit: String,
-    /// Where the caret is, kept out of the view so that a moving cursor doesn't rebuild it.
-    pub(crate) caret: Live<[f32; 2]>,
-    pub(crate) caret_size: Option<[f32; 2]>,
     /// The shown tab's, which the git overlay is sized by before its own terminal has any.
     pub(crate) metrics: Option<Metrics>,
     pub(crate) palette: Palette,
@@ -180,14 +229,10 @@ pub(crate) struct State {
     pub(crate) dark: bool,
     /// The system's appearance as the view last saw it, as only the view is told; `poll` applies it.
     pub(crate) system_dark: Cell<bool>,
-    /// The native appearance last set for the window, which follows the theme's.
-    pub(crate) color_scheme: Option<ColorScheme>,
     /// Why config.toml wasn't applied, at launch or on the last reload; shown until a reload
     /// succeeds or it is dismissed.
     pub(crate) config_error: Option<String>,
     pub(crate) reload_toast: ReloadToast,
-    /// The plugins' generation this window last showed.
-    pub(crate) plugins_shown: u64,
     /// Where to grant Full Disk Access, while the notice asking for it shows.
     pub(crate) full_disk_access: Option<Link>,
     pub(crate) full_disk_access_asked: bool,
@@ -196,18 +241,11 @@ pub(crate) struct State {
     /// Unset in tests and scenes, which then read and write no files.
     pub(crate) paths: Option<Paths>,
     pub(crate) secure_input: SecureInput,
-    /// Whether ⌘ is held, as the window last reported, which turns `!` rows into tray runs.
-    pub(crate) command_held: bool,
-    pub(crate) options_held: OptionsHeld,
-    /// Typing hid the pointer over the terminals, until it's used.
-    pub(crate) pointer_hidden: bool,
-    /// The list whose items show their digits, as the modifiers that pick from it are held.
-    pub(crate) digits_shown: Option<List>,
-    /// The shortcuts of the modifiers held, which a popup lists until a key is pressed.
-    pub(crate) shortcut_hints: Vec<ShortcutHint>,
-    /// The session and window point of a right-click, whose menu opens once the session says
-    /// the program left the click and whether there is a selection to copy.
-    pub(crate) pending_menu: Option<(u64, (f32, f32))>,
+    pub(crate) drag: Drag,
+    pub(crate) pointer: Pointer,
+    pub(crate) keyboard: Keyboard,
+    pub(crate) caret: Caret,
+    pub(crate) last_drawn: LastDrawn,
 }
 
 /// The Option keys held.
@@ -226,22 +264,15 @@ impl Default for State {
             window: Default::default(),
             workspace: Default::default(),
             started: Default::default(),
-            drawn: Default::default(),
-            revealed: Default::default(),
-            alerting: Default::default(),
-            titled: Default::default(),
             confirms: Default::default(),
-            hovered_project: Default::default(),
-            grip_shown: Default::default(),
-            dragging: Default::default(),
-            drop_place: Default::default(),
-            arriving: Default::default(),
             placement: Default::default(),
-            preedit: Default::default(),
-            caret: Live::new([0.0; 2]),
-            caret_size: Default::default(),
             metrics: Default::default(),
             palette: Default::default(),
+            drag: Default::default(),
+            pointer: Default::default(),
+            keyboard: Default::default(),
+            caret: Default::default(),
+            last_drawn: Default::default(),
             find: Default::default(),
             sidebar_hidden: Default::default(),
             sidebar_width: SIDEBAR_WIDTH,
@@ -250,21 +281,13 @@ impl Default for State {
             config: default_config(),
             dark: true,
             system_dark: Cell::new(true),
-            color_scheme: Default::default(),
             config_error: Default::default(),
             reload_toast: Default::default(),
-            plugins_shown: Default::default(),
             full_disk_access: Default::default(),
             full_disk_access_asked: Default::default(),
             font_zoom: Default::default(),
             paths: Default::default(),
             secure_input: Default::default(),
-            command_held: Default::default(),
-            options_held: Default::default(),
-            pointer_hidden: Default::default(),
-            digits_shown: Default::default(),
-            shortcut_hints: Default::default(),
-            pending_menu: Default::default(),
         }
     }
 }
@@ -289,7 +312,7 @@ impl State {
 
     /// The move along its list that dropping the dragged item now would make.
     pub(crate) fn reordering(&self) -> Option<Reorder> {
-        match self.drop_place {
+        match self.drag.place {
             Some(Place::Reorder(reorder)) => Some(reorder),
             _ => None,
         }
@@ -300,8 +323,8 @@ impl State {
         KeyPlatform::current() == KeyPlatform::Mac
             && match self.config.option_as_alt {
                 OptionAsAlt::Both(alt) => !alt,
-                OptionAsAlt::One(Side::Left) => !self.options_held.left,
-                OptionAsAlt::One(Side::Right) => !self.options_held.right,
+                OptionAsAlt::One(Side::Left) => !self.keyboard.options_held.left,
+                OptionAsAlt::One(Side::Right) => !self.keyboard.options_held.right,
             }
     }
 

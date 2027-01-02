@@ -160,7 +160,7 @@ fn terminal_surface(mark: u32, key: &str, state: &State, pane: Pane) -> El {
     let scrollable = session.is_some_and(|session| session.grid().scrollbar.is_some());
     let hover = session.map_or(Hover::Text, Session::hover);
     let cursor = match hover {
-        _ if state.pointer_hidden => Cursor::Hidden,
+        _ if state.pointer.hidden => Cursor::Hidden,
         Hover::Link => Cursor::Pointer,
         _ if let Some(shape) = session.and_then(Session::pointer_shape) => shape_cursor(shape),
         Hover::Report => Cursor::Default,
@@ -203,7 +203,7 @@ fn terminal_surface(mark: u32, key: &str, state: &State, pane: Pane) -> El {
                 let button = Some(mouse::Button::Right);
                 send_pointer(session, phase, button, event.x, event.y, tx.mods(), false);
             }
-            state.pending_menu =
+            state.pointer.pending_menu =
                 session.map(|session| (session.id(), (event.window_x, event.window_y)));
         })
         .on_wheel(move |state: &mut State, event: WheelEvent, tx: &mut Tx| {
@@ -225,7 +225,7 @@ fn terminal_surface(mark: u32, key: &str, state: &State, pane: Pane) -> El {
             true
         });
     // Rune draws a frame for each move a handler takes, and over plain text a move does nothing.
-    if hover == Hover::Text && !state.command_held && !state.pointer_hidden {
+    if hover == Hover::Text && !state.keyboard.command_held && !state.pointer.hidden {
         return surface;
     }
     surface.on_pointer_move_local(move |state: &mut State, event: PointerEvent, tx: &mut Tx| {
@@ -263,7 +263,7 @@ fn focus_on_press(state: &mut State, pane: Pane, phase: PointerPhase, tx: &mut T
 
 /// Shows the pointer that typing hid, or else leaves the view as it is.
 fn pointer_used(state: &mut State, tx: &mut Tx) {
-    if !std::mem::take(&mut state.pointer_hidden) {
+    if !std::mem::take(&mut state.pointer.hidden) {
         tx.live_only();
     }
 }
@@ -341,7 +341,7 @@ const DIGIT_DELAY: f32 = 0.25;
 
 /// The digit that picks item `index` of `list`, as a badge over the item's corner.
 fn digit_hint(state: &State, theme: &tok::Theme, list: List, index: usize) -> Option<El> {
-    (state.digits_shown == Some(list) && index < 9).then(|| {
+    (state.keyboard.digits_shown == Some(list) && index < 9).then(|| {
         row()
             .key(format!("{}-digit", list.key(index)))
             .pin(None, Some(-DIGIT_OVERHANG), Some(-DIGIT_OVERHANG), None)
@@ -369,7 +369,7 @@ const SHORTCUTS_INSET: f32 = 12.0;
 
 /// The shortcuts of the modifiers held, in a corner of the window.
 fn shortcut_popup(state: &State, cx: &Cx<State>, theme: &tok::Theme) -> Option<El> {
-    let hints = &state.shortcut_hints;
+    let hints = &state.keyboard.shortcut_hints;
     // The command centre shows its rows' own shortcuts.
     if hints.is_empty() || state.palette.open {
         return None;
@@ -654,7 +654,7 @@ fn sidebar(
             let key = List::Projects.key(index);
             let menu_key = key.clone();
             let active = index == state.workspace.active_index();
-            let shows_close = active || state.hovered_project == Some(index);
+            let shows_close = active || state.pointer.hovered_project == Some(index);
             let project_tab = if rail {
                 let mut initials = project.name().chars();
                 let initials: String = initials
@@ -711,9 +711,9 @@ fn sidebar(
             draggable(project_tab, item, project.name())
                 .on_hover_change(move |state: &mut State, hovered, _: &mut Tx| {
                     if hovered {
-                        state.hovered_project = Some(index);
-                    } else if state.hovered_project == Some(index) {
-                        state.hovered_project = None;
+                        state.pointer.hovered_project = Some(index);
+                    } else if state.pointer.hovered_project == Some(index) {
+                        state.pointer.hovered_project = None;
                     }
                 })
                 .on_press(move |state: &mut State| state.workspace.select_project(index))
@@ -1229,12 +1229,12 @@ fn focus_overlays(state: &State, theme: &tok::Theme) -> Vec<El> {
     let mut overlays = Vec::new();
     // While the dock has the keys, text must not be composed into the terminal.
     if !state.dock_focused
-        && let Some([width, height]) = state.caret_size
+        && let Some([width, height]) = state.caret.size
     {
         overlays.push(
             el().key("caret")
                 .absolute(0.0, 0.0)
-                .live_offset(&state.caret)
+                .live_offset(&state.caret.position)
                 .size(width, height)
                 .ime_cursor()
                 // Lets Wayland virtual keyboards drop accent popups that would block key repeat.
@@ -1246,13 +1246,13 @@ fn focus_overlays(state: &State, theme: &tok::Theme) -> Vec<El> {
                     OptionAsAlt::One(Side::Right) => rune::OptionAsAlt::Right,
                 }),
         );
-        if !state.preedit.is_empty() {
+        if !state.keyboard.preedit.is_empty() {
             overlays.push(
                 el().key("preedit")
                     .absolute(0.0, 0.0)
-                    .live_offset(&state.caret)
+                    .live_offset(&state.caret.position)
                     .fill(theme.bg)
-                    .child(text(state.preedit.clone()).color(theme.text)),
+                    .child(text(state.keyboard.preedit.clone()).color(theme.text)),
             );
         }
     }
@@ -1586,7 +1586,7 @@ impl SplitView<'_> {
             .child(bar)
             .on_press(move |state: &mut State| state.workspace.reveal(session));
         let grip = draggable(grip, Item::Pane(session), tab.label());
-        let shown = self.state.grip_shown == Some(session);
+        let shown = self.state.pointer.grip_shown == Some(session);
         let near_top = row()
             .key(format!("grip-area-{session}"))
             .pin(Some(0.0), Some(0.0), Some(0.0), None)
@@ -1596,9 +1596,9 @@ impl SplitView<'_> {
             // Not a hit target, so the terminal under it keeps its presses and selection.
             .on_hover_change(move |state: &mut State, inside, _: &mut Tx| {
                 if inside {
-                    state.grip_shown = Some(session);
-                } else if state.grip_shown == Some(session) {
-                    state.grip_shown = None;
+                    state.pointer.grip_shown = Some(session);
+                } else if state.pointer.grip_shown == Some(session) {
+                    state.pointer.grip_shown = None;
                 }
             })
             .children(shown.then_some(grip));
@@ -1608,7 +1608,7 @@ impl SplitView<'_> {
 
 /// Covers the half of the terminal keyed `key` that the dragged tab would take.
 fn split_highlight(state: &State, cx: &Cx<State>, session: u64, key: &str) -> Option<El> {
-    let Some(Place::Split(pane, edge)) = state.drop_place else {
+    let Some(Place::Split(pane, edge)) = state.drag.place else {
         return None;
     };
     if pane != session {
