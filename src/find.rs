@@ -5,22 +5,14 @@ use rune::{El, Key, KeyEvent, Tx, row, text, text_input};
 
 use crate::commands::field_shortcut;
 use crate::state::State;
-use benches_core::session::Session;
 use benches_widgets::ui::pill;
 
 const FIND_WIDTH: f32 = 180.0;
 
-fn find_session(state: &State) -> Option<&Session> {
-    state
-        .workspace
-        .sessions()
-        .find(|session| session.id() == state.find.session)
-}
-
 fn close_find(state: &mut State) {
     state.find.open = false;
     state.find.sent.clear();
-    if let Some(session) = find_session(state) {
+    if let Some(session) = state.workspace.session_by_id(state.find.session) {
         session.search(String::new());
     }
 }
@@ -30,7 +22,7 @@ fn send_query(state: &mut State) -> bool {
         return false;
     }
     state.find.sent.clone_from(&state.find.edit.text);
-    if let Some(session) = find_session(state) {
+    if let Some(session) = state.workspace.session_by_id(state.find.session) {
         session.search(state.find.sent.clone());
     }
     true
@@ -53,7 +45,7 @@ fn step(state: &mut State, older: bool, tx: &mut Tx) {
     if !state.find.sent.is_empty() {
         tx.copy_find(state.find.sent.clone());
     }
-    if let Some(session) = find_session(state) {
+    if let Some(session) = state.workspace.session_by_id(state.find.session) {
         session.search_step(older);
     }
 }

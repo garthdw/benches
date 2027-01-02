@@ -644,7 +644,7 @@ mod tests {
             keys: keys
                 .map(|(id, chord)| ((*id).to_owned(), (*chord).to_owned()))
                 .collect(),
-            ..crate::config::default_config()
+            ..Config::default()
         }
     }
 
@@ -660,13 +660,11 @@ mod tests {
     #[test]
     fn hints_list_the_configured_shortcuts_of_exactly_the_modifiers_held() {
         let workspace = Workspace::default();
-        let mut config = crate::config::default_config();
-        config.keys = [
-            ("toggle_git".to_owned(), "mod+alt+shift+y".to_owned()),
-            ("toggle_drawer".to_owned(), String::new()),
-            ("zoom_in".to_owned(), "mod+alt+shift+z".to_owned()),
-        ]
-        .into();
+        let mut config = with_keys(&[
+            ("toggle_git", "mod+alt+shift+y"),
+            ("toggle_drawer", ""),
+            ("zoom_in", "mod+alt+shift+z"),
+        ]);
         let hints = |config: &Config, mods| shortcut_hints(config, &workspace, false, mods, []);
         let labels = |chord| -> Vec<String> {
             hints(&config, crate::test_support::chord_event(chord).mods)

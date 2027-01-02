@@ -3,7 +3,6 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use crate::state::{Confirm, SIDEBAR_WIDTH, State, clamp_sidebar};
 use anyhow::Context;
 use benches_core::LogErr;
 use benches_core::clipboard::{ClipboardAnswer, ClipboardReadError, ClipboardRequest};
@@ -19,6 +18,8 @@ use benches_model::work::spawn_waking;
 use benches_model::workspace::{Project, SavedWorkspace, Slot, Tab, Workspace};
 use benches_platform::Link;
 use rune::{ClipboardOffer, ClipboardReadOptions, FileDialogOptions, Tx};
+
+use crate::state::{Confirm, SIDEBAR_WIDTH, State, clamp_sidebar};
 
 /// Opens a tab in the active project, running in `cwd`, else the project's folder.
 pub(crate) fn open_tab(state: &mut State, title: &str, command: Option<&str>, cwd: Option<&Path>) {

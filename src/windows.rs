@@ -4,10 +4,9 @@ use rune::{CloseResponse, QuitReason, QuitResponse, Tx, WakeKey, WindowSpec};
 
 use crate::actions::{dismiss_confirms, push_confirm, save_layout};
 use crate::plugins::load_plugins;
-use crate::state::{Arriving, Confirm, ReloadToast, State};
+use crate::state::{Arriving, Confirm, ReloadToast, State, default_config};
 use benches_core::LogErr;
 use benches_core::config::Config;
-use benches_model::config::default_config;
 use benches_model::fleet::{Destination, MAIN_WINDOW, NewWindow, WindowId};
 use benches_model::keymap::check_keys;
 use benches_model::workspace::{Project, Slot};
@@ -125,7 +124,12 @@ pub(crate) fn open_settings(state: &State) {
         return;
     }
     let window = state.fleet.windows.reserve_window();
-    let app = settings_app(state.paths.clone(), state.fleet.clone(), window);
+    let app = settings_app(
+        state.paths.clone(),
+        default_config(),
+        state.fleet.clone(),
+        window,
+    );
     let handle = rune::open_window(WindowSpec::from_app("settings", app));
     state.fleet.config.set_settings(handle);
 }
@@ -530,7 +534,7 @@ mod tests {
             runtime.state.workspace.set_window_focused(focused);
             frame_until(&mut runtime, "the title", |runtime| {
                 let tab = &runtime.state.workspace.projects()[0].tabs()[0];
-                tab.program_title() == Some("rang")
+                tab.label() == "rang"
             });
             flashes.get()
         };
@@ -547,7 +551,7 @@ mod tests {
         std::fs::create_dir_all(&paths.dir).unwrap();
         std::fs::write(paths.dir.join("config.toml"), "shel = 1\n").unwrap();
         let mut state = State::default();
-        start_config(&mut state, load_config(Some(&paths)));
+        start_config(&mut state, load_config(Some(&paths), default_config()));
         assert_eq!(state.config, default_config());
         assert!(
             state
@@ -564,7 +568,7 @@ mod tests {
         std::fs::create_dir_all(&paths.dir).unwrap();
         let text = "git-command = \"gitui\"\n[keys]\nfind = \"mod+c+c\"\n";
         std::fs::write(paths.dir.join("config.toml"), text).unwrap();
-        let (config, error) = load_config(Some(&paths));
+        let (config, error) = load_config(Some(&paths), default_config());
         assert!(error.is_some_and(|error| format!("{error:#}").contains("[keys] find")));
         assert_eq!(config.git_command(), Some("gitui"));
         assert_eq!(

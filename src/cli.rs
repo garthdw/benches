@@ -12,6 +12,8 @@ use benches_model::contributions::{fill_in, find_plugins, plugin_dirs};
 use benches_model::workspace::Project;
 use benches_plugin::{Context, Manifest, Method, ProjectInfo, Request, Subject};
 
+use crate::state::default_config;
+
 const PLUGIN_USAGE: &str = "usage: benches plugin schema
        benches plugin invoke NAME CONTRIBUTION [--arg TEXT] [--query TEXT] [--project DIR]
            [--subject DIR]";
@@ -73,7 +75,7 @@ fn invoke_from_cli(args: &[String], paths: &Paths, out: &mut impl Write) -> Resu
         .map(|path| canonical(PathBuf::from(path)).map(|path| Subject::Folder { path }))
         .transpose()?;
 
-    let (config, error) = load_config(Some(paths));
+    let (config, error) = load_config(Some(paths), default_config());
     if let Some(error) = error {
         eprintln!("benches: config: {error:#}");
     }

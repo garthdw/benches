@@ -1,19 +1,20 @@
 //! Opening, showing and closing the panels in a project's dock.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Arc;
 
-use crate::state::State;
 use anyhow::{Result, anyhow, bail};
 use benches_core::LogErr;
 use benches_core::plugins;
 use benches_core::session::Retarget;
 use benches_model::dock::{OpenPanel, PanelToggle, panels_of};
 use benches_model::work::spawn_waking;
-use benches_plugin::{Context, Method, ProjectInfo, Request};
+use benches_model::workspace::Project;
+use benches_plugin::{Context, Method, Request};
 use rune::Tx;
 
-use crate::plugins::Asker;
+use crate::plugins::{Asker, project_info};
+use crate::state::State;
 
 /// The dock's element key, which Rune focuses to give it the keys. Each project has its own, so
 /// that selecting another gives the keys to its terminal.
@@ -72,22 +73,15 @@ pub(crate) fn toggle_panel(state: &mut State, toggle: &PanelToggle, tx: &mut Tx)
     match dock.position(toggle) {
         Some(index) if index == dock.shown_index() => close_shown(state),
         Some(index) => show(state, index, tx),
-        None => {
-            let info = ProjectInfo {
-                name: project.name().to_owned(),
-                root: project.root().to_owned(),
-            };
-            let cwd = project.active_tab().and_then(|tab| tab.session().cwd());
-            match open(state, toggle, info, cwd) {
-                Ok(panel) => {
-                    if let Some(project) = state.workspace.project_mut() {
-                        project.dock_mut().add(panel);
-                    }
-                    focus(state, tx);
+        None => match open(state, toggle, project) {
+            Ok(panel) => {
+                if let Some(project) = state.workspace.project_mut() {
+                    project.dock_mut().add(panel);
                 }
-                Err(error) => state.palette.show_error(&error),
+                focus(state, tx);
             }
-        }
+            Err(error) => state.palette.show_error(&error),
+        },
     }
 }
 
@@ -116,12 +110,7 @@ fn reopen(state: &mut State, project: usize, index: usize) {
     let Some(old) = owner.dock().panels().get(index) else {
         return;
     };
-    let info = ProjectInfo {
-        name: owner.name().to_owned(),
-        root: owner.root().to_owned(),
-    };
-    let cwd = owner.active_tab().and_then(|tab| tab.session().cwd());
-    let opened = open(state, &old.toggle, info, cwd).log_err("reopen a plugin's panel");
+    let opened = open(state, &old.toggle, owner).log_err("reopen a plugin's panel");
     let dock = state.workspace.projects_mut()[project].dock_mut();
     match opened {
         Some(panel) => dock.replace(index, panel),
@@ -131,12 +120,7 @@ fn reopen(state: &mut State, project: usize, index: usize) {
 
 /// Asks the plugin, off the UI thread, to open a panel for `project`, waking the window
 /// with each view it pushes.
-fn open(
-    state: &State,
-    toggle: &PanelToggle,
-    info: ProjectInfo,
-    cwd: Option<PathBuf>,
-) -> Result<OpenPanel> {
+fn open(state: &State, toggle: &PanelToggle, project: &Project) -> Result<OpenPanel> {
     let plugins = state.fleet.plugins.plugins();
     let declared = plugins.iter().enumerate().find_map(|(index, plugin)| {
         let mut panels = panels_of(plugin);
@@ -149,13 +133,12 @@ fn open(
             toggle.title
         );
     };
-    let root = info.root.clone();
     let id = plugins::next_request_id();
     let request = Request {
         method: Method::Open,
         context: Context {
-            project: Some(info),
-            cwd,
+            project: Some(project_info(project)),
+            cwd: project.active_tab().and_then(|tab| tab.session().cwd()),
             ..Asker::of(state).context()
         },
         ..Request::new(id, toggle.contribution.clone())
@@ -168,7 +151,7 @@ fn open(
     });
     Ok(OpenPanel {
         toggle,
-        root,
+        root: project.root().to_owned(),
         retarget,
         id,
         plugins,

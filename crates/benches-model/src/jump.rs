@@ -52,7 +52,7 @@ fn parse_output(output: &str) -> Option<PathBuf> {
 }
 
 /// `path` below `base`, or with home abbreviated when it's `base` itself or outside it.
-pub fn relative_to(path: &Path, base: &Path) -> String {
+pub(crate) fn relative_to(path: &Path, base: &Path) -> String {
     match path.strip_prefix(base) {
         Ok(rest) if !rest.as_os_str().is_empty() => rest.display().to_string(),
         _ => abbreviate_home(path),

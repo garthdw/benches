@@ -20,8 +20,8 @@ serde_json.workspace = true
 tempfile = { workspace = true, optional = true }
 
 [features]
-# Helpers for the tests of the crates above, and defaults that keep their tests from starting the
-# developer's own shell or plugins. The `benches` that `cargo test` builds has it on too.
+# Helpers for the tests of the crates above. The `benches` that `cargo test` builds has it on too,
+# so nothing may behave differently with it.
 test-support = ["dep:tempfile", "benches-core/test-support"]
 
 [dev-dependencies]

@@ -153,4 +153,4 @@ Other platform differences stay where they're used, behind `cfg!(target_os = "ma
 
 ## Test helpers
 
-Core and font helpers that the app's tests share (`test_support`, `Font::new`, `Grid::lines`) sit behind each crate's `test-support` feature, which the root package enables as a dev-dependency. The feature only exposes helpers: Cargo unifies features across one build, so `--all-targets` hands it to the debug binary too. Behaviour for tests only, such as `app::default_config`'s `/bin/sh` shell, belongs in the app under `cfg!(test)`.
+Core and font helpers that the app's tests share (`test_support`, `Font::new`, `Grid::lines`) sit behind each crate's `test-support` feature, which the root package enables as a dev-dependency. The feature only exposes helpers: Cargo unifies features across one build, so `--all-targets` hands it to the debug binary too. Behaviour for tests only, such as `state::default_config`'s `/bin/sh` shell, belongs in the app under `cfg!(test)`.

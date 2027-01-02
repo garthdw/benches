@@ -462,7 +462,7 @@ mod tests {
         let session = Session::spawn(
             None,
             Path::new("/tmp"),
-            &benches_model::config::default_config(),
+            &crate::state::default_config(),
             true,
             Arc::new(|| {}),
         )

@@ -17,15 +17,9 @@ pub fn plugin_dirs(paths: &Paths) -> Vec<PathBuf> {
     let bundled = std::env::current_exe()
         .ok()
         .and_then(|exe| benches_platform::dirs::bundled_plugins_dir(&exe));
-    // A debug build isn't bundled, so it takes the source tree's plugins, whose executables
-    // `cargo build` leaves beside its own. Tests load only the plugins they ask for.
-    let source = (cfg!(debug_assertions) && !cfg!(any(test, feature = "test-support")))
-        .then(|| Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().nth(2))
-        .flatten()
-        .map(|root| root.join("plugins"));
     bundled
         .into_iter()
-        .chain(source)
+        .chain(paths.source_plugins.clone())
         .chain([paths.plugins()])
         .collect()
 }

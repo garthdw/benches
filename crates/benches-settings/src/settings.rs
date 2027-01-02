@@ -22,7 +22,7 @@ use rune_kit::{
 use benches_core::LogErr;
 use benches_core::config::{self, Change, Config, Origin, Paths, ThemeNames, Written};
 use benches_core::plugins::{self, Plugin};
-use benches_model::config::{default_config, load_config};
+use benches_model::config::load_config;
 use benches_model::contributions::{command_id, plugin_dirs};
 use benches_model::fleet::{Fleet, WindowId};
 use benches_model::keymap::{COMMANDS, Command, KeyError, check_keys, plugin_command_hint};
@@ -672,6 +672,8 @@ pub struct Settings {
     fields: Vec<Field>,
     plugins: Vec<PluginEntry>,
     about: about::About,
+    /// What a setting that no file gives is.
+    defaults: Config,
     /// The config whose `keys` the keybinds page changes, and whose theme the window takes.
     config: Config,
     /// The id of the setting whose choices are listed.
@@ -706,18 +708,19 @@ pub struct Settings {
 }
 
 impl Settings {
-    /// Shows no files' settings yet, and `config` as the defaults.
-    fn new(config: Config) -> Self {
+    /// Shows no files' settings yet.
+    fn new(defaults: Config) -> Self {
         let mut fields: Vec<Field> = own_settings().into_iter().flat_map(Group::fields).collect();
         for field in &mut fields {
-            if let Some(default) = config.text(&field.setting.id()) {
+            if let Some(default) = defaults.text(&field.setting.id()) {
                 field.setting.default = default;
                 field.show(None);
             }
         }
         Self {
             fields,
-            config,
+            config: defaults.clone(),
+            defaults,
             ..Self::default()
         }
     }
@@ -747,7 +750,7 @@ impl Settings {
         let Some(paths) = self.paths.clone() else {
             return;
         };
-        let (config, error) = load_config(Some(&paths));
+        let (config, error) = load_config(Some(&paths), self.defaults.clone());
         if let Some(error) = error {
             eprintln!("benches: config: {error:#}");
         }
@@ -843,7 +846,7 @@ impl Settings {
         let Some(paths) = self.paths.clone() else {
             return Ok(());
         };
-        let config = config::save(&paths, changes, default_config(), check_keys)?;
+        let config = config::save(&paths, changes, self.defaults.clone(), check_keys)?;
         self.fleet.config.share_config(self.window, &config);
         self.config_generation = self.fleet.config.config_generation();
         if config.disabled_plugins != self.config.disabled_plugins
@@ -966,8 +969,13 @@ impl Settings {
     }
 }
 
-/// The settings window's app, reading and writing the user's files in `paths`.
-pub fn settings_app(paths: Option<Paths>, fleet: Fleet, window: WindowId) -> App<Settings> {
+/// The settings window's app, reading and writing the user's files in `paths`, over `defaults`.
+pub fn settings_app(
+    paths: Option<Paths>,
+    defaults: Config,
+    fleet: Fleet,
+    window: WindowId,
+) -> App<Settings> {
     App::new(AppSpec::<Settings> {
         scenes: SCENES,
         setup: Some(|state, waker| {
@@ -982,7 +990,7 @@ pub fn settings_app(paths: Option<Paths>, fleet: Fleet, window: WindowId) -> App
         on_key: Some(on_key),
         ..AppSpec::new("Benches Settings", SIZE, Settings::default, view)
     })
-    .init(move || open(paths, fleet, window))
+    .init(move || open(paths, defaults, fleet, window))
     .on_key_capture(record_shortcut)
     .on_quit(|state, _| state.save_adjusted())
     .on_close(|state, _| {
@@ -1004,12 +1012,12 @@ fn font_options() -> Vec<ComboboxOption> {
         .collect()
 }
 
-fn open(paths: Option<Paths>, fleet: Fleet, window: WindowId) -> Settings {
+fn open(paths: Option<Paths>, defaults: Config, fleet: Fleet, window: WindowId) -> Settings {
     let mut settings = Settings {
         paths,
         fleet,
         window,
-        ..Settings::new(default_config())
+        ..Settings::new(defaults)
     };
     settings.read();
     settings.take_about_request();
@@ -1755,7 +1763,7 @@ fn example() -> Settings {
             ("toggle_drawer".to_owned(), "mod+shift+d".to_owned()),
             ("worktrunk:open".to_owned(), "mod+shift+o".to_owned()),
         ]),
-        ..default_config()
+        ..Config::default()
     };
     config.themes.light.background = Rgb {
         r: 250,
@@ -1891,7 +1899,7 @@ const SCENES: &[Scene] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use benches_model::test_support::{self, chord_event, settle};
+    use benches_model::test_support::{self, chord_event, settle, test_config};
     use rune::{Env, Runtime};
     use serde_json::Value;
 
@@ -1904,7 +1912,7 @@ mod tests {
             [[setting]]\nkey = \"skip\"\ntitle = \"Skip\"\ntype = \"list\"\ndefault = []\n";
         std::fs::write(paths.plugins().join("stub/plugin.toml"), manifest).unwrap();
         std::fs::write(paths.config(), text).unwrap();
-        let state = open(Some(paths), Fleet::default(), 7);
+        let state = open(Some(paths), test_config(), Fleet::default(), 7);
         let env = Env {
             system_dark: true,
             scale: 2.0,
@@ -2168,7 +2176,7 @@ mod tests {
 
         let paths = runtime.state.paths.clone().unwrap();
         std::fs::write(paths.config(), "jump-command = \"z\"\n").unwrap();
-        let (reloaded, _) = load_config(Some(&paths));
+        let (reloaded, _) = load_config(Some(&paths), test_config());
         fleet.config.share_config(other, &reloaded);
         runtime.frame(1.0);
         let field = &runtime.state.fields[index(&runtime, "jump-command")];
@@ -2363,7 +2371,7 @@ mod tests {
     fn another_window_can_ask_for_about_before_and_after_this_one_opens() {
         let fleet = Fleet::default();
         fleet.config.ask_for_about();
-        let mut settings = open(None, fleet.clone(), 7);
+        let mut settings = open(None, test_config(), fleet.clone(), 7);
         assert_eq!(settings.page, Page::About);
         settings.turn_to(Page::General);
         assert!(!settings.take_about_request());
