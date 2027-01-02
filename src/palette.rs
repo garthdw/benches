@@ -11,7 +11,7 @@ use rune::{
 
 use crate::commands::{field_shortcut, run_action};
 use crate::palette_state::{Outcome, Page, Palette, Rows, palette_actions};
-use crate::plugins;
+use crate::plugins::{self, Asker};
 use crate::state::State;
 use benches_core::history;
 use benches_core::plugins::Plugin;
@@ -296,7 +296,7 @@ pub(crate) fn poll_page_query(state: &mut State, now: f64, tx: &mut Tx) -> bool 
     let mut lookup = std::mem::take(&mut page.lookup);
     let query = Some(state.palette.edit.text.trim().to_owned());
     let changed = lookup.poll(query, now, PAGE_LOOKUP, tx, |query, cancel| {
-        plugins::query_rows(state, &call, query, &cancel)
+        plugins::query_rows(Asker::of(state), &call, query, &cancel)
     });
     let found = lookup.found.take();
     let Some(page) = &mut state.palette.page else {
@@ -333,7 +333,7 @@ pub(crate) fn poll_prefix(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     };
     let changed = lookup.poll(call, now, PREFIX_LOOKUP, tx, |call, cancel| {
         let arg = call.arg.clone().unwrap_or_default();
-        plugins::query_rows(state, &call, arg, &cancel)
+        plugins::query_rows(Asker::of(state), &call, arg, &cancel)
     });
     state.palette.prefix = lookup;
     changed
@@ -461,7 +461,7 @@ pub(crate) fn poll_folders(state: &mut State, now: f64, tx: &mut Tx) -> bool {
         .map(str::to_owned);
     let mut lookup = std::mem::take(&mut state.palette.folders);
     let changed = lookup.poll(query, now, FOLDER_LOOKUP, tx, |query, cancel| {
-        plugins::find_folders(state, query, &cancel)
+        plugins::find_folders(Asker::of(state), query, &cancel)
     });
     state.palette.folders = lookup;
     changed

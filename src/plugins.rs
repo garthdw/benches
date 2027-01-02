@@ -7,21 +7,55 @@ use std::time::Duration;
 
 use anyhow::{Context as _, Result, anyhow, bail};
 use benches_core::LogErr;
+use benches_core::config::Config;
 use benches_core::plugins::{self, Plugin};
 use benches_core::process::Cancel;
 use benches_plugin::{
     Answer, Context, Enter, Filter, Method, ProjectInfo, Request, Response, Row, Subject,
 };
-use rune::Tx;
+use rune::{Tx, Waker};
 
 use crate::palette_state::{Outcome, Page};
 use crate::state::State;
 use benches_core::session::Session;
 use benches_model::action::{Action, PageRow, PluginCall, QueryRows, RowAction};
 use benches_model::contributions::plugin_dirs;
+use benches_model::fleet::Fleet;
 use benches_model::jump;
 use benches_model::work::{CancelOnDrop, spawn_waking};
-use benches_model::workspace::Project;
+use benches_model::workspace::{Project, Workspace};
+
+/// What asking a plugin takes from the window.
+#[derive(Clone, Copy)]
+pub(crate) struct Asker<'a> {
+    pub(crate) workspace: &'a Workspace,
+    pub(crate) config: &'a Config,
+    pub(crate) fleet: &'a Fleet,
+    pub(crate) waker: &'a Option<Waker>,
+}
+
+impl<'a> Asker<'a> {
+    pub(crate) fn of(state: &'a State) -> Self {
+        Self {
+            workspace: &state.workspace,
+            config: &state.config,
+            fleet: &state.fleet,
+            waker: &state.waker,
+        }
+    }
+
+    pub(crate) fn context(self) -> Context {
+        Context {
+            project: self.workspace.project().map(project_info),
+            cwd: self.workspace.focused_session().and_then(Session::cwd),
+            working_directory: self.config.working_directory.clone(),
+            platform: std::env::consts::OS.to_owned(),
+            projects: self.workspace.projects().iter().map(project_info).collect(),
+            // Each plugin's own go in as its request is sent.
+            ..Context::default()
+        }
+    }
+}
 
 /// Finds the plugins in the bundled and user folders for every window.
 pub(crate) fn load_plugins(state: &mut State) {
@@ -41,7 +75,7 @@ pub(crate) fn poll_plugins(state: &mut State) -> bool {
 /// loads, until it answers.
 pub(crate) fn invoke(state: &mut State, call: &PluginCall, tx: &mut Tx) {
     let cancel = Cancel::default();
-    let answer = spawn_call(state, call, None, &cancel, {
+    let answer = spawn_call(Asker::of(state), call, None, &cancel, {
         let call = call.clone();
         move |response| outcome(response?, &call)
     });
@@ -76,12 +110,12 @@ pub(crate) fn invoke(state: &mut State, call: &PluginCall, tx: &mut Tx) {
 /// Asks the plugin `call` names, off the UI thread, for the rows matching `query`. Its failures
 /// are logged, as the typing they follow goes on regardless.
 pub(crate) fn query_rows(
-    state: &State,
+    asker: Asker,
     call: &PluginCall,
     query: String,
     cancel: &Cancel,
 ) -> mpsc::Receiver<Option<QueryRows>> {
-    let rows = spawn_call(state, call, Some(query), cancel, {
+    let rows = spawn_call(asker, call, Some(query), cancel, {
         let call = call.clone();
         move |response| query_answer(response, &call).log_err("plugin query")
     });
@@ -152,14 +186,14 @@ impl Source {
 /// matching `query`. It answers each time one of them does, with the folders found so far in
 /// `Source` order without repeats, so a slow provider holds up no other.
 pub(crate) fn find_folders(
-    state: &State,
+    asker: Asker,
     query: String,
     cancel: &Cancel,
 ) -> mpsc::Receiver<Option<Vec<PathBuf>>> {
-    let plugins = state.fleet.plugins.plugins();
+    let plugins = asker.fleet.plugins.plugins();
     let typed = query.chars().count();
-    let context = context(state);
-    let jump = (state.config.jump_command.clone()).map(|command| Source::Jump {
+    let context = asker.context();
+    let jump = (asker.config.jump_command.clone()).map(|command| Source::Jump {
         command,
         query: query.clone(),
     });
@@ -187,9 +221,9 @@ pub(crate) fn find_folders(
     }
     let (sender, receiver) = mpsc::channel();
     let (shell, cancel, waker) = (
-        state.config.shell.clone(),
+        asker.config.shell.clone(),
         cancel.clone(),
-        state.waker.clone(),
+        asker.waker.clone(),
     );
     std::thread::spawn(move || {
         let cancels: Vec<Cancel> = sources.iter().map(|(_, cancel)| cancel.clone()).collect();
@@ -245,13 +279,13 @@ fn answered<T>(answer: Result<T>) -> mpsc::Receiver<Option<T>> {
 /// wakes the window to take what `then` makes of the answer. Fails if the plugin is no longer
 /// loaded.
 fn spawn_call<T: Send + 'static>(
-    state: &State,
+    asker: Asker,
     call: &PluginCall,
     query: Option<String>,
     cancel: &Cancel,
     then: impl FnOnce(Result<Response>) -> T + Send + 'static,
 ) -> Result<mpsc::Receiver<T>> {
-    let plugins = state.fleet.plugins.plugins();
+    let plugins = asker.fleet.plugins.plugins();
     let index = plugins
         .iter()
         .position(|plugin| plugin.name() == call.plugin)
@@ -266,11 +300,11 @@ fn spawn_call<T: Send + 'static>(
         subject: call.subject.clone(),
         data: call.data.clone(),
         query,
-        context: context(state),
+        context: asker.context(),
         ..Request::new(plugins::next_request_id(), call.contribution.clone())
     };
-    let (shell, timeout, cancel) = (state.config.shell.clone(), call.timeout, cancel.clone());
-    Ok(spawn_waking(state.waker.clone(), move || {
+    let (shell, timeout, cancel) = (asker.config.shell.clone(), call.timeout, cancel.clone());
+    Ok(spawn_waking(asker.waker.clone(), move || {
         then(plugins::invoke(
             &shell,
             &plugins[index],
@@ -285,23 +319,6 @@ pub(crate) fn project_info(project: &Project) -> ProjectInfo {
     ProjectInfo {
         root: project.root().to_owned(),
         name: project.name().to_owned(),
-    }
-}
-
-pub(crate) fn context(state: &State) -> Context {
-    Context {
-        project: state.workspace.project().map(project_info),
-        cwd: state.session().and_then(Session::cwd),
-        working_directory: state.config.working_directory.clone(),
-        platform: std::env::consts::OS.to_owned(),
-        projects: state
-            .workspace
-            .projects()
-            .iter()
-            .map(project_info)
-            .collect(),
-        // Each plugin's own go in as its request is sent.
-        ..Context::default()
     }
 }
 
@@ -904,7 +921,7 @@ printf '{{"id":%s,"subjects":[{{"folder":{{"path":"/dev"}}}},{{"folder":{{"path"
         let state = workspace_state();
         state.fleet.plugins.set_plugins(vec![provider]);
         let found = |query: &str| {
-            let found = find_folders(&state, query.to_owned(), &Cancel::default());
+            let found = find_folders(Asker::of(&state), query.to_owned(), &Cancel::default());
             found.recv_timeout(Duration::from_secs(15)).unwrap()
         };
         assert_eq!(found("s"), Some(Vec::new()));
@@ -919,7 +936,7 @@ printf '{{"id":%s,"subjects":[{{"folder":{{"path":"/dev"}}}},{{"folder":{{"path"
         state.config.jump_command = Some(JUMP_TO_DEV.to_owned());
         state.fleet.plugins.set_plugins(vec![provider]);
         let cancel = Cancel::default();
-        let found = find_folders(&state, "site".to_owned(), &cancel);
+        let found = find_folders(Asker::of(&state), "site".to_owned(), &cancel);
         assert_eq!(
             found.recv_timeout(Duration::from_secs(15)).unwrap(),
             Some(vec![PathBuf::from("/dev")])
